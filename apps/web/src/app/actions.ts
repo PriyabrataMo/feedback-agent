@@ -249,3 +249,11 @@ export async function revokeKey(
     return null;
   });
 }
+
+export async function retryTicket(orgId: string, sessionId: string) {
+  return attempt(() =>
+    authed(`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/ticket/retry`, {
+      method: "POST",
+    }),
+  );
+}

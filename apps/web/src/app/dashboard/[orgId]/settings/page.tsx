@@ -80,7 +80,9 @@ async function Settings({ params }: Props) {
                         <code className="sb-code">{event.action}</code>
                       </TableCell>
                       <TableCell className="max-w-56 truncate text-muted-foreground">
-                        {event.target ?? "—"}
+                        {event.target
+                          ? Object.values(event.target).join(", ")
+                          : "—"}
                       </TableCell>
                     </TableRow>
                   ))}

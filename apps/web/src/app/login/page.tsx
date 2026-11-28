@@ -43,7 +43,11 @@ async function SignIn({
   return (
     <AuthCard
       title="Sign in to Showbug"
-      description="Use your work Google account. A first sign-in creates your account; you set up or join an organisation next."
+      description={
+        google
+          ? "Use your work Google account. A first sign-in creates your account; you set up or join an organisation next."
+          : "Sign in to set up or open your organisation."
+      }
     >
       <FormError message={error ? messageFor(error) : null} />
       {demo && <DemoSignIn next={next} />}

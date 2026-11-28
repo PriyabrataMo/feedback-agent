@@ -3,10 +3,11 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader, PageSkeleton, Section } from "@/components/app/bits";
 import { LocalTime } from "@/components/app/local-time";
+import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionPlayback } from "@/components/session-playback";
 import { normalizeSteps } from "@/components/session-playback/timeline";
 import { Badge } from "@/components/ui/badge";
-import type { SessionDetail } from "@/lib/platform";
+import { atLeast, type SessionDetail } from "@/lib/platform";
 import { orgContext } from "@/lib/server/data";
 import { load, seg } from "@/lib/server/session";
 
@@ -97,6 +98,16 @@ async function SessionView({ params }: Props) {
             {session.ticketStatus === "failed" && session.ticketError && (
               <p className="text-destructive">{session.ticketError}</p>
             )}
+            {session.ticketStatus === "skipped" && (
+              <p className="text-muted-foreground">
+                No issue tracker is connected, so no ticket was created.
+              </p>
+            )}
+            {(session.ticketStatus === "failed" ||
+              session.ticketStatus === "skipped") &&
+              atLeast(org.role, "admin") && (
+                <RetryTicket orgId={org.id} sessionId={session.id} />
+              )}
             {session.ticketUrl && (
               <a
                 className="underline underline-offset-2"

@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Unavailable
-from .http import ApiError, cors_headers
+from .http import ApiError, cors_headers, origin_known
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
@@ -97,10 +97,7 @@ def create_app(
         # the real gate (key + origin) runs on the actual request.
         if request.method == "OPTIONS" and request.url.path.startswith("/api/v1/"):
             origin = request.headers.get("origin")
-            known = origin in app.state.projects.all_origins()
-            sdk_keys = getattr(app.state, "sdk_keys", None)
-            if not known and origin and sdk_keys is not None:
-                known = await sdk_keys.origin_known(origin)
+            known = await origin_known(app.state, origin)
             return Response(status_code=204, headers=cors_headers(origin if known else None))
         return await call_next(request)
 

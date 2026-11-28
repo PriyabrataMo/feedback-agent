@@ -138,6 +138,9 @@ async def create_session(request: Request):
         request.app.state.log.exception("realtime provider failed")
         state.store.delete(session_id)
         raise ApiError(502, "realtime_unavailable", origin) from None
+    sdk_keys = getattr(state, "sdk_keys", None)
+    if project.org_id and sdk_keys is not None:
+        await sdk_keys.touch(project.public_key, datetime.now(UTC))
     return jsend(
         {
             "sessionId": session_id,

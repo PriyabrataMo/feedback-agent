@@ -142,10 +142,15 @@ export async function POST(request: Request) {
     });
     return reply(200);
   } catch (error) {
-    // Never log the submitted email or company name.
+    // Never log the submitted email or company name. Plain Errors are our own
+    // config errors (missing env), safe to show; driver errors may quote the email.
     console.error(
       "waitlist: storage unavailable",
-      error instanceof Error ? error.name : "unknown error",
+      !(error instanceof Error)
+        ? "unknown error"
+        : error.name === "Error"
+          ? error.message
+          : error.name,
     );
     return reply(502, "unavailable");
   }

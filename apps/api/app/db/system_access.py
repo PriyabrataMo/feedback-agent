@@ -107,16 +107,17 @@ PURPOSES: Final[dict[str, Purpose]] = {
     for p in (
         _purpose(
             "cors_preflight",
-            "A browser preflight carries no project key, so the only question is whether any active "
-            "project allows this Origin.",
+            "A browser preflight carries no project key, so the only question is whether any project "
+            "allows this Origin.",
             projects={FIND_ONE: keyed("allowed_origins")},
         ),
         _purpose(
             "sdk_key_lookup",
             "Resolve the public key on an SDK request to its project, and check the org is active. "
             "The project is looked up by the key row's own org and project ids, so a key can only "
-            "ever resolve to the project it was issued for.",
-            project_keys={FIND_ONE: keyed("public_key")},
+            "ever resolve to the project it was issued for. A started session stamps the key's "
+            "last use.",
+            project_keys={FIND_ONE: keyed("public_key"), UPDATE_ONE: keyed("public_key")},
             projects={FIND_ONE: keyed("_id", "org_id")},
             orgs={FIND_ONE: keyed("_id")},
         ),

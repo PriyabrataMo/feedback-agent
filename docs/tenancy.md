@@ -206,8 +206,8 @@ means the operation scans by design.
 
 | Purpose | Grants | Opened from | Why |
 |---|---|---|---|
-| `cors_preflight` | `projects.find_one(allowed_origins)` | `app/tenancy/sdk_auth.py` | A browser preflight carries no project key, so the only question is whether any active project allows this Origin |
-| `sdk_key_lookup` | `project_keys.find_one(public_key)`, `projects.find_one(_id,org_id)`, `orgs.find_one(_id)` | `app/tenancy/sdk_auth.py` | Resolve the public key on an SDK request to its project and check the org is active. The project is looked up by the key row's own org and project ids, so a key resolves only to the project it was issued for |
+| `cors_preflight` | `projects.find_one(allowed_origins)` | `app/tenancy/sdk_auth.py` | A browser preflight carries no project key, so the only question is whether any project allows this Origin |
+| `sdk_key_lookup` | `project_keys.find_one(public_key)`, `project_keys.update_one(public_key)`, `projects.find_one(_id,org_id)`, `orgs.find_one(_id)` | `app/tenancy/sdk_auth.py` | Resolve the public key on an SDK request to its project and check the org is active. The project is looked up by the key row's own org and project ids, so a key resolves only to the project it was issued for. A started session stamps the key's last use |
 | `membership_check` | `memberships.find_one(org_id,user_id)`, `orgs.find_one(_id)` | `app/tenancy/dashboard_auth.py` | Prove a dashboard user belongs to the org named in the URL before an `OrgScope` exists |
 | `my_memberships` | `memberships.find(user_id)`, `orgs.find_one(_id)` | `app/tenancy/dashboard_auth.py` | List the orgs the signed-in user belongs to, keyed by the verified user id |
 | `invite_lookup` | `invites.find_one(token_hash)`, `invites.find_one_and_update(token_hash)` | `app/tenancy/invites.py` | Find and atomically consume an invite by its token hash; the invitee has no org yet |

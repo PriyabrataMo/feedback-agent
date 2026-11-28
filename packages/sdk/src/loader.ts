@@ -215,11 +215,14 @@ if (!publicKey || !scriptUrl) {
       });
     } catch (err) {
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
+      const status = (err as { status?: number })?.status;
       setStatus(
         "error",
-        (err as { status?: number })?.status === 429
+        status === 429
           ? "Too many reports right now. Try again in a few minutes."
-          : "Please try again.",
+          : status === 401
+            ? "Reporting is turned off on this site right now."
+            : "Please try again.",
       );
       return;
     }

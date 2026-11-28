@@ -42,6 +42,8 @@ export function DevSignIn({ next }: { next: string }) {
 
 export function DemoSignIn({ next }: { next: string }) {
   const [state, action, pending] = useActionState(demoSignIn, null);
+  // Controlled so React's form reset after a failed sign-in keeps the email.
+  const [email, setEmail] = useState("");
   return (
     <form action={action} className="space-y-3">
       <input type="hidden" name="next" value={next} />
@@ -53,6 +55,8 @@ export function DemoSignIn({ next }: { next: string }) {
           type="email"
           required
           autoComplete="username"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
         />
       </div>
       <div className="space-y-1.5">

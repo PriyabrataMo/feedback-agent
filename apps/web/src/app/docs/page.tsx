@@ -111,7 +111,7 @@ async function Docs() {
                 <Link className="underline underline-offset-2" href="/login">
                   Sign in
                 </Link>{" "}
-                with Google and create an organisation.
+                and create an organisation.
               </li>
               <li>
                 Create a project. Add every origin the widget will run on, for

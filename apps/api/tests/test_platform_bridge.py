@@ -58,6 +58,8 @@ async def test_a_dashboard_key_runs_the_widget_and_its_org_sees_the_session(
         headers=sdk_headers(key, origin=ORIGIN),
     )
     assert started.status_code == 201, started.text
+    used = await world.raw["project_keys"].find_one({"public_key": key})
+    assert used is not None and used["last_used_at"] is not None
     session_id = started.json()["sessionId"]
     sdk = sdk_headers(key, origin=ORIGIN)
     await client.post(
@@ -127,6 +129,10 @@ async def test_the_widget_is_refused_from_another_site_or_with_a_dead_key(
         "/api/v1/sessions", json={}, headers=sdk_headers("pk_live_" + "0" * 32, origin=ORIGIN)
     )
     assert missing.status_code == 401 and missing.json() == {"error": "invalid_key"}
+    stranger = await client.post(
+        "/api/v1/sessions", json={}, headers=sdk_headers(key + "x", origin="https://evil.example")
+    )
+    assert "access-control-allow-origin" not in stranger.headers
 
 
 @pytest.mark.parametrize("what", ["key", "project", "org"])
@@ -155,6 +161,10 @@ async def test_a_revoked_key_a_suspended_project_and_a_suspended_org_stop_the_wi
             "/api/v1/sessions", json={}, headers=sdk_headers(key, origin=ORIGIN)
         )
         assert refused.status_code == 401 and refused.json() == {"error": "invalid_key"}
+        # The widget's own site can still read the refusal, so it can say reporting is off.
+        assert refused.headers["access-control-allow-origin"] == ORIGIN
+        preflight = await client.options("/api/v1/sessions", headers={"Origin": ORIGIN})
+        assert preflight.headers["access-control-allow-origin"] == ORIGIN
 
 
 async def test_the_resolver_remembers_an_answer_briefly(services: Services, world: World) -> None:

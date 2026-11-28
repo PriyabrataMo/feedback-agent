@@ -91,7 +91,7 @@ export type AuditEvent = {
   id: string;
   actor: { type: string; id: string } | null;
   action: string;
-  target: string | null;
+  target: Record<string, string> | null;
   meta: Record<string, unknown> | null;
   projectId: string | null;
   at: string;
