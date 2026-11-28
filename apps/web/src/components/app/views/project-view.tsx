@@ -48,6 +48,12 @@ export function ProjectView({
         }
       >
         <LinkButton
+          variant="outline"
+          href={`/dashboard/${org.id}/projects/${seg(project.id)}/integrations`}
+        >
+          Integrations
+        </LinkButton>
+        <LinkButton
           variant="default"
           href={`/dashboard/${org.id}/sessions?project=${seg(project.id)}`}
         >
