@@ -1,0 +1,115 @@
+name: Deploy environment
+
+# Deploys ONE environment (dev, preprod or prod) to the AWS machine and smoke-checks it. Called by deploy.yml.
+# A called workflow cannot raise its own permissions: the calling job must grant `id-token: write` too.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: dev, preprod or prod
+        type: string
+        required: true
+      skip_web:
+        description: API only, do not build or ship the web image
+        type: boolean
+        default: false
+      ref:
+        description: Tag, branch or SHA to check out and deploy. Empty means the ref that started the run.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    # Native arm64: the web image runs on the machine's Graviton CPU, so there is no emulation.
+    # Docker with buildx is preinstalled on the runner.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45 # keep under the role's 1 h session (MaxSessionDuration), or credentials expire mid-deploy
+    # One deploy per environment at a time. A second one waits for the first instead of cancelling it.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    # Binding the job to the environment is what the AWS role trusts (sub = repo:<owner>/<repo>:environment:<name>).
+    environment:
+      name: ${{ inputs.environment }}
+      url: https://${{ inputs.environment == 'prod' && 'app' || inputs.environment }}.showbugai.com
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      DEPLOY_REF: ${{ inputs.ref }}
+      WEB_HOST: ${{ inputs.environment == 'prod' && 'app' || inputs.environment }}.showbugai.com
+      API_HOST: ${{ inputs.environment == 'prod' && 'api' || format('{0}-api', inputs.environment) }}.showbugai.com
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # A ref passed in comes from another job's output (the tag semantic-release just made). Whatever it names, only
+      # the commit this run started on may go out: the one CI ran on and the environment's branch rules approved.
+      - name: The ref is the commit of this run
+        if: ${{ inputs.ref != '' }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] \
+            || { echo "::error::$DEPLOY_REF is not the commit this run started on ($GITHUB_SHA)."; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Builds the web image, ships both bundles to S3 and runs the deploy on the machine through SSM.
+      # The script exits non-zero unless SSM reports Success.
+      - name: Deploy
+        env:
+          SKIP_WEB: ${{ inputs.skip_web }}
+        run: |
+          args=("$DEPLOY_ENV")
+          if [ "$SKIP_WEB" = true ]; then args+=(--no-web); fi
+          scripts/deploy-api-aws.sh "${args[@]}"
+
+      # The deploy already waited for the containers on the machine. This checks the public path (DNS, TLS,
+      # Caddy) and /readyz, which also asks MongoDB. Up to two minutes of retries per URL.
+      - name: Smoke check
+        timeout-minutes: 10
+        run: |
+          for url in "https://$WEB_HOST/login" "https://$API_HOST/healthz" "https://$API_HOST/readyz"; do
+            deadline=$((SECONDS + 120))
+            while :; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
+              [ "$code" = 200 ] && { echo "ok    $url"; break; }
+              [ "$SECONDS" -lt "$deadline" ] || { echo "::error::$url answered $code, expected 200"; exit 1; }
+              echo "retry $url (got $code)"
+              sleep 5
+            done
+          done
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          STATUS: ${{ job.status }}
+          SKIP_WEB: ${{ inputs.skip_web }}
+        run: |
+          version="-"
+          if [ -n "$DEPLOY_REF" ]; then version="$DEPLOY_REF"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
+          web_image=rebuilt
+          if [ "$SKIP_WEB" = true ]; then web_image="skipped (API only)"; fi
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Deploy ${DEPLOY_ENV}: ${STATUS}
+
+          | | |
+          |---|---|
+          | Environment | ${DEPLOY_ENV} |
+          | Ref | ${GITHUB_REF_NAME} (${GITHUB_REF_TYPE}) |
+          | Commit | ${GITHUB_SHA} |
+          | Version | ${version} |
+          | Web image | ${web_image} |
+          | Web | https://${WEB_HOST} |
+          | API | https://${API_HOST} |
+          EOF
