@@ -13,6 +13,7 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `hydration.spec.ts`        | Forms and choices rendered on the server stay disabled until the page is interactive: sign-in, settings, the landing form                                |
 | `session-detail.spec.ts`   | Replay, transcript click-to-seek, the console and network tabs, the ticket panel, empty states, another organisation's session                           |
 | `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
+| `connections.spec.ts`      | Linear and GitHub connected once per organisation, destinations per project, test, deliver, retry, a missed session, disconnect, a pause holds           |
 | `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |
 | `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                              |
 | `ux.spec.ts`               | Theme on a first visit, ways in, the last organisation, breadcrumbs, search, titles and summaries, the player layout, dense rows and phone cards, more   |
@@ -62,6 +63,12 @@ fresh account per test. To run those against a stack you started yourself, add `
 | `E2E_WEB_PORT`, `E2E_API_PORT`, `E2E_MONGO_PORT` | 3115, 8115, 27115          | Ports of the suite's own stack                         |
 | `E2E_WEB_DIR`                                    | `apps/web`                 | Where to build and start the web app                   |
 | `E2E_MONGO_CONTAINER`                            | `showbug-e2e-mongo`        | Name of the throwaway MongoDB container                |
+| `E2E_LINEAR_PORT`, `E2E_GITHUB_PORT`             | 8116, 8117                 | The fake Linear and GitHub the API is pointed at       |
+
+**Linear and GitHub** are fakes (`scripts/providers.ts`, started with the stack). The API reaches them through
+`PROVIDER_URLS`, which it reads only outside production. All their state is kept per credential, so a test makes its
+own with `provider("linear" | "github")` (`support/providers.ts`): `.credential`, `.revoked` (the provider refuses it),
+`.issues()` and `.fail(status, times)`.
 
 ## Writing a test
 

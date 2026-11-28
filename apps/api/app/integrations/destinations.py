@@ -1,5 +1,10 @@
-"""What a destination row holds, how its secrets are sealed, and the shape the dashboard sees."""
+"""
+What a destination row holds, how a secret is sealed, and the shape the dashboard sees. A destination is one
+project's place for reports: a webhook (its signing secret is sealed on the row) or the team or repository a
+connection (app/integrations/connections.py) sends to.
+"""
 
+from collections.abc import Mapping
 from typing import Any, Final
 
 from ..tenancy.secretbox import SecretBox
@@ -11,15 +16,21 @@ MAX_PER_PROJECT: Final = 10
 RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120}
 
 
-def context(row: dict[str, Any], purpose: str) -> str:
-    return f"{row['org_id']}/{row['project_id']}/{row['_id']}/{purpose}"
+def context(row: Mapping[str, Any], purpose: str) -> str:
+    """What a secret is bound to: its project's destination, or its organisation's connection."""
+    where = (
+        f"{row['org_id']}/{row['project_id']}"
+        if "project_id" in row
+        else f"{row['org_id']}/connection"
+    )
+    return f"{where}/{row['_id']}/{purpose}"
 
 
-def seal(box: SecretBox, row: dict[str, Any], purpose: str, secret: str) -> str:
+def seal(box: SecretBox, row: Mapping[str, Any], purpose: str, secret: str) -> str:
     return box.seal(secret, context=context(row, purpose))
 
 
-def open_(box: SecretBox, row: dict[str, Any], field: str, purpose: str) -> str | None:
+def open_(box: SecretBox, row: Mapping[str, Any], field: str, purpose: str) -> str | None:
     sealed = row.get(field)
     return box.open(sealed, context=context(row, purpose)) if sealed else None
 
@@ -29,16 +40,23 @@ def storable(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in row.items() if k not in ("org_id", "project_id")}
 
 
-def view(row: dict[str, Any]) -> dict[str, Any]:
-    """Never a secret: `account` is who it is connected as, `config` what the admin picked."""
+def view(row: dict[str, Any], connection: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """
+    Never a secret: `account` is who it is connected as (a webhook's host, or the connection's account),
+    `config` what the admin picked. A connection the provider refused makes its destinations `error`.
+    """
     config = dict(row.get("config") or {})
     health = row.get("health") or {}
+    status = row["status"]
+    if connection is not None and connection["status"] == "error" and status != "setup":
+        status = "error"
     return {
         "id": row["_id"],
         "kind": row["kind"],
-        "status": row["status"],
+        "status": status,
         "auth": row["auth"],
-        "account": row.get("account") or {},
+        "account": (connection or row).get("account") or {},
+        "connection": connection,
         "config": config,
         "health": {
             "failures": health.get("failures", 0),
@@ -46,6 +64,7 @@ def view(row: dict[str, Any]) -> dict[str, Any]:
             "lastError": health.get("last_error"),
             "lastErrorAt": health.get("last_error_at"),
             "lastOkAt": health.get("last_ok_at"),
+            "lastTest": health.get("last_test"),
         },
         "previousSecretUntil": row.get("previous_secret_until"),
         "createdAt": row["created_at"],

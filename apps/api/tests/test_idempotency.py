@@ -95,7 +95,7 @@ async def test_a_failure_frees_the_key(client: httpx.AsyncClient, world: World):
 
 
 async def test_a_provider_failure_is_not_remembered_either(client: httpx.AsyncClient, world: World):
-    url = f"{projects_url(world)}/{world.a.project_id}/integrations/linear/api-key"
+    url = f"/api/v1/orgs/{world.a.org_id}/connections/linear/api-key"
     headers = keyed(world.a.token, "linear-1")
     for _ in range(
         2

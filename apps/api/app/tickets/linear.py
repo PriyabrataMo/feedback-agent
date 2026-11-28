@@ -9,6 +9,7 @@ if the earlier attempt landed.
 
 import asyncio
 import hashlib
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -35,6 +36,26 @@ mutation IssueCreate($input: IssueCreateInput!) {
 }
 """
 _LOOKUP = "query IssueLookup($id: String!) { issue(id: $id) { id identifier url } }"
+
+
+# What `codeify` leaves alone: code (fenced or inline), comments, tags, URLs, and an escaped character.
+_PROTECTED = re.compile(
+    r"(?P<fence>`{3,}).*?(?P=fence)|`[^`\n]*`|<!--.*?-->|<[^>\n]*>|https?://\S+|\\.", re.DOTALL
+)
+# `cart.total`, `index.md`: two or more names joined by dots, not part of a path, an address or a version.
+_DOTTED = re.compile(r"(?<![\w$.@/#:\\-])[A-Za-z_$][\w$]+(?:\.[A-Za-z_$][\w$]+)+(?![\w$@/-])")
+
+
+def codeify(markdown: str) -> str:
+    """Linear turns any `word.word` into a link, so an error like cart.total is undefined is put in backticks."""
+    out: list[str] = []
+    last = 0
+    for found in _PROTECTED.finditer(markdown):
+        out.append(_DOTTED.sub(r"`\g<0>`", markdown[last : found.start()]))
+        out.append(found.group())
+        last = found.end()
+    out.append(_DOTTED.sub(r"`\g<0>`", markdown[last:]))
+    return "".join(out)
 
 
 def issue_uuid(idempotency_key: str) -> str:
@@ -99,7 +120,7 @@ class LinearSink:
             "id": issue_id,
             "teamId": self._team_id,
             "title": draft.title,
-            "description": draft.body_markdown[:_MAX_DESCRIPTION],
+            "description": codeify(draft.body_markdown)[:_MAX_DESCRIPTION],
             "priority": _PRIORITY.get(draft.severity, 0),
         }
         if self._label_ids:
@@ -175,6 +196,7 @@ class LinearSink:
         if response.status_code >= 400 or errors:
             raise TicketError(
                 f"Linear error (HTTP {response.status_code}): {messages or 'no detail'}",
+                retry_after=parse_retry_after(response),  # honoured when the next try is scheduled
                 status=response.status_code,
             )
         data = body.get("data")

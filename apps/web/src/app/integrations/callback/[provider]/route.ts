@@ -19,27 +19,34 @@ export async function GET(
   }
   const q = url.searchParams;
   const back = (path: string, notice: string) =>
-    NextResponse.redirect(new URL(`${path}?notice=${notice}`, url));
+    NextResponse.redirect(
+      new URL(`${path}${path.includes("?") ? "&" : "?"}notice=${notice}`, url),
+    );
   if (q.get("error")) return back("/dashboard", "provider_refused");
   try {
-    const done = await call<{ orgId: string; projectId: string }>(
-      "/integrations/oauth/complete",
-      {
-        method: "POST",
-        token,
-        body: {
-          provider,
-          state: q.get("state") ?? "",
-          code: q.get("code") ?? "",
-          installationId: q.get("installation_id") ?? undefined,
-          setupAction: q.get("setup_action") ?? undefined,
-        },
+    const done = await call<{
+      orgId: string;
+      projectId: string | null;
+      connectionId: string;
+    }>("/integrations/oauth/complete", {
+      method: "POST",
+      token,
+      body: {
+        provider,
+        state: q.get("state") ?? "",
+        code: q.get("code") ?? "",
+        installationId: q.get("installation_id") ?? undefined,
+        setupAction: q.get("setup_action") ?? undefined,
       },
-    );
-    return back(
-      `/dashboard/${encodeURIComponent(done.orgId)}/projects/${encodeURIComponent(done.projectId)}/integrations`,
-      "connected",
-    );
+    });
+    const org = encodeURIComponent(done.orgId);
+    // From a project's page, back to it with the new connection to carry on with; from settings, back to settings.
+    return done.projectId
+      ? back(
+          `/dashboard/${org}/projects/${encodeURIComponent(done.projectId)}/integrations?connection=${encodeURIComponent(done.connectionId)}`,
+          "connected",
+        )
+      : back(`/dashboard/${org}/settings/integrations`, "connected");
   } catch (error) {
     const code =
       error instanceof PlatformError ? error.code : "provider_unavailable";

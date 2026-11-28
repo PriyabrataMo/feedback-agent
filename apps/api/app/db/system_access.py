@@ -179,13 +179,14 @@ PURPOSES: Final[dict[str, Purpose]] = {
         ),
         _purpose(
             "oauth_callback",
-            "Finish an OAuth or app-install flow: the state names its org and project, and is used once.",
+            "Finish an OAuth or app-install flow: the state names its org (and the project it started "
+            "from), and is used once.",
             oauth_states={FIND_ONE: keyed("_id"), FIND_ONE_AND_UPDATE: keyed("_id")},
         ),
         _purpose(
             "github_app_webhook",
-            "GitHub reports an installation was deleted or suspended: mark the destinations using it.",
-            destinations={UPDATE_MANY: keyed("config.installation_id")},
+            "GitHub reports an installation was deleted or suspended: mark the connections using it.",
+            connections={UPDATE_MANY: keyed("config.installation_id")},
         ),
         _purpose(
             "session_sweeper",

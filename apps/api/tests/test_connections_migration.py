@@ -1,0 +1,285 @@
+"""
+Migration 0007 (expand): every Linear and GitHub destination gets a connection of its own, and the build that
+is still running keeps working, because nothing it reads is changed or removed.
+"""
+
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from pymongo import AsyncMongoClient
+from pymongo.errors import WriteError
+from tenancy_kit import NOW
+
+from app.db import MIGRATIONS, Mongo
+from app.db.migrate import apply_pending
+from app.db.migrations.m0007_connections import _adopt
+from app.integrations.destinations import open_
+from app.tenancy.secretbox import SecretBox
+
+ORG = "org_legacy"
+BEFORE = MIGRATIONS[:6]  # what the running build knows
+
+
+def legacy(project: str, dest_id: str, kind: str, auth: str, **over: Any) -> dict[str, Any]:
+    """A destination exactly as the build before connections wrote it."""
+    return {
+        "_id": dest_id,
+        "org_id": ORG,
+        "project_id": project,
+        "kind": kind,
+        "status": "active",
+        "auth": auth,
+        "account": {"id": "acct", "name": "Acme"},
+        "config": {},
+        "health": {"failures": 0},
+        "created_by": "usr_dana",
+        "created_at": NOW,
+        "updated_at": NOW,
+        **over,
+    }
+
+
+def sealed(box: SecretBox, row: dict[str, Any], purpose: str, plain: str) -> str:
+    return box.seal(plain, context=f"{row['org_id']}/{row['project_id']}/{row['_id']}/{purpose}")
+
+
+@pytest.fixture
+def box(monkeypatch: pytest.MonkeyPatch) -> SecretBox:
+    key = SecretBox.generate_key()
+    monkeypatch.setenv(
+        "SECRETS_KEY", key
+    )  # what the backfill's settings read, as the deploy's env file does
+    return SecretBox([key])
+
+
+async def seeded(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any], box: SecretBox
+) -> tuple[Any, dict[str, dict[str, Any]]]:
+    mongo = await fresh_mongo()
+    database = raw_client[mongo.db_name]
+    await apply_pending(database, BEFORE)
+    rows: dict[str, dict[str, Any]] = {}
+
+    def add(name: str, row: dict[str, Any], **secrets: str) -> None:
+        for field, (purpose, plain) in {
+            "secret_enc": ("token", secrets.get("token", "")),
+            "refresh_enc": ("refresh", secrets.get("refresh", "")),
+        }.items():
+            if plain:
+                row[field] = sealed(box, row, purpose, plain)
+        rows[name] = row
+
+    add(
+        "key",
+        legacy(
+            "prj_1",
+            "dst_key",
+            "linear",
+            "api_key",
+            config={"team_id": "t1", "team_name": "Core", "label_ids": ["l1"]},
+            health={"failures": 0, "last_ok_at": NOW},
+        ),
+        token="lin_api_key_value",
+    )
+    add(
+        "oauth",
+        legacy("prj_1", "dst_oauth", "linear", "oauth", status="setup", token_expires_at=NOW),
+        token="lin_oauth_access",
+        refresh="lin_oauth_refresh",
+    )
+    add(
+        "pat",
+        legacy(
+            "prj_2",
+            "dst_pat",
+            "github",
+            "pat",
+            config={"repo": "acme/shop", "repo_id": "9", "labels": ["bug"]},
+        ),
+        token="github_pat_value",
+    )
+    add(
+        "app",
+        legacy(
+            "prj_2",
+            "dst_app",
+            "github",
+            "app",
+            status="error",
+            config={"installation_id": "42", "repo": "acme/shop"},
+            health={
+                "failures": 2,
+                "last_error": "The GitHub App was uninstalled",
+                "last_error_at": NOW,
+            },
+        ),
+    )
+    add(
+        "hook",
+        legacy(
+            "prj_1",
+            "dst_hook",
+            "webhook",
+            "secret",
+            config={"url": "https://hooks.example/in", "events": ["session.completed"]},
+        ),
+        webhook="x",
+    )
+    rows["hook"]["secret_enc"] = sealed(box, rows["hook"], "webhook", "whsec_value")
+    # A secret that was sealed under another key cannot be opened: it is left with its destination.
+    other = SecretBox([SecretBox.generate_key()])
+    add("lost", legacy("prj_2", "dst_lost", "linear", "api_key", config={"team_id": "t2"}))
+    rows["lost"]["secret_enc"] = sealed(other, rows["lost"], "token", "lin_api_lost")
+    await database["destinations"].insert_many(list(rows.values()))
+    return database, rows
+
+
+async def test_each_destination_becomes_a_connection_of_its_own(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any], box: SecretBox
+) -> None:
+    database, rows = await seeded(fresh_mongo, raw_client, box)
+    assert await apply_pending(database, MIGRATIONS) == [m.version for m in MIGRATIONS[6:]]
+
+    conns = {c["_id"]: c async for c in database["connections"].find({})}
+    dests = {d["_id"]: d async for d in database["destinations"].find({})}
+    assert len(conns) == 4  # key, oauth, pat, app
+
+    def connection_of(dest_id: str) -> dict[str, Any]:
+        return conns[dests[dest_id]["connection_id"]]
+
+    key = connection_of("dst_key")
+    assert (key["org_id"], key["kind"], key["auth"], key["status"]) == (
+        ORG,
+        "linear",
+        "api_key",
+        "active",
+    )
+    assert key["account"] == {"id": "acct", "name": "Acme"} and key["created_at"] == NOW
+    assert key["created_by"] == "usr_dana" and key["health"] == {"last_ok_at": NOW}
+    # Re-sealed to the connection (so it is bound to it, not to the destination), and it still opens.
+    assert open_(box, key, "secret_enc", "token") == "lin_api_key_value"
+    with pytest.raises(Exception, match="wrong_context"):
+        box.open(key["secret_enc"], context=f"{ORG}/prj_1/dst_key/token")
+
+    oauth = connection_of("dst_oauth")
+    assert open_(box, oauth, "secret_enc", "token") == "lin_oauth_access"
+    assert open_(box, oauth, "refresh_enc", "refresh") == "lin_oauth_refresh"
+    assert oauth["token_expires_at"] == NOW.replace(tzinfo=UTC)
+
+    pat = connection_of("dst_pat")
+    assert (pat["kind"], pat["auth"]) == ("github", "pat") and open_(
+        box, pat, "secret_enc", "token"
+    ) == "github_pat_value"
+
+    app = connection_of("dst_app")
+    assert app["config"] == {"installation_id": "42"} and "secret_enc" not in app
+    # An error belongs to the connection now, and the destination is what it was set up to be.
+    assert (
+        app["status"] == "error" and app["health"]["last_error"] == "The GitHub App was uninstalled"
+    )
+    assert dests["dst_app"]["status"] == "active" and dests["dst_oauth"]["status"] == "setup"
+
+    # Different destinations never share a connection, and a webhook has none.
+    assert len({d["connection_id"] for d in dests.values() if "connection_id" in d}) == 4
+    assert "connection_id" not in dests["dst_hook"]
+    # What could not be opened is left alone, to be connected again.
+    assert (
+        "connection_id" not in dests["dst_lost"]
+        and dests["dst_lost"]["secret_enc"] == rows["lost"]["secret_enc"]
+    )
+
+
+async def test_the_build_still_running_can_read_and_write_what_it_always_did(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any], box: SecretBox
+) -> None:
+    database, rows = await seeded(fresh_mongo, raw_client, box)
+    await apply_pending(database, MIGRATIONS)
+
+    # Every destination keeps its own sealed credentials, readable with the old context, and its old fields.
+    for name in ("key", "oauth", "pat"):
+        row = await database["destinations"].find_one({"_id": rows[name]["_id"]})
+        assert row["secret_enc"] == rows[name]["secret_enc"] and row["auth"] == rows[name]["auth"]
+        assert open_(box, row, "secret_enc", "token")  # the context it was sealed with
+    assert (await database["destinations"].find_one({"_id": "dst_key"}))["config"][
+        "team_id"
+    ] == "t1"
+
+    # The old build still writes destinations without a connection, and OAuth states that name a project.
+    later = legacy("prj_3", "dst_later", "linear", "api_key", config={"team_id": "t3"})
+    later["secret_enc"] = sealed(box, later, "token", "lin_api_later")
+    await database["destinations"].insert_one(later)
+    now = datetime.now(UTC)
+    await database["oauth_states"].insert_one(
+        {
+            "_id": "a" * 64,
+            "org_id": ORG,
+            "project_id": "prj_1",
+            "user_id": "usr_dana",
+            "provider": "linear",
+            "created_at": now,
+            "expires_at": now,
+        }
+    )
+    # The new build starts a state for an organisation with no project.
+    await database["oauth_states"].insert_one(
+        {
+            "_id": "b" * 64,
+            "org_id": ORG,
+            "user_id": "usr_dana",
+            "provider": "github",
+            "created_at": now,
+            "expires_at": now,
+        }
+    )
+
+
+async def test_the_backfill_can_be_run_again_and_picks_up_what_the_old_build_made_meanwhile(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any], box: SecretBox
+) -> None:
+    database, _ = await seeded(fresh_mongo, raw_client, box)
+    await apply_pending(database, MIGRATIONS)
+    before = [c async for c in database["connections"].find({}).sort("_id")]
+
+    await _adopt(database)  # nothing new: nothing changes, nothing is sealed twice
+    assert [c async for c in database["connections"].find({}).sort("_id")] == before
+
+    later = legacy("prj_3", "dst_later", "linear", "api_key", config={"team_id": "t3"})
+    later["secret_enc"] = sealed(box, later, "token", "lin_api_later")
+    await database["destinations"].insert_one(later)
+    await _adopt(database)
+    row = await database["destinations"].find_one({"_id": "dst_later"})
+    conn = await database["connections"].find_one({"_id": row["connection_id"]})
+    assert open_(box, conn, "secret_enc", "token") == "lin_api_later"
+    assert await database["connections"].count_documents({}) == len(before) + 1
+
+
+async def test_the_new_collection_judges_its_rows_like_every_other(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any]
+) -> None:
+    mongo = await fresh_mongo()
+    await mongo.migrate()
+    connections = raw_client[mongo.db_name]["connections"]
+    good = {
+        "_id": "con_1",
+        "org_id": ORG,
+        "kind": "linear",
+        "auth": "api_key",
+        "status": "active",
+        "created_at": NOW,
+    }
+    for bad in (
+        {**good, "_id": "con_2", "kind": "jira"},
+        {**good, "_id": "con_3", "status": "paused"},
+        {**good, "_id": "con_4", "org_id": "../org"},
+        {**good, "_id": "con_5", "secret_enc": "plaintext"},
+    ):
+        with pytest.raises(WriteError):
+            await connections.insert_one(bad)
+    await connections.insert_one(good)
+    destinations = raw_client[mongo.db_name]["destinations"]
+    with pytest.raises(WriteError):  # a connection id is an id
+        await destinations.insert_one(
+            legacy("prj_1", "dst_bad", "linear", "api_key", connection_id="a b")
+        )

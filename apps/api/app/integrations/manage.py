@@ -1,14 +1,9 @@
 """
-What the dashboard can do with a project's integrations. Owners and admins change them, viewers see them
-and the delivery log. Every change is audit-logged in the same transaction. Secrets go in sealed and
-never come back out: a view shows who a destination is connected as, nothing more.
+What the dashboard can do with a project's destinations and its delivery log. Owners and admins change them,
+viewers see them. A destination is a webhook (its signing secret sealed on the row) or the team or repository
+a connection (app/integrations/connections.py) sends to. Every change is audit-logged in the same transaction.
 """
 
-import hashlib
-import hmac
-import json
-import re
-import secrets
 import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -17,45 +12,28 @@ from typing import Any, Final
 import httpx
 
 from .. import pagination
-from ..db import Tx
+from ..db import DuplicateKey, Tx
 from ..state import Services
 from ..tenancy import audit
-from ..tenancy.dashboard_auth import Actor, OrgAccess, org_access
+from ..tenancy.dashboard_auth import Actor, OrgAccess
 from ..tenancy.errors import Conflict, Invalid, NotFound
 from ..tenancy.ids import is_id, new_id
+from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope, narrow
 from ..tickets import TicketError
 from ..tickets.sanitize import clean_line
-from . import github, linear, webhook
+from . import connections, github, webhook
+from .connections import required_text
 from .destinations import MAX_PER_PROJECT, SECRETS, delivery_view, open_, seal, storable, view
-from .queue import new_delivery
+from .queue import TRACKERS, new_delivery, wants
 from .ssrf import Resolver, UnsafeUrl, check_url, system_resolver, vetted_address
 
-STATE_TTL: Final = timedelta(minutes=10)
 ROTATION_OVERLAP: Final = timedelta(hours=24)
-_REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
-
-
-def callback_url(services: Services, provider: str) -> str:
-    return f"{services.settings.dashboard_base_url}/integrations/callback/{provider}"
-
-
-def providers(services: Services) -> dict[str, Any]:
-    s = services.settings
-    return {
-        "linear": {"oauth": bool(s.linear_client_id and s.linear_client_secret), "apiKey": True},
-        "github": {
-            "app": bool(
-                s.github_app_id
-                and s.github_app_private_key
-                and s.github_app_slug
-                and s.github_app_client_id
-                and s.github_app_client_secret
-            ),
-            "pat": True,
-        },
-        "webhook": {"events": list(webhook.EVENTS)},
-    }
+# What each kind of tracker destination lets the admin choose.
+TRACKER_FIELDS: Final = {
+    "linear": {"teamId", "teamName", "labelIds", "linearProjectId"},
+    "github": {"repo", "repoId", "labels"},
+}
 
 
 # --- reading -------------------------------------------------------------------------------------
@@ -87,7 +65,13 @@ async def overview(services: Services, access: OrgAccess, project_id: object) ->
         .coll("destinations")
         .find({}, limit=MAX_PER_PROJECT, sort=[("created_at", 1)])
     )
-    return {"destinations": [view(r) for r in rows], "providers": providers(services)}
+    linked = await connections.summaries(
+        services, access.scope, [r["connection_id"] for r in rows if r.get("connection_id")]
+    )
+    return {
+        "destinations": [view(r, linked.get(str(r.get("connection_id")))) for r in rows],
+        "providers": connections.providers(services),
+    }
 
 
 async def deliveries(
@@ -152,7 +136,11 @@ async def _titles(services: Services, scope: ProjectScope, ids: list[str]) -> di
 
 
 async def _insert(
-    services: Services, actor: Actor, scope: ProjectScope, row: dict[str, Any], how: str
+    services: Services,
+    actor: Actor,
+    scope: ProjectScope,
+    row: dict[str, Any],
+    meta: Mapping[str, Any],
 ) -> dict[str, Any]:
     async def body(tx: Tx) -> None:
         views = tx.project(scope)
@@ -167,7 +155,7 @@ async def _insert(
             action="integration.connected",
             at=row["created_at"],
             target={"destination_id": row["_id"], "kind": row["kind"]},
-            meta={"auth": how},
+            meta=meta,
         )
 
     await services.mongo.transaction(body)
@@ -189,158 +177,6 @@ def _base(scope: ProjectScope, kind: str, auth: str, actor: Actor, now: datetime
         "created_at": now,
         "updated_at": now,
     }
-
-
-def _text(value: object, max_len: int, code: str = "invalid") -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > max_len:
-        raise Invalid(code)
-    return value.strip()
-
-
-async def start_oauth(
-    services: Services, actor: Actor, access: OrgAccess, project_id: object, provider: str
-) -> dict[str, str]:
-    """A single-use state bound to this user, org and project; Linear also gets a PKCE verifier."""
-    available = providers(services)
-    if provider == "linear" and not available["linear"]["oauth"]:
-        raise Invalid("linear_oauth_not_configured")
-    if provider == "github" and not available["github"]["app"]:
-        raise Invalid("github_app_not_configured")
-    scope = await _scope(services, access, project_id)
-    now = services.clock.now()
-    state = secrets.token_urlsafe(32)
-    state_id = hashlib.sha256(state.encode()).hexdigest()
-    row: dict[str, Any] = {
-        "_id": state_id,
-        "user_id": actor.user_id,
-        "provider": provider,
-        "created_at": now,
-        "expires_at": now + STATE_TTL,
-    }
-    s = services.settings
-    if provider == "linear":
-        verifier, challenge = linear.pkce_pair()
-        row["verifier_enc"] = services.secrets.seal(verifier, context=f"oauth/{state_id}")
-        url = linear.authorize_url(
-            client_id=s.linear_client_id or "",
-            redirect_uri=callback_url(services, "linear"),
-            state=state,
-            challenge=challenge,
-        )
-    else:
-        url = github.install_url(s.github_app_slug or "", state)
-    await services.mongo.project(scope).coll("oauth_states").insert_one(row)
-    return {"url": url}
-
-
-async def complete_oauth(
-    services: Services, actor: Actor, body: Mapping[str, Any], http: httpx.AsyncClient
-) -> dict[str, str]:
-    """
-    The provider sent the browser back to the dashboard, which forwards the query here with the
-    user's session. The state must be unused, fresh, and started by this same user.
-    """
-    provider = body.get("provider")
-    state = body.get("state")
-    if provider not in ("linear", "github") or not isinstance(state, str) or len(state) > 200:
-        raise Invalid("invalid_state")
-    now = services.clock.now()
-    state_id = hashlib.sha256(state.encode()).hexdigest()
-    row = (
-        await services.mongo.system("oauth_callback")
-        .coll("oauth_states")
-        .find_one_and_update({"_id": state_id, "used_at": None}, {"$set": {"used_at": now}})
-    )
-    if (
-        row is None
-        or row["expires_at"] <= now
-        or row["user_id"] != actor.user_id
-        or row["provider"] != provider
-    ):
-        raise Invalid("invalid_state")
-    access = await org_access(services, actor, row["org_id"], "admin")
-    scope = await _scope(services, access, row["project_id"])
-    s = services.settings
-    code = _text(body.get("code"), 512, "invalid_code")
-    try:
-        if provider == "linear":
-            verifier = services.secrets.open(row["verifier_enc"], context=f"oauth/{state_id}")
-            tokens = await linear.exchange_code(
-                http,
-                code=code,
-                verifier=verifier,
-                redirect_uri=callback_url(services, "linear"),
-                client_id=s.linear_client_id or "",
-                client_secret=s.linear_client_secret or "",
-                now=now,
-            )
-            account = await linear.whoami(linear.api(http, tokens.access, oauth=True))
-            dest = _base(scope, "linear", "oauth", actor, now)
-            dest["account"] = account
-            dest["secret_enc"] = seal(services.secrets, dest, "token", tokens.access)
-            if tokens.refresh:
-                dest["refresh_enc"] = seal(services.secrets, dest, "refresh", tokens.refresh)
-            dest["token_expires_at"] = tokens.expires_at
-        else:
-            if body.get("setupAction") == "request":
-                raise Invalid("github_install_pending")
-            installation = _text(body.get("installationId"), 20, "invalid_installation")
-            if not installation.isdigit():
-                raise Invalid("invalid_installation")
-            login = await github.verify_installation(
-                http,
-                code=code,
-                installation_id=installation,
-                client_id=s.github_app_client_id or "",
-                client_secret=s.github_app_client_secret or "",
-            )
-            dest = _base(scope, "github", "app", actor, now)
-            dest["account"] = {"id": installation, "name": login}
-            dest["config"] = {"installation_id": installation}
-    except TicketError as exc:
-        raise Invalid("provider_refused" if exc.auth else "provider_unavailable") from None
-    created = await _insert(services, actor, scope, dest, dest["auth"])
-    return {"orgId": scope.org_id, "projectId": scope.project_id, "destinationId": created["_id"]}
-
-
-async def connect_linear_key(
-    services: Services,
-    actor: Actor,
-    access: OrgAccess,
-    project_id: object,
-    body: Mapping[str, Any],
-    http: httpx.AsyncClient,
-) -> dict[str, Any]:
-    key = _text(body.get("apiKey"), 200, "invalid_api_key")
-    scope = await _scope(services, access, project_id)
-    try:
-        account = await linear.whoami(linear.api(http, key, oauth=False))
-    except TicketError as exc:
-        raise Invalid("provider_refused" if not exc.retryable else "provider_unavailable") from None
-    dest = _base(scope, "linear", "api_key", actor, services.clock.now())
-    dest["account"] = account
-    dest["secret_enc"] = seal(services.secrets, dest, "token", key)
-    return view(await _insert(services, actor, scope, dest, "api_key"))
-
-
-async def connect_github_pat(
-    services: Services,
-    actor: Actor,
-    access: OrgAccess,
-    project_id: object,
-    body: Mapping[str, Any],
-    http: httpx.AsyncClient,
-) -> dict[str, Any]:
-    token = _text(body.get("token"), 300, "invalid_token")
-    scope = await _scope(services, access, project_id)
-    try:
-        login = await github.whoami(http, token)
-    except TicketError as exc:
-        raise Invalid("provider_refused" if not exc.retryable else "provider_unavailable") from None
-    dest = _base(scope, "github", "pat", actor, services.clock.now())
-    dest["account"] = {"name": login}
-    dest["secret_enc"] = seal(services.secrets, dest, "token", token)
-    return view(await _insert(services, actor, scope, dest, "pat"))
 
 
 async def _check_hook_url(services: Services, url: object, resolve: Resolver) -> str:
@@ -380,8 +216,77 @@ async def create_webhook(
     dest |= {"status": "active", "config": {"url": url, "events": events}}
     dest["account"] = {"name": httpx.URL(url).host}
     dest["secret_enc"] = seal(services.secrets, dest, "webhook", secret)
-    created = await _insert(services, actor, scope, dest, "secret")
+    created = await _insert(services, actor, scope, dest, {"auth": "secret"})
     return {"destination": view(created), "secret": secret}
+
+
+async def _linked(services: Services, access: OrgAccess, row: dict[str, Any]) -> dict[str, Any]:
+    """The destination as the dashboard sees it, with the connection it sends through."""
+    found = await connections.summaries(
+        services, access.scope, [row["connection_id"]] if row.get("connection_id") else []
+    )
+    return view(row, found.get(str(row.get("connection_id"))))
+
+
+def _tracker_config(kind: str, patch: Mapping[str, Any], config: dict[str, Any]) -> bool:
+    """Applies the choices in `patch` to `config`. True when there is a team or repository to send to."""
+    if kind == "linear":
+        if "teamId" in patch:
+            config["team_id"] = required_text(patch["teamId"], 64)
+            config["team_name"] = required_text(patch.get("teamName") or patch["teamId"], 120)
+            config.setdefault("label_ids", [])
+        if "labelIds" in patch:
+            config["label_ids"] = _ids(patch["labelIds"])
+        if "linearProjectId" in patch:
+            config["linear_project_id"] = (
+                required_text(patch["linearProjectId"], 64) if patch["linearProjectId"] else None
+            )
+        return bool(config.get("team_id"))
+    if "repo" in patch:
+        repo = required_text(patch["repo"], 201)
+        if not github.REPO.fullmatch(repo):
+            raise Invalid("invalid_repo")
+        config["repo"] = repo
+        repo_id = patch.get("repoId")
+        config["repo_id"] = (
+            str(repo_id) if isinstance(repo_id, (str, int)) and str(repo_id).isdigit() else None
+        )
+    if "labels" in patch:
+        config["labels"] = _ids(patch["labels"], 10)
+    return bool(config.get("repo"))
+
+
+async def create_tracker(
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    project_id: object,
+    body: Mapping[str, Any],
+) -> dict[str, Any]:
+    """
+    A Linear or GitHub destination that sends through one of the org's connections. With the team or
+    repository chosen it is active at once, so no report arrives before it is ready.
+    """
+    kind = body.get("kind")
+    if kind not in TRACKER_FIELDS:
+        raise Invalid("invalid_kind")
+    patch = {k: v for k, v in body.items() if k not in ("kind", "connectionId")}
+    if set(patch) - TRACKER_FIELDS[kind]:
+        raise Invalid()
+    scope = await _scope(services, access, project_id)
+    conn = await connections._row(services, access.scope, body.get("connectionId"))
+    if conn["kind"] != kind:
+        raise Invalid("connection_mismatch")
+    if conn["status"] != "active":
+        raise Invalid("connection_unavailable")
+    dest = _base(scope, kind, conn["auth"], actor, services.clock.now())
+    dest["connection_id"] = conn["_id"]
+    ready = _tracker_config(kind, patch, dest["config"])
+    dest["status"] = "active" if ready else "setup"
+    created = await _insert(
+        services, actor, scope, dest, {"auth": conn["auth"], "connection_id": conn["_id"]}
+    )
+    return await _linked(services, access, created)
 
 
 async def _change(
@@ -393,6 +298,7 @@ async def _change(
     action: str,
     meta: Mapping[str, Any] | None = None,
     then: Any = None,
+    access: OrgAccess | None = None,
 ) -> dict[str, Any]:
     now = services.clock.now()
 
@@ -422,13 +328,13 @@ async def _change(
     row = await services.mongo.transaction(body)
     if row is None:
         raise NotFound()
-    return view(row)
+    return await _linked(services, access, row) if access else view(row)
 
 
 def _ids(value: object, max_items: int = 20) -> list[str]:
     if not isinstance(value, list) or len(value) > max_items:
         raise Invalid()
-    return [_text(v, 100) for v in value]
+    return [required_text(v, 100) for v in value]
 
 
 async def update(
@@ -444,44 +350,17 @@ async def update(
     dest = await _dest(services, scope, destination_id)
     config = dict(dest.get("config") or {})
     kind = dest["kind"]
-    allowed = {
-        "linear": {"teamId", "teamName", "labelIds", "linearProjectId", "status"},
-        "github": {"repo", "repoId", "labels", "status"},
-        "webhook": {"url", "events", "status"},
-    }[kind]
+    allowed = {**TRACKER_FIELDS, "webhook": {"url", "events"}}[kind] | {"status"}
     if not patch or set(patch) - allowed:
         raise Invalid()
-    if kind == "linear":
-        if "teamId" in patch:
-            config["team_id"] = _text(patch["teamId"], 64)
-            config["team_name"] = _text(patch.get("teamName") or patch["teamId"], 120)
-            config.setdefault("label_ids", [])
-        if "labelIds" in patch:
-            config["label_ids"] = _ids(patch["labelIds"])
-        if "linearProjectId" in patch:
-            config["linear_project_id"] = (
-                _text(patch["linearProjectId"], 64) if patch["linearProjectId"] else None
-            )
-        ready = bool(config.get("team_id"))
-    elif kind == "github":
-        if "repo" in patch:
-            repo = _text(patch["repo"], 201)
-            if not _REPO.fullmatch(repo):
-                raise Invalid("invalid_repo")
-            config["repo"] = repo
-            repo_id = patch.get("repoId")
-            config["repo_id"] = (
-                str(repo_id) if isinstance(repo_id, (str, int)) and str(repo_id).isdigit() else None
-            )
-        if "labels" in patch:
-            config["labels"] = _ids(patch["labels"], 10)
-        ready = bool(config.get("repo"))
-    else:
+    if kind == "webhook":
         if "url" in patch:
             config["url"] = await _check_hook_url(services, patch["url"], resolve)
         if "events" in patch:
             config["events"] = _events(patch["events"])
         ready = True
+    else:
+        ready = _tracker_config(kind, patch, config) and bool(dest.get("connection_id"))
     status = dest["status"]
     if "status" in patch:
         if patch["status"] not in ("active", "paused"):
@@ -512,6 +391,7 @@ async def update(
         "integration.updated",
         {"fields": sorted(patch)},
         resume,
+        access,
     )
 
 
@@ -539,51 +419,6 @@ async def rotate_secret(
     return {"destination": row, "secret": secret}
 
 
-async def options(
-    services: Services,
-    access: OrgAccess,
-    project_id: object,
-    destination_id: object,
-    query: Mapping[str, str],
-    http: httpx.AsyncClient,
-) -> dict[str, Any]:
-    """Live pickers: Linear teams, labels and projects; GitHub repositories and labels."""
-    scope = await _scope(services, access, project_id)
-    dest = await _dest(services, scope, destination_id, reveal=True)
-    try:
-        if dest["kind"] == "linear":
-            token = open_(services.secrets, dest, "secret_enc", "token") or ""
-            api = linear.api(http, token, oauth=dest["auth"] == "oauth")
-            return await linear.options(
-                api, query.get("team") or (dest["config"] or {}).get("team_id")
-            )
-        if dest["kind"] == "github":
-            token, app = await _github_token(services, dest, http)
-            out: dict[str, Any] = {
-                "repos": await github.list_repos(http, token, app=app),
-                "labels": [],
-            }
-            repo = query.get("repo") or (dest["config"] or {}).get("repo")
-            if isinstance(repo, str) and _REPO.fullmatch(repo):
-                out["labels"] = await github.list_labels(http, token, repo)
-            return out
-    except TicketError as exc:
-        raise Invalid("provider_refused" if exc.auth else "provider_unavailable") from None
-    raise Invalid()
-
-
-async def _github_token(
-    services: Services, dest: dict[str, Any], http: httpx.AsyncClient
-) -> tuple[str, bool]:
-    if dest["auth"] == "pat":
-        return open_(services.secrets, dest, "secret_enc", "token") or "", False
-    s = services.settings
-    if not s.github_app_id or not s.github_app_private_key:
-        raise Invalid("github_app_not_configured")
-    tokens = github.AppTokens(http, s.github_app_id, s.github_app_private_key)
-    return await tokens.token(str(dest["config"]["installation_id"])), True
-
-
 async def test(
     services: Services,
     actor: Actor,
@@ -593,7 +428,7 @@ async def test(
     http: httpx.AsyncClient,
     resolve: Resolver = system_resolver,
 ) -> dict[str, Any]:
-    """Webhook: a signed `ping` event. Linear and GitHub: check the credentials reach the target."""
+    """Webhook: a signed `ping` event. Linear and GitHub: the connection's credentials reach the target."""
     scope = await _scope(services, access, project_id)
     dest = await _dest(services, scope, destination_id, reveal=True)
     started = time.monotonic()
@@ -605,7 +440,7 @@ async def test(
             body = webhook.encode(
                 event_id,
                 "ping",
-                services.clock.now().isoformat(),
+                iso(services.clock.now()) or "",
                 {"destination_id": dest["_id"], "message": "Test delivery from Showbug"},
             )
             code = await webhook.send(
@@ -617,21 +452,27 @@ async def test(
                 production=services.settings.is_production,
                 resolve=resolve,
             )
-        elif dest["kind"] == "linear":
-            token = open_(services.secrets, dest, "secret_enc", "token") or ""
-            await linear.whoami(linear.api(http, token, oauth=dest["auth"] == "oauth"))
+        elif not dest.get("connection_id"):
+            error = "this destination is not connected to an account"
         else:
-            token, app = await _github_token(services, dest, http)
-            repo = (dest["config"] or {}).get("repo")
-            if repo:
-                await github.list_labels(http, token, repo)
-            else:
-                await github.list_repos(http, token, app=app)
+            conn = await connections._row(
+                services, access.scope, dest["connection_id"], reveal=True
+            )
+            result = await connections.probe(
+                services, conn, http, (dest["config"] or {}).get("repo")
+            )
+            code, error = result["code"], result["error"]
     except TicketError as exc:
         code, error = exc.status, exc.message
-    latency = int((time.monotonic() - started) * 1000)
+    result = {
+        "ok": error is None,
+        "code": code,
+        "latencyMs": int((time.monotonic() - started) * 1000),
+        "error": error,
+    }
     now = services.clock.now()
-    # In the delivery log, marked as a test, so "Send test event" can be seen to have happened.
+    # In the delivery log, marked as a test, so "Send test event" can be seen to have happened; and on the
+    # destination, so its card keeps saying how the last test went.
     logged = new_delivery(dest, "test", "session.completed", now)
     logged |= {
         "key": f"{dest['_id']}:test:{logged['_id']}",  # the real key is one per session and event
@@ -640,11 +481,15 @@ async def test(
         "max_attempts": 1,
         "done_at": now,
         "last_code": code,
-        "last_latency_ms": latency,
+        "last_latency_ms": result["latencyMs"],
         "last_error": clean_line(error, 300) if error else None,
         "test": True,
     }
-    await services.mongo.project(scope).coll("deliveries").insert_one(logged)
+    views = services.mongo.project(scope)
+    await views.coll("deliveries").insert_one(logged)
+    await views.coll("destinations").update_one(
+        {"_id": dest["_id"]}, {"$set": {"health.last_test": connections.last_test(result, now)}}
+    )
     await audit.record(
         services.mongo,
         scope,
@@ -655,7 +500,7 @@ async def test(
         target={"destination_id": dest["_id"], "kind": dest["kind"]},
         meta={"ok": error is None, "code": code},
     )
-    return {"ok": error is None, "code": code, "latencyMs": latency, "error": error}
+    return result
 
 
 async def remove(
@@ -664,10 +509,10 @@ async def remove(
     access: OrgAccess,
     project_id: object,
     destination_id: object,
-    http: httpx.AsyncClient,
 ) -> None:
+    """Stops sending to this one place. The connection stays, for the org's other projects."""
     scope = await _scope(services, access, project_id)
-    dest = await _dest(services, scope, destination_id, reveal=True)
+    dest = await _dest(services, scope, destination_id)
     now = services.clock.now()
 
     async def body(tx: Tx) -> None:
@@ -688,10 +533,6 @@ async def remove(
         )
 
     await services.mongo.transaction(body)
-    if dest["kind"] == "linear" and dest["auth"] == "oauth":
-        token = open_(services.secrets, dest, "secret_enc", "token")
-        if token:
-            await linear.revoke(http, token)
 
 
 async def retry_delivery(
@@ -742,63 +583,68 @@ async def retry_delivery(
     return delivery_view(row)
 
 
-async def retry_session(services: Services, access: OrgAccess, session: Any) -> None:
-    """The session page's "retry ticket": every dead delivery of that session, due now."""
+async def tickets_of(services: Services, access: OrgAccess, session: Any) -> list[dict[str, Any]]:
+    """The issues this session made, one for each tracker that created one."""
+    rows = await (
+        services.mongo.project(ProjectScope(access.scope.org_id, session.project_id))
+        .coll("deliveries")
+        .find(
+            {
+                "session_id": session.id,
+                "event": "session.completed",
+                "kind": {"$in": list(TRACKERS)},
+                "status": "succeeded",
+            },
+            limit=MAX_PER_PROJECT,
+            sort=[("done_at", 1), ("_id", 1)],
+        )
+    )
+    return [
+        {"kind": r["kind"], "externalId": r.get("external_id"), "url": r.get("external_url")}
+        for r in rows
+    ]
+
+
+async def retry_session(services: Services, access: OrgAccess, session: Any) -> int:
+    """
+    The session page's "send ticket": every dead delivery of the session is due again, and each active or paused
+    destination that never got one (the session ended before it was connected) gets its first. How many were queued.
+    """
     scope = ProjectScope(access.scope.org_id, session.project_id)
     now = services.clock.now()
     views = services.mongo.project(scope)
-    res = await views.coll("deliveries").update_many(
-        {"session_id": session.id, "status": "dead", "test": {"$ne": True}},
-        {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now, "done_at": None}},
+    rows = await views.coll("deliveries").find(
+        {"session_id": session.id, "test": {"$ne": True}}, limit=100
     )
-    if res.modified:
+    dead = [r for r in rows if r["status"] == "dead"]
+    reached = {r["destination_id"] for r in rows if r["event"] == "session.completed"}
+    if dead:
+        await views.coll("deliveries").update_many(
+            {"_id": {"$in": [r["_id"] for r in dead]}, "status": "dead"},
+            {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now, "done_at": None}},
+        )
+    first = [
+        d
+        for d in await views.coll("destinations").find(
+            {"status": {"$in": ["active", "paused"]}}, limit=MAX_PER_PROJECT
+        )
+        if d["_id"] not in reached and wants(d, "session.completed")
+    ]
+    queued = len(dead)
+    for dest in first:
+        try:
+            await views.coll("deliveries").insert_one(
+                new_delivery(dest, session.id, "session.completed", now)
+            )
+            queued += 1
+        except DuplicateKey:  # a second click got there first
+            pass
+    if any(r["kind"] in TRACKERS for r in dead) or any(d["kind"] in TRACKERS for d in first):
         await views.coll("sessions").update_one(
-            {"_id": session.id, "ticket_status": "failed"},
+            {"_id": session.id, "ticket_status": {"$in": ["failed", "skipped"]}},
             {"$set": {"ticket_status": "pending", "ticket_error": None}},
         )
-
-
-# --- GitHub App events -----------------------------------------------------------------------------
-
-
-def github_signature_ok(secret: str | None, body: bytes, header: str | None) -> bool:
-    if not secret or not header:
-        return False
-    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header)
-
-
-async def github_event(services: Services, event: str | None, body: bytes) -> None:
-    """An uninstalled or suspended App leaves its destinations in `error` until reconnected."""
-    try:
-        payload = json.loads(body)
-    except ValueError:
-        raise Invalid() from None
-    if event != "installation" or not isinstance(payload, dict):
-        return
-    installation = str((payload.get("installation") or {}).get("id") or "")
-    action = payload.get("action")
-    if not installation.isdigit() or action not in ("deleted", "suspend", "unsuspend"):
-        return
-    now = services.clock.now()
-    rows = services.mongo.system("github_app_webhook").coll("destinations")
-    if action == "unsuspend":
-        await rows.update_many(
-            {
-                "config.installation_id": installation,
-                "status": "error",
-                "config.repo": {"$exists": True},
-            },
-            {"$set": {"status": "active", "health.last_error": None, "updated_at": now}},
-        )
-        return
-    message = (
-        "The GitHub App was uninstalled" if action == "deleted" else "The GitHub App was suspended"
-    )
-    await rows.update_many(
-        {"config.installation_id": installation},
-        {"$set": {"status": "error", "health.last_error": message, "updated_at": now}},
-    )
+    return queued
 
 
 # --- operator migration from the old env-wide tracker -----------------------------------------------
@@ -818,18 +664,20 @@ async def import_env(
     now = services.clock.now()
     operator = Actor("operator", "", None, None, "")
     if env.get("LINEAR_API_KEY") and env.get("LINEAR_TEAM_ID"):
-        dest = _base(scope, "linear", "api_key", operator, now)
+        conn = await connections.import_linear(
+            services, OrgScope(org_id), env["LINEAR_API_KEY"], env["LINEAR_TEAM_ID"]
+        )
         labels = [x.strip() for x in env.get("LINEAR_LABEL_IDS", "").split(",") if x.strip()]
+        dest = _base(scope, "linear", "api_key", operator, now)
         dest |= {
             "status": "active",
-            "account": {"name": "Linear (imported)"},
+            "connection_id": conn["_id"],
             "config": {
                 "team_id": env["LINEAR_TEAM_ID"],
                 "team_name": env["LINEAR_TEAM_ID"],
                 "label_ids": labels,
             },
         }
-        dest["secret_enc"] = seal(services.secrets, dest, "token", env["LINEAR_API_KEY"])
     elif env.get("TICKET_WEBHOOK_URL") and env.get("TICKET_WEBHOOK_SECRET"):
         dest = _base(scope, "webhook", "secret", operator, now)
         dest |= {

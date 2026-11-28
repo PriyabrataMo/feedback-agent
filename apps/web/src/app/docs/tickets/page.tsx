@@ -45,10 +45,11 @@ export default function TicketsPage() {
 
       <Section id="connect" title="Connecting a tracker">
         <p>
-          Owners and admins connect trackers per project, on the project’s{" "}
-          <C>Integrations</C> page, and pick the team or repository its reports
-          go to. A project can have several destinations at once, for example a
-          Linear team and a webhook. See{" "}
+          A Linear workspace or a GitHub account is connected once for your
+          organisation, under <C>Settings</C> → <C>Integrations</C>. Then each
+          project, on its own <C>Integrations</C> page, picks a connection and
+          the team or repository its reports go to. A project can have several
+          destinations at once, for example a Linear team and a webhook. See{" "}
           <A href="/docs/integrations">Integrations</A> for how to connect each
           one, the delivery log, retries and webhook verification.
         </p>
@@ -56,7 +57,9 @@ export default function TicketsPage() {
           <p>
             Reports are still recorded and summarised. On a session’s page the
             Ticket section says no tracker is connected, with a{" "}
-            <C>Connect a tracker</C> button for admins.
+            <C>Connect a tracker</C> button for admins. Once one is connected,{" "}
+            <C>Send to connected trackers</C> sends the report that was made
+            before it.
           </p>
         </Callout>
       </Section>

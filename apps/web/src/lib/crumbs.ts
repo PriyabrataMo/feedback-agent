@@ -25,6 +25,8 @@ export function buildCrumbs(
   ];
   if (section === "settings" && id === "tokens") {
     crumbs.push({ label: "API tokens" });
+  } else if (section === "settings" && id === "integrations") {
+    crumbs.push({ label: "Integrations" });
   } else if (section === "projects" && id) {
     const label = projects.find((p) => p.id === id)?.name ?? "Project";
     if (sub === "integrations") {

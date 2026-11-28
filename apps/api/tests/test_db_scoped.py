@@ -784,6 +784,7 @@ async def test_a_purge_needs_the_deleting_mark_and_removes_everything_the_org_ow
         "deliveries": 0,
         "oauth_states": 0,
         "destinations": 0,
+        "connections": 0,
         "sessions": 4,
         "project_keys": 2,
         "invites": 1,

@@ -42,6 +42,11 @@ MESSAGES: Final[dict[str, str]] = {
     "member_limit": "This organisation has reached its member limit.",
     "token_limit": "This organisation has reached its limit of active API tokens. Revoke one first.",
     "too_many_destinations": "This project has reached its limit of integrations.",
+    "too_many_connections": "This organisation has reached its limit of connections.",
+    "invalid_kind": "Choose linear or github.",
+    "connection_mismatch": "That connection is for a different provider.",
+    "connection_unavailable": "That connection needs to be reconnected first.",
+    "connection_changed": "That connection was changed at the same moment. Try again.",
     "idempotency_in_progress": "A request with this Idempotency-Key is still running. Retry shortly.",
     "idempotency_key_reused": "This Idempotency-Key was already used for a different request.",
     # the request itself

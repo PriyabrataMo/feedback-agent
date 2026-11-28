@@ -21,12 +21,13 @@ import httpx
 from ..mail import jobs as mail_jobs
 from ..state import Services
 from ..tenancy.recordings import iso
-from ..tenancy.scope import ProjectScope
+from ..tenancy.scope import OrgScope, ProjectScope
 from ..tickets import TicketDraft, TicketError, TicketResult
 from ..tickets.linear import LinearSink
 from ..tickets.sanitize import clean_line
 from ..worker.settings import TicketSettings
-from . import github, linear, webhook
+from . import connections, github, linear, webhook
+from .connections import CONNECTION_SECRETS
 from .destinations import RATE_PER_MINUTE, SECRETS, open_, seal
 from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
 from .ssrf import Resolver, system_resolver
@@ -217,12 +218,16 @@ class DeliveryWorker:
         if dest["status"] == "paused":
             return await self._defer(views, doc, now + timedelta(minutes=10), "paused")
         if dest["status"] != "active":
-            return await self._settle(
-                views,
-                doc,
-                {"status": "dead", "done_at": now, "last_error": "destination is not connected"},
-                "dead",
-            )
+            return await self._give_up(views, doc, "destination is not connected")
+        conn: dict[str, Any] | None = None
+        if dest["kind"] in TRACKERS:
+            conn = await self._connection(doc, dest)
+            if conn is None:
+                return await self._give_up(views, doc, "destination is not connected to an account")
+            if conn["status"] != "active":
+                return await self._give_up(
+                    views, doc, f"the {dest['kind']} connection needs to be reconnected"
+                )
         open_until = (dest.get("health") or {}).get("open_until")
         if open_until and open_until > now:
             return await self._defer(views, doc, open_until, "circuit_open")
@@ -232,7 +237,7 @@ class DeliveryWorker:
 
         started = time.monotonic()
         try:
-            result, code = await self._send(views, doc, dest, now)
+            result, code = await self._send(views, doc, dest, conn, now)
         except TicketError as exc:
             await self._fail(views, doc, dest, exc, _ms(started))
         except Exception as exc:
@@ -243,7 +248,12 @@ class DeliveryWorker:
             await self._succeed(doc, dest, result, code, _ms(started))
 
     async def _send(
-        self, views: Any, doc: dict[str, Any], dest: dict[str, Any], now: datetime
+        self,
+        views: Any,
+        doc: dict[str, Any],
+        dest: dict[str, Any],
+        conn: dict[str, Any] | None,
+        now: datetime,
     ) -> tuple[TicketResult | None, int | None]:
         draft: TicketDraft | None = None
         session: dict[str, Any] | None = None
@@ -254,13 +264,13 @@ class DeliveryWorker:
             draft = replace(await self._draft(views, session), idempotency_key=doc["key"])
         config = dest.get("config") or {}
         if dest["kind"] == "linear":
-            assert draft is not None
-            return await self._linear(views, dest, config, draft, now), 200
+            assert draft is not None and conn is not None
+            return await self._linear(conn, config, draft, now), 200
         if dest["kind"] == "github":
-            assert draft is not None
+            assert draft is not None and conn is not None
             sink = github.GitHubSink(
                 self._client,
-                await self._github_token(dest, config),
+                await self._github_token(conn, config),
                 config["repo"],
                 [str(x) for x in config.get("labels") or []],
             )
@@ -290,17 +300,16 @@ class DeliveryWorker:
 
     async def _linear(
         self,
-        views: Any,
-        dest: dict[str, Any],
+        conn: dict[str, Any],
         config: dict[str, Any],
         draft: TicketDraft,
         now: datetime,
     ) -> TicketResult:
-        oauth = dest["auth"] == "oauth"
-        token = open_(self._box, dest, "secret_enc", "token") or ""
-        expires = dest.get("token_expires_at")
+        oauth = conn["auth"] == "oauth"
+        token = open_(self._box, conn, "secret_enc", "token") or ""
+        expires = conn.get("token_expires_at")
         if oauth and expires and expires - timedelta(minutes=2) < now:
-            token = await self._refresh_linear(views, dest, now)
+            token = await self._refresh_linear(conn, now)
 
         def sink(api_key: str) -> LinearSink:
             return LinearSink(
@@ -316,40 +325,60 @@ class DeliveryWorker:
         try:
             return await sink(token).create(draft)
         except TicketError as exc:
-            if not (exc.auth and oauth and dest.get("refresh_enc")):
+            if not (exc.auth and oauth and conn.get("refresh_enc")):
                 raise
-        return await sink(await self._refresh_linear(views, dest, now)).create(draft)
+        return await sink(await self._refresh_linear(conn, now)).create(draft)
 
-    async def _refresh_linear(self, views: Any, dest: dict[str, Any], now: datetime) -> str:
+    async def _refresh_linear(self, conn: dict[str, Any], now: datetime) -> str:
         settings = self._services.settings
-        refresh_token = open_(self._box, dest, "refresh_enc", "refresh")
+        refresh_token = open_(self._box, conn, "refresh_enc", "refresh")
         if not refresh_token or not settings.linear_client_id or not settings.linear_client_secret:
             raise TicketError("Linear access expired; reconnect Linear", auth=True)
-        tokens = await linear.refresh(
-            self._client,
-            refresh_token=refresh_token,
-            client_id=settings.linear_client_id,
-            client_secret=settings.linear_client_secret,
-            now=now,
-        )
+        rows = self._mongo.org(OrgScope(conn["org_id"])).coll("connections")
+        try:
+            tokens = await linear.refresh(
+                self._client,
+                refresh_token=refresh_token,
+                client_id=settings.linear_client_id,
+                client_secret=settings.linear_client_secret,
+                now=now,
+            )
+        except TicketError:
+            # Linear rotates the refresh token: when another delivery of this connection refreshed first, use its.
+            fresh = await rows.find_one({"_id": conn["_id"]}, reveal=CONNECTION_SECRETS)
+            if fresh is not None and fresh.get("secret_enc") != conn.get("secret_enc"):
+                conn.update(fresh)
+                return open_(self._box, fresh, "secret_enc", "token") or ""
+            raise
         update = {
-            "secret_enc": seal(self._box, dest, "token", tokens.access),
-            "refresh_enc": seal(self._box, dest, "refresh", tokens.refresh)
+            "secret_enc": seal(self._box, conn, "token", tokens.access),
+            "refresh_enc": seal(self._box, conn, "refresh", tokens.refresh)
             if tokens.refresh
             else None,
             "token_expires_at": tokens.expires_at,
             "updated_at": now,
         }
-        await views.coll("destinations").update_one({"_id": dest["_id"]}, {"$set": update})
-        dest.update(update)
+        await rows.update_one({"_id": conn["_id"]}, {"$set": update})
+        conn.update(update)
         return tokens.access
 
-    async def _github_token(self, dest: dict[str, Any], config: dict[str, Any]) -> str:
-        if dest["auth"] == "pat":
-            return open_(self._box, dest, "secret_enc", "token") or ""
+    async def _github_token(self, conn: dict[str, Any], config: dict[str, Any]) -> str:
+        if conn["auth"] == "pat":
+            return open_(self._box, conn, "secret_enc", "token") or ""
         if self._github is None:
             raise TicketError("the GitHub App is not configured on this server", retryable=True)
-        return await self._github.token(str(config["installation_id"]), config.get("repo_id"))
+        return await self._github.token(
+            str(conn["config"]["installation_id"]), config.get("repo_id")
+        )
+
+    async def _connection(self, doc: dict[str, Any], dest: dict[str, Any]) -> dict[str, Any] | None:
+        if not dest.get("connection_id"):
+            return None
+        return await (
+            self._mongo.org(OrgScope.of_row(doc))
+            .coll("connections")
+            .find_one({"_id": dest["connection_id"]}, reveal=CONNECTION_SECRETS)
+        )
 
     async def _draft(self, views: Any, row: dict[str, Any]) -> TicketDraft:
         return await ensure_draft(views, row, self._tickets, self._client)
@@ -368,6 +397,21 @@ class DeliveryWorker:
             {"$set": {**fields, "lease_until": None, "lease_owner": None, "updated_at": now}},
         )
         _emit(outcome, doc)
+
+    async def _give_up(self, views: Any, doc: dict[str, Any], message: str) -> None:
+        """Dead without an attempt: there is nowhere to send it. Visible in the log, and retryable once fixed."""
+        now = self._clock.now()
+        await self._settle(
+            views, doc, {"status": "dead", "done_at": now, "last_error": message}, "dead"
+        )
+        await self._ticket_failed(views, doc, message)
+
+    async def _ticket_failed(self, views: Any, doc: dict[str, Any], message: str) -> None:
+        if doc["kind"] in TRACKERS and doc["event"] == "session.completed":
+            await views.coll("sessions").update_one(
+                {"_id": doc["session_id"], "ticket_status": {"$ne": "created"}},
+                {"$set": {"ticket_status": "failed", "ticket_error": message}},
+            )
 
     async def _defer(self, views: Any, doc: dict[str, Any], until: datetime, why: str) -> None:
         """Not attempted (paused, circuit open, over the rate): put it back without spending an attempt."""
@@ -459,15 +503,14 @@ class DeliveryWorker:
                     )
                 )
         else:
-            update: dict[str, Any] = {"$set": health}
-            if exc.auth and dead:
-                update["$set"] = {**health, "status": "error"}
-            await dests.update_one({"_id": dest["_id"]}, update)
-        if dead and doc["kind"] in TRACKERS and doc["event"] == "session.completed":
-            await views.coll("sessions").update_one(
-                {"_id": doc["session_id"], "ticket_status": {"$ne": "created"}},
-                {"$set": {"ticket_status": "failed", "ticket_error": message}},
-            )
+            await dests.update_one({"_id": dest["_id"]}, {"$set": health})
+            if exc.auth and dead and dest.get("connection_id"):
+                # Credentials the provider refuses belong to the connection: stop every destination using them.
+                await connections.mark_error(
+                    self._services, OrgScope.of_row(doc), dest["connection_id"], message
+                )
+        if dead:
+            await self._ticket_failed(views, doc, message)
 
     async def _succeed(
         self,
@@ -515,13 +558,13 @@ class DeliveryWorker:
                     },
                 )
                 hooks = await views.coll("destinations").find(
-                    {"kind": "webhook", "status": "active"}, limit=20
+                    {"kind": "webhook", "status": {"$in": ["active", "paused"]}}, limit=20
                 )
                 for hook in hooks:
                     if wants(hook, "ticket.created"):
                         data = {
                             "provider": doc["kind"],
-                            "externalId": result.external_id,
+                            "external_id": result.external_id,
                             "url": url,
                         }
                         await views.coll("deliveries").insert_one(
@@ -536,6 +579,9 @@ class DeliveryWorker:
                         "health.failures": 0,
                         "health.open_until": None,
                         "health.last_ok_at": now,
+                        # What failed before is over: nothing is wrong now.
+                        "health.last_error": None,
+                        "health.last_error_at": None,
                     }
                 },
             )

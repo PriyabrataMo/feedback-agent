@@ -50,4 +50,10 @@ export type Session = {
 export type SessionDetail = Session & {
   mediaChunks: number;
   replaySegments: number;
+  /** The issues this session made, one for each tracker that created one. */
+  tickets: {
+    kind: "linear" | "github";
+    externalId: string | null;
+    url: string | null;
+  }[];
 };

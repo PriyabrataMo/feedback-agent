@@ -14,8 +14,7 @@ import {
   type ProjectPatch,
 } from "@/app/actions";
 import {
-  connectGitHubToken,
-  connectLinearKey,
+  createDestination,
   createWebhook,
   removeDestination,
   retryDelivery,
@@ -23,6 +22,12 @@ import {
   testDestination,
   updateDestination,
 } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
+import {
+  connectGitHubToken,
+  connectLinearKey,
+  disconnectConnection,
+  testConnection,
+} from "@/app/dashboard/[orgId]/settings/integrations/actions";
 import {
   createToken,
   revokeToken,
@@ -196,7 +201,11 @@ export const changes = {
     change({
       name: "retryTicket",
       work: () => retryTicket(o, s),
-      invalidate: [Q.session(o, s).key, ["org", o, "sessions"]],
+      invalidate: [
+        Q.session(o, s).key,
+        ["org", o, "sessions"],
+        ["org", o, "project"],
+      ],
     }),
   /** The session's own read is left alone: it is gone, so refetching it would only answer 404. */
   deleteSession: (o: string, s: string) =>
@@ -206,18 +215,40 @@ export const changes = {
       invalidate: [["org", o, "sessions"], audit(o)],
     }),
 
-  // ---- integrations ----
-  connectLinearKey: (o: string, p: string, apiKey: string) =>
+  // ---- connections: once per organisation ----
+  connectLinearKey: (o: string, apiKey: string) =>
     change({
       name: "connectLinearKey",
-      work: () => connectLinearKey(o, p, apiKey),
-      invalidate: [...integration(o, p), audit(o)],
+      work: () => connectLinearKey(o, apiKey),
+      invalidate: [Q.connections(o).key, audit(o)],
     }),
-  connectGitHubToken: (o: string, p: string, token: string) =>
+  connectGitHubToken: (o: string, token: string) =>
     change({
       name: "connectGitHubToken",
-      work: () => connectGitHubToken(o, p, token),
-      invalidate: [...integration(o, p), audit(o)],
+      work: () => connectGitHubToken(o, token),
+      invalidate: [Q.connections(o).key, audit(o)],
+    }),
+  /** The card shows how it went (`health.lastTest`) once the refetch lands. */
+  testConnection: (o: string, connectionId: string) =>
+    change({
+      name: "testConnection",
+      work: () => testConnection(o, connectionId),
+      invalidate: [Q.connections(o).key, ["org", o, "project"]],
+    }),
+  /** It takes the destinations sending through it away too, in every project. */
+  disconnectConnection: (o: string, connectionId: string) =>
+    change({
+      name: "disconnectConnection",
+      work: () => disconnectConnection(o, connectionId),
+      invalidate: [Q.connections(o).key, ["org", o, "project"], audit(o)],
+    }),
+
+  // ---- destinations: a project's places for reports ----
+  createDestination: (o: string, p: string, body: Record<string, unknown>) =>
+    change({
+      name: "createDestination",
+      work: () => createDestination(o, p, body),
+      invalidate: [...integration(o, p), Q.connections(o).key, audit(o)],
     }),
   /** The signing secret comes back once; the list is refreshed when the dialog that shows it closes. */
   createWebhook: (o: string, p: string, url: string, events: string[]) =>
@@ -242,7 +273,6 @@ export const changes = {
       name: "testDestination",
       work: () => testDestination(o, p, destinationId),
       invalidate: integration(o, p),
-      quiet: true,
     }),
   rotateSecret: (o: string, p: string, destinationId: string) =>
     change({
@@ -254,7 +284,7 @@ export const changes = {
     change({
       name: "removeDestination",
       work: () => removeDestination(o, p, destinationId),
-      invalidate: [...integration(o, p), audit(o)],
+      invalidate: [...integration(o, p), Q.connections(o).key, audit(o)],
     }),
   retryDelivery: (o: string, p: string, deliveryId: string) =>
     change({

@@ -435,6 +435,7 @@ def _fill(path: str, world: World) -> str:
         "key_id": "key_nobody",
         "token_id": "tok_nobody",
         "destination_id": "dst_nobody",
+        "connection_id": "con_nobody",
         "delivery_id": "dlv_nobody",
         "session_id": "ses_nobody",
         "provider": "linear",

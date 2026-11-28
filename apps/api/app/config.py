@@ -1,3 +1,4 @@
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,9 @@ class Settings:
     github_app_client_id: str | None = None
     github_app_client_secret: str | None = field(default=None, repr=False)
     github_app_webhook_secret: str | None = field(default=None, repr=False)
+    # Development and tests only: where to reach a provider's host instead (a fake in the e2e run), as a JSON object
+    # of host to URL, e.g. {"api.linear.app": "http://127.0.0.1:8116"}. Never read in production.
+    provider_urls: dict[str, str] = field(default_factory=dict)
     # Connections kept open to MongoDB. A new one costs several round trips (TLS and sign-in), which is
     # about a second to a distant Atlas cluster, so a burst of requests must not wait for them.
     mongodb_min_pool: int = 10
@@ -100,6 +104,7 @@ class Settings:
     def from_env(cls) -> "Settings":
         load_dotenv(API_ROOT / ".env")
         environment = os.environ.get("APP_ENV", "development")
+        prod = _is_production(environment)
         return cls(
             data_dir=Path(os.environ.get("DATA_DIR", API_ROOT / ".data")),
             environment=environment,
@@ -145,6 +150,7 @@ class Settings:
             github_app_client_id=_opt("GITHUB_APP_CLIENT_ID"),
             github_app_client_secret=_opt("GITHUB_APP_CLIENT_SECRET"),
             github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
+            provider_urls={} if prod else _hosts("PROVIDER_URLS"),
             mongodb_min_pool=max(0, int(os.environ.get("MONGODB_MIN_POOL") or 10)),
             worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
             api_token_rate_per_minute=max(
@@ -161,6 +167,18 @@ class Settings:
 
 def _opt(name: str) -> str | None:
     return (os.environ.get(name) or "").strip() or None
+
+
+def _hosts(name: str) -> dict[str, str]:
+    try:
+        found = json.loads(os.environ.get(name) or "{}")
+    except ValueError:
+        return {}
+    return (
+        {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(found, dict)
+        else {}
+    )
 
 
 def _is_production(environment: str) -> bool:

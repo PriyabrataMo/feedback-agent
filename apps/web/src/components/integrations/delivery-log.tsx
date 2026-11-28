@@ -165,10 +165,13 @@ export function DeliveryLog({
   ids,
   deliveries,
   canEdit,
+  held = [],
 }: {
   ids: Ids;
   deliveries: Delivery[];
   canEdit: boolean;
+  /** Destinations that are paused: what is pending for them is waiting for a resume, not for a retry. */
+  held?: string[];
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<string | null>(null);
@@ -276,10 +279,18 @@ export function DeliveryLog({
                     </TableCell>
                     <TableCell className="max-w-80 text-sm whitespace-normal">
                       <Outcome d={d} />
-                      {d.status === "pending" && d.nextAttemptAt && (
+                      {d.status === "pending" &&
+                      held.includes(d.destinationId) ? (
                         <span className="block text-muted-foreground">
-                          Next try <LocalTime iso={d.nextAttemptAt} />
+                          Held while the destination is paused
                         </span>
+                      ) : (
+                        d.status === "pending" &&
+                        d.nextAttemptAt && (
+                          <span className="block text-muted-foreground">
+                            Next try <LocalTime iso={d.nextAttemptAt} />
+                          </span>
+                        )
                       )}
                     </TableCell>
                     <TableCell className="pr-5 text-right">

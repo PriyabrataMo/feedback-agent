@@ -82,8 +82,14 @@ export default function IntegrationsPage() {
     <DocPage href="/docs/integrations" toc={TOC}>
       <Section id="connect" title="Connecting">
         <p>
-          Each project has its own destinations, on the project’s{" "}
-          <C>Integrations</C> page. A project can have up to 10. Owners and
+          There are two levels. A <strong>connection</strong> belongs to your
+          organisation: one Linear workspace or one GitHub account, connected
+          once under <C>Settings</C> → <C>Integrations</C>. A{" "}
+          <strong>destination</strong> belongs to a project: it sends through a
+          connection and chooses only the team or repository and the labels. On
+          a project’s <C>Integrations</C> page, adding a destination means
+          picking a connection your organisation already has or connecting a new
+          one right there. A project can have up to 10 destinations. Owners and
           admins can connect and change them; everyone else can see them and the
           delivery log. Credentials are encrypted and never shown again.
         </p>
@@ -102,21 +108,34 @@ export default function IntegrationsPage() {
             ],
             [
               "Webhook",
-              "Enter an https endpoint and choose the events. The signing secret is shown once.",
+              "Enter an https endpoint and choose the events. The signing secret is shown once. Webhooks belong to one project and use no connection.",
               "Sends each event as signed JSON to your own system.",
             ],
           ]}
         />
         <p>
           Each connect dialog links to the page where the key or token is made.
-          Use <C>Test connection</C> (Linear, GitHub) or <C>Send test event</C>{" "}
-          (webhook) to check one. A test also shows as a row in the delivery log
-          marked <C>Test</C>, and is never retried.
+          Use <C>Test connection</C> (a connection or a destination) or{" "}
+          <C>Send test event</C> (webhook) to check one. The answer stays on the
+          card (<C>Last test passed</C> or why it failed), and a test also shows
+          as a row in the delivery log marked <C>Test</C>.
         </p>
         <p>
-          A destination can be paused and resumed while you fix something.
-          Removing a destination cancels its pending deliveries. Issues already
-          created stay where they are.
+          A destination can be paused and resumed while you fix something. A
+          paused destination <em>holds</em> reports and sends them when you
+          resume. Removing a destination cancels its pending deliveries and
+          leaves the connection for your other projects. Issues already created
+          stay where they are.
+        </p>
+        <p>
+          <C>Disconnect</C> on a connection removes it and every project’s
+          destination that sends through it, and cancels what they had queued;
+          Showbug asks Linear to revoke an OAuth grant, while a key or a token
+          is only forgotten here, so revoke it at the provider too. If a
+          provider refuses a connection’s credentials (a revoked key, an
+          uninstalled App), the connection reads <C>Needs reconnecting</C>, the
+          destinations sending through it read <C>Reconnect</C>, and nothing is
+          sent until it is connected again.
         </p>
       </Section>
 
@@ -204,7 +223,7 @@ export default function IntegrationsPage() {
             [
               <C key="e">ticket.created</C>,
               "a Linear or GitHub issue was made for the session",
-              "ticket (provider, externalId, url)",
+              "ticket (provider, external_id, url)",
             ],
             [
               <C key="e">ping</C>,
@@ -229,7 +248,13 @@ export default function IntegrationsPage() {
             ],
           ]}
         />
-        <p>New fields may be added; ignore ones you do not know.</p>
+        <p>
+          Every field is <C>snake_case</C> and every <C>created_at</C> is UTC
+          ISO-8601 with milliseconds and a <C>Z</C>. <C>ticket.created</C> is
+          sent once for each tracker that made an issue, so a project with both
+          Linear and GitHub gets two for a session. New fields may be added;
+          ignore ones you do not know.
+        </p>
       </Section>
 
       <Section id="verify" title="Verifying the signature">
@@ -274,7 +299,10 @@ export default function IntegrationsPage() {
         <Callout title="Sent by hand">
           <p>
             Failed deliveries can be retried from the delivery log, or all of a
-            session’s at once with <C>Retry ticket</C> on its page. See{" "}
+            session’s at once with <C>Retry ticket</C> on its page. A report
+            that ended before anything was connected has{" "}
+            <C>Send to connected trackers</C>, which sends it to each
+            destination that has not had it, once. See{" "}
             <A href="/docs/tickets">Tickets</A> for what a ticket contains.
           </p>
         </Callout>

@@ -328,6 +328,7 @@ def make_platform_app(services: Services) -> FastAPI:
         tokens.router,
         org_sessions.router,
         integrations.router,
+        integrations.connections,
         integrations.public,
         mcp.router,
     )
