@@ -42,7 +42,7 @@ aws cloudformation deploy \
 
 One stack is one environment: it has its own bucket and its own IAM user. For pre-production and production, run the command twice with different `--stack-name` values (for example `showbug-storage-preprod` and `showbug-storage-prod`) and keep each stack's outputs and access key apart. Local development uses `STORAGE_BACKEND=local` and needs no stack.
 
-`<AWS_REGION>` becomes the bucket's region. Pick one close to the API (Fly) and the database (Atlas). `CorsAllowedOrigins` is the list of page origins (scheme, host and port, no path) that embed the widget: each design partner's app origin, staging and production, plus the origin of whatever page you smoke-test from (`http://localhost:3000` while you test from your own machine against the deployed API; remove it when you stop). The `/demo` page exists only on a local dev server and returns 404 on Vercel, so it is not a production origin. Re-run the same command with the full list to add an origin; it is idempotent.
+`<AWS_REGION>` becomes the bucket's region. Pick the region the API machine is in (`docs/deploy.md`). `CorsAllowedOrigins` is the list of page origins (scheme, host and port, no path) that embed the widget: each design partner's app origin, staging and production, plus the origin of whatever page you smoke-test from (`http://localhost:3000` while you test from your own machine against the deployed API; remove it when you stop). The `/demo` page exists only on a local dev server and returns 404 on Vercel, so it is not a production origin. Re-run the same command with the full list to add an origin; it is idempotent.
 
 Read the outputs:
 
@@ -57,7 +57,7 @@ The template creates the user but never a key, so the secret does not pass throu
 
 1. AWS console, IAM, Users, the `UserName` output, Security credentials, Access keys, Create access key.
 2. Use case: "Application running outside AWS".
-3. Copy the secret now; it is shown once. Store both values only in the API's secret store (Fly secrets) and in your own secrets file outside the repo (`docs/setup-checklist.md`, step 1), never in git, a ticket or a chat.
+3. Copy the secret now; it is shown once. Store both values only in the API's secret store (Secrets Manager) and in your own secrets file outside the repo (`docs/setup-checklist.md`, step 1), never in git, a ticket or a chat.
 
 To rotate: create the second key (a user may hold two), update the API's secrets, confirm uploads still work, then delete the old key in the console.
 

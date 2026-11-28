@@ -2,6 +2,16 @@
 
 Newest entry first. Append after every meaningful discussion. Record decisions with the *why*.
 
+## 2026-11-28 (later) — Three environments on one AWS box
+- Request (user): dev, preprod and prod in one AWS deployment, every variable in Secrets Manager, and a prod demo that works with one account before Google OAuth exists.
+- Built and deployed: one t4g.small (was t4g.micro; 1 GB could not hold three envs) runs one MongoDB, one Caddy and an API + web container per env, routed by host name on sslip.io. Runbook: `docs/deploy.md`, which replaces the Fly/Atlas/Vercel text.
+- **Web runs on the box, not Vercel.** *Why:* Vercel keeps its own env store, Hobby has one stable URL, and nothing is committed for a git deploy. The image is built on the laptop because `next build` does not fit on the box. The Vercel project and `showbugai.com` are untouched.
+- **Hosted dev is production-grade** (`APP_ENV=dev`). *Why:* `development` opens the dev sign-in and admin routes to the internet. That mode is laptop-only now.
+- Demo sign-in: `POST /api/v1/auth/demo`, on only when `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD_HASH` are set; constant-time compare, scrypt always runs, five failures a minute per client address. Start-up now needs Google or the demo login, not Google unconditionally.
+- Isolation: MongoDB now requires authentication with one user per env and database; each env has its own Docker network, data directory, S3 prefix and memory limit. One instance role serves the box, so the S3 prefixes are not an IAM boundary. Accepted for now.
+- Clean slate: `showbug_app` was dumped to `s3://…/backups/` (and the disk snapshotted) before it was dropped; all three databases start from the squashed `m0001_init`.
+- Open: `OPENAI_API_KEY` in all three secrets is expired, so voice sessions cannot start. DNS for `api.` and `app.showbugai.com` is not set. No scheduled backup. The bucket's 30-day expiry also deletes backups.
+
 ## 2026-11-28 — Built: Google sign-in, organisations, self-serve dashboard, install guide
 - Request (user): make the prototype an end-to-end product with Google OAuth, organisation creation, the whole setup, and documentation so anyone can add the widget to their site. Plan and status: `docs/platform-plan.md`.
 - **Reverses two recorded decisions.** (1) Auth0 (2026-10-25) → Google sign-in, because the user asked for Google OAuth directly; it also removes a vendor and its free-plan limits. The split is unchanged: the identity provider says who, MongoDB memberships say what. `docs/auth0-plan.md` is marked superseded. (2) "No public signup" → self-serve: any Google account can create an organisation. *Why acceptable:* per-user organisation limits and per-project limits bound abuse. The landing page still says access is by pilot request; that copy was left alone and now contradicts the product. Needs a decision.

@@ -18,8 +18,7 @@
 # scripts/dev-mongo.sh (no Docker) and this file both use port 27017 by default: run one of them, or move
 # one with MONGO_PORT=27018 docker compose up -d mongo (then use that port in the address above).
 #
-# Written without a running Docker daemon on the machine it was made on: `docker compose config` was the
-# only check run. The first `docker compose up` is its first real test (docs/deploy.md).
+# The AWS box does not use this file (infra/aws/server/deploy.sh, docs/deploy.md).
 
 name: showbug
 
