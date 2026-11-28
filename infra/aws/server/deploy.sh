@@ -5,11 +5,11 @@
 set -euo pipefail
 
 ENV="$1" BUCKET="$2" BASE="$3" WEB="${4:-web}"
-REGION="${AWS_REGION:-ap-south-1}"
+REGION="${AWS_REGION:-ap-south-1}" DOMAIN=showbugai.com
 case "$ENV" in
-  dev)     APP_ENV=dev        DB=showbug_dev     WAITLIST_DB=showbug_waitlist_dev     API_HOST="dev-api.$BASE"     WEB_HOST="dev.$BASE" ;;
-  preprod) APP_ENV=preprod    DB=showbug_preprod WAITLIST_DB=showbug_waitlist_preprod API_HOST="preprod-api.$BASE" WEB_HOST="preprod.$BASE" ;;
-  prod)    APP_ENV=production DB=showbug_app     WAITLIST_DB=showbug                  API_HOST="$BASE"             WEB_HOST="app.$BASE" ;;
+  dev)     APP_ENV=dev        DB=showbug_dev     WAITLIST_DB=showbug_waitlist_dev     API_HOST="dev-api.$DOMAIN"     WEB_HOST="dev.$DOMAIN" ;;
+  preprod) APP_ENV=preprod    DB=showbug_preprod WAITLIST_DB=showbug_waitlist_preprod API_HOST="preprod-api.$DOMAIN" WEB_HOST="preprod.$DOMAIN" ;;
+  prod)    APP_ENV=production DB=showbug_app     WAITLIST_DB=showbug                  API_HOST="api.$DOMAIN"         WEB_HOST="app.$DOMAIN" ;;
   *) echo "unknown environment: $ENV" >&2; exit 2 ;;
 esac
 SRC="$(cd "$(dirname "$0")/.." && pwd)"   # the unpacked bundle: api/ and server/
@@ -46,6 +46,7 @@ MONGODB_DB=$WAITLIST_DB
 SHOWBUG_API_URL=http://api-$ENV:8000
 VARS
 default "$ETC/web.env" APP_URL "https://$WEB_HOST"
+default "$ETC/web.env" PUBLIC_API_URL "https://$API_HOST"
 
 # --- MongoDB: one container, a one-node replica set with authentication, one user per environment ----
 mongo_js() { docker exec -e ROOT_PW -e U -e P -e DBS mongo mongosh --quiet --eval "$1"; }

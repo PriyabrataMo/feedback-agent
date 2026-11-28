@@ -10,16 +10,16 @@
 	reverse_proxy {args[0]}:3000
 }
 
-dev-api.{$BASE} {
+dev-api.{$BASE}, dev-api.showbugai.com {
 	import api api-dev
 }
-dev.{$BASE} {
+dev.{$BASE}, dev.showbugai.com {
 	import web web-dev
 }
-preprod-api.{$BASE} {
+preprod-api.{$BASE}, preprod-api.showbugai.com {
 	import api api-preprod
 }
-preprod.{$BASE} {
+preprod.{$BASE}, preprod.showbugai.com {
 	import web web-preprod
 }
 {$BASE}, api.showbugai.com {

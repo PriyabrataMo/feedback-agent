@@ -20,8 +20,8 @@ read -r INSTANCE IP <<<"$(aws ec2 describe-instances --filters Name=tag:Name,Val
 BASE="${IP//./-}.sslip.io"
 # The same host names as infra/aws/server/deploy.sh and the Caddyfile.
 case "$ENV" in
-  dev|preprod) API_ORIGIN="https://$ENV-api.$BASE" WEB_ORIGIN="https://$ENV.$BASE" ;;
-  prod)        API_ORIGIN="https://$BASE"          WEB_ORIGIN="https://app.$BASE" ;;
+  dev|preprod) API_ORIGIN="https://$ENV-api.showbugai.com" WEB_ORIGIN="https://$ENV.showbugai.com" ;;
+  prod)        API_ORIGIN="https://api.showbugai.com"    WEB_ORIGIN="https://app.showbugai.com" ;;
   *) echo "unknown environment: $ENV" >&2; exit 2 ;;
 esac
 
