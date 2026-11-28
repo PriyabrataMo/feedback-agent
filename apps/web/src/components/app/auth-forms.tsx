@@ -10,9 +10,15 @@ import { clearQueries } from "@/lib/query/client";
 import { FormError } from "./bits";
 import { Field } from "./field";
 import { Form } from "./until-hydrated";
+import { fresh } from "@/lib/stale-build";
+
+// A page older than the deploy reloads instead of posting an action the server no longer has.
+const devSignInFresh = fresh(devSignIn);
+const demoSignInFresh = fresh(demoSignIn);
+const createOrgFresh = fresh(createOrg);
 
 export function DevSignIn({ next }: { next: string }) {
-  const [state, action, pending] = useActionState(devSignIn, null);
+  const [state, action, pending] = useActionState(devSignInFresh, null);
   return (
     <Form
       action={(form) => {
@@ -51,7 +57,7 @@ export function DevSignIn({ next }: { next: string }) {
 }
 
 export function DemoSignIn({ next }: { next: string }) {
-  const [state, action, pending] = useActionState(demoSignIn, null);
+  const [state, action, pending] = useActionState(demoSignInFresh, null);
   // Controlled so React's form reset after a failed sign-in keeps the email.
   const [email, setEmail] = useState("");
   const [show, setShow] = useState(false);
@@ -120,7 +126,7 @@ export function DemoSignIn({ next }: { next: string }) {
 }
 
 export function CreateOrgForm() {
-  const [state, action, pending] = useActionState(createOrg, null);
+  const [state, action, pending] = useActionState(createOrgFresh, null);
   // Controlled so React's form reset after a refused name keeps what was typed.
   const [name, setName] = useState("");
   const failed = state && !state.ok ? state : null;
@@ -174,7 +180,7 @@ export function AcceptInvite({ token }: { token: string }) {
         onClick={() =>
           start(async () => {
             clearQueries();
-            const result = await acceptInvite(token);
+            const result = await fresh(acceptInvite)(token);
             if (result && !result.ok) setError(result.error);
           })
         }

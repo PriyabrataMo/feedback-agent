@@ -23,6 +23,7 @@ import {
 } from "@/components/integrations/ticket-links";
 import { SessionPlayback } from "@/components/session-playback";
 import { normalizeSteps } from "@/components/session-playback/timeline";
+import type { SessionDetail } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
 import { atLeast } from "@/lib/platform";
 import { useApi, useOrg } from "@/lib/query/hooks";
@@ -44,6 +45,12 @@ function Detail({
   );
 }
 
+// The ticket status is `created` from the first issue on: another tracker can still be on its way.
+const isBusy = (s: SessionDetail) =>
+  s.summaryStatus === "pending" ||
+  s.ticketStatus === "pending" ||
+  (s.ticketsPending ?? 0) > 0;
+
 export function SessionView({
   orgId,
   sessionId,
@@ -57,15 +64,10 @@ export function SessionView({
   const [gaveUp, setGaveUp] = useState(false);
   const session = useApi(Q.session(org.id, sessionId), {
     refetchInterval: (query) =>
-      (query.state.data?.summaryStatus === "pending" ||
-        query.state.data?.ticketStatus === "pending") &&
-      !gaveUp
-        ? 3000
-        : false,
+      query.state.data && isBusy(query.state.data) && !gaveUp ? 3000 : false,
   });
   const waiting = session.summaryStatus === "pending" && !gaveUp;
-  const busy =
-    session.summaryStatus === "pending" || session.ticketStatus === "pending";
+  const busy = isBusy(session);
   useEffect(() => {
     if (!busy) return;
     const timer = setTimeout(() => setGaveUp(true), 120_000);

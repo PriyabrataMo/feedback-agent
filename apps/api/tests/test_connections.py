@@ -572,6 +572,45 @@ async def test_a_session_lists_every_issue_it_made(services: Services, world: Wo
     }
 
 
+async def test_a_session_says_while_a_second_tracker_is_still_on_its_way(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    """The ticket status turns `created` at the first issue: the count of trackers still to go tells the page to keep looking."""
+    _, access = await _admin(services, world)
+    await _destination(services, world, "linear", team_id="team-1")
+    await _destination(services, world, "github", repo="acme/shop", labels=[])
+    session_id = await _ended_session(services, world)
+    session = SimpleNamespace(id=session_id, project_id=world.a.project_id)
+    github_answers = [
+        httpx.Response(503),
+        httpx.Response(
+            201, json={"number": 7, "html_url": "https://github.com/acme/shop/issues/7"}
+        ),
+    ]
+
+    def providers(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            if request.method == "GET":
+                return httpx.Response(200, json=[])
+            return github_answers.pop(0)
+        return linear_provider()(request)
+
+    assert await manage.tickets_on_the_way(services, access, session) == 2
+    worker = _worker(services, providers)
+    assert await worker.run_once() and await worker.run_once()  # Linear's issue, GitHub refused
+    assert (await world.raw["sessions"].find_one({"_id": session_id}))["ticket_status"] == "created"
+    assert [t["kind"] for t in await manage.tickets_of(services, access, session)] == ["linear"]
+    assert await manage.tickets_on_the_way(services, access, session) == 1
+
+    clock.advance(hours=7)
+    assert await worker.run_once()  # GitHub's retry
+    assert {t["kind"] for t in await manage.tickets_of(services, access, session)} == {
+        "linear",
+        "github",
+    }
+    assert await manage.tickets_on_the_way(services, access, session) == 0
+
+
 # --- small things the QA found -----------------------------------------------------------------------
 
 

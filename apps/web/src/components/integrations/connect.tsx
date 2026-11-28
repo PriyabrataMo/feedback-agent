@@ -36,6 +36,7 @@ import {
   type ConnectionKind,
   type Providers,
 } from "./types";
+import { fresh } from "@/lib/stale-build";
 
 type Ids = { orgId: string; projectId: string };
 
@@ -116,7 +117,7 @@ function OAuthButton({
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const result = await startConnect(orgId, kind, projectId);
+          const result = await fresh(startConnect)(orgId, kind, projectId);
           if (result.ok) window.location.assign(result.data.url);
           else toast.error(result.error);
         })

@@ -5,6 +5,7 @@ import { loadOptions } from "@/app/dashboard/[orgId]/settings/integrations/actio
 import { selectClass } from "@/components/app/confirm";
 import { Label } from "@/components/ui/label";
 import type { ConnectionKind, Options } from "./types";
+import { fresh } from "@/lib/stale-build";
 
 /** Where in a connection a destination sends: a Linear team (and project), or a GitHub repository, and labels. */
 export type Target = {
@@ -54,7 +55,7 @@ export function useConnectionOptions(
   const key = `${query.team ?? ""}|${query.repo ?? ""}`;
   useEffect(() => {
     let live = true;
-    loadOptions(orgId, connectionId, query).then((result) => {
+    fresh(loadOptions)(orgId, connectionId, query).then((result) => {
       if (!live) return;
       if (result.ok) {
         setOptions(result.data);

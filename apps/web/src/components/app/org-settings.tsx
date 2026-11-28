@@ -10,6 +10,7 @@ import { changes } from "@/lib/query/changes";
 import { ConfirmButton } from "./confirm";
 import { Field } from "./field";
 import { Form } from "./until-hydrated";
+import { fresh } from "@/lib/stale-build";
 
 export function RenameOrg({
   orgId,
@@ -79,7 +80,7 @@ export function LeaveOrg({
       body="You lose access to its projects and sessions. Someone will have to invite you again to come back."
       confirm="Leave"
       action={async () => {
-        const result = await leaveOrg(orgId, userId);
+        const result = await fresh(leaveOrg)(orgId, userId);
         // Left (the action redirects, so there is no answer): what the browser remembers is out of date.
         if (!result || result.ok) clearQueries();
         return result;

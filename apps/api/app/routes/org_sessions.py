@@ -19,7 +19,7 @@ from ..api_models import SessionDetail, Sessions, TicketRetry
 from ..db import Contains, Unavailable
 from ..http import parse_json
 from ..integrations import summary
-from ..integrations.manage import retry_session, tickets_of
+from ..integrations.manage import retry_session, tickets_of, tickets_on_the_way
 from ..sessions import Session
 from ..state import ServicesDep
 from ..storage import StorageProvider, storage_for
@@ -283,6 +283,7 @@ async def session_detail(
     session = await _owned(services, access, session_id)
     detail = await detail_of(request, session)
     detail["tickets"] = await tickets_of(services, access, session)
+    detail["ticketsPending"] = await tickets_on_the_way(services, access, session)
     if session.summary_status == "pending":
         # Ended without a draft (a restart lost it, or it predates this): make it now and say so.
         summary.start(
