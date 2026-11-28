@@ -193,6 +193,12 @@ PURPOSES: Final[dict[str, Purpose]] = {
             sessions={FIND: ANY, UPDATE_MANY: ANY},
         ),
         _purpose(
+            "session_budget",
+            "Count the sessions started in the last day across every tenant, so the platform's daily "
+            "ceiling on realtime spend holds whichever organisation asks for the next session.",
+            sessions={COUNT: ANY},
+        ),
+        _purpose(
             "purge_discovery",
             "Find organisations marked deleting so the purge job can remove their data.",
             orgs={FIND: ANY},

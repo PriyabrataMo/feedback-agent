@@ -58,7 +58,14 @@ The API needs no client secret: it only verifies tokens.
 ## How it works
 
 `/api/auth/google/start` creates a `state`, a PKCE verifier and a `nonce`, stores them in a short-lived
-httpOnly cookie and redirects to Google. `/api/auth/google/callback` checks `state`, exchanges the code
+httpOnly cookie (`sb_oauth`) and redirects to Google. `/api/auth/google/callback` checks `state`, exchanges the code
 (with the verifier) for an ID token and posts `{id_token, nonce}` to the API's `POST /api/v1/auth/google`.
 The API verifies the token against Google's published keys and answers with a dashboard token, which the
 Next server stores in the `sb_session` cookie (httpOnly, SameSite=Lax, Secure in production, 7 days).
+
+Over https (when `APP_URL` is an `https://` address) both cookies carry the `__Host-` prefix, `__Host-sb_session`
+and `__Host-sb_oauth`, so a browser refuses them from a sibling subdomain or a plain-http page; the prefix needs
+`Secure` and `Path=/`. Elsewhere (a dev server, a production build on localhost) the names stay plain. The server
+still reads a plain `sb_session` for seven days after the rename, so the deploy signs nobody out
+(`apps/web/src/lib/cookies.ts` says what to delete afterwards). An expired cookie must repeat the attributes
+(`Secure`, `Path=/`) or the browser ignores it, which is why sign-out sets them again.

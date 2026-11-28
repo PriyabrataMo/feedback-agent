@@ -9,11 +9,18 @@ no filesystem I/O on the event loop and a missing import fails at import time.
 from typing import Final
 
 from ..migrate import Migration
-from . import m0001_init, m0002_integrations, m0003_api_tokens, m0004_email_jobs
+from . import (
+    m0001_init,
+    m0002_integrations,
+    m0003_api_tokens,
+    m0004_email_jobs,
+    m0005_session_started_at,
+)
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     m0001_init.MIGRATION,
     m0002_integrations.MIGRATION,
     m0003_api_tokens.MIGRATION,
     m0004_email_jobs.MIGRATION,
+    m0005_session_started_at.MIGRATION,
 )

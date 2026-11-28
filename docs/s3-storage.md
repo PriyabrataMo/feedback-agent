@@ -79,9 +79,9 @@ Needed on the managed bucket and on every BYOB bucket. Allow only the customer's
 
 Apply: `aws s3api put-bucket-cors --bucket BUCKET --cors-configuration file://cors.json` (wrap the array as `{"CORSRules": [...]}` for the CLI).
 
-## Content-Type on presigned PUTs
+## Content-Type and Content-Length on presigned PUTs
 
-The presign signs `Content-Type`. The browser PUT must send exactly the same `Content-Type` header the API was given for that chunk (the SDK passes the MediaRecorder type, for example `video/webm;codecs=vp9`), otherwise S3 returns `SignatureDoesNotMatch`. If the SDK ever changes the header it sends, the `contentType` it posts to `upload-url` must change with it. No other headers are signed, so no `x-amz-*` headers are needed from the browser.
+The presign signs `Content-Type` and `Content-Length`. The browser PUT must send exactly the `Content-Type` the API signed (`video/webm` or `video/mp4`, which is not the MediaRecorder's full type) and a body of exactly the `size` the SDK declared in its `upload-url` request, otherwise S3 returns `SignatureDoesNotMatch`. A browser sets `Content-Length` from the `Blob` it sends, so the SDK only has to declare `blob.size`. This is what bounds the size of an object a public key can store. No other headers are signed, so no `x-amz-*` headers are needed from the browser, and the bucket's CORS rule needs no change (`Content-Length` is set by the browser, not listed in a preflight).
 
 URL lifetime: `upload-url` uses 300 s. In BYOB mode a presigned URL also dies when the assumed-role session expires; credentials are refreshed when fewer than 15 minutes remain, so any URL we hand out is valid for at least its requested lifetime (up to 15 minutes).
 
@@ -138,7 +138,7 @@ Scoped to the prefix the customer chose (here `showbug/`):
 }
 ```
 
-`DeleteObject` is used for the connection probe and, only if the customer asks, cleanup. Drop it and the probe reports a failure; keep it unless you accept that.
+`DeleteObject` is used for the connection probe and to delete a session (an admin's Delete session button, `DELETE /orgs/{org}/sessions/{id}`), which removes the session's objects in `DeleteObjects` batches; the same permission covers both calls. Drop it and the probe reports a failure and deleting a session answers `502 storage_unavailable` with nothing deleted; keep it unless you accept that.
 
 The onboarding wizard should emit this as CloudFormation/Terraform too (not built yet).
 

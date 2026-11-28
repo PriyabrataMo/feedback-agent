@@ -89,7 +89,7 @@ _TICKET_COLUMNS = {
 }
 _TICKET_JSON = {"repro_steps", "ticket_draft"}
 # Per-session counters behind the upload caps (app/tenancy/limits.py).
-_COUNTERS = ("event_segments", "media_urls")
+_COUNTERS = ("event_segments", "media_urls", "media_bytes", "event_bytes")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -253,13 +253,14 @@ class SessionStore:
             )
         return self.get(id) if cur.rowcount else None
 
-    def count_up(self, id: str, counter: str, limit: int) -> bool:
-        """Add one to a per-session counter. False, and nothing counted, once it has reached `limit`."""
+    def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool:
+        """Add `by` to a per-session counter. False, and nothing counted, if that would pass `limit`."""
         if counter not in _COUNTERS:
             raise ValueError(f"unknown counter {counter!r}")
         with self._lock, self._db:
             cur = self._db.execute(
-                f"UPDATE sessions SET {counter}={counter}+1 WHERE id=? AND {counter}<?", (id, limit)
+                f"UPDATE sessions SET {counter}={counter}+? WHERE id=? AND {counter}<=?",
+                (by, id, limit - by),
             )
         return cur.rowcount > 0
 

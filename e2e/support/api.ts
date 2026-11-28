@@ -174,15 +174,17 @@ export async function record(
     });
   }
   if (recording.media) {
+    // The upload URL is signed for this many bytes, as the widget does with its chunk.
+    const chunk = new Uint8Array(recording.media);
     const { url } = await call(`/sessions/${sessionId}/upload-url`, {
       method: "POST",
       headers,
-      body: { seq: 0, contentType: "video/webm" },
+      body: { seq: 0, contentType: "video/webm", size: chunk.byteLength },
     });
     const put = await fetch(url.startsWith("/") ? `${API_URL}${url}` : url, {
       method: "PUT",
       headers: { "content-type": "video/webm" },
-      body: new Uint8Array(recording.media),
+      body: chunk,
     });
     if (!put.ok)
       throw new ApiError(put.status, await put.text(), "PUT the video chunk");

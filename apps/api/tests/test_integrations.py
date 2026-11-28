@@ -573,3 +573,25 @@ async def test_repeated_endpoint_failures_open_the_circuit_and_defer_the_queue(
     row = await world.raw["destinations"].find_one({"_id": dest["_id"]})
     assert row["health"]["failures"] == 5 and row["health"]["open_until"] > clock.now()
     assert not await worker.run_once()  # everything for that destination now waits for the circuit
+
+
+async def test_the_github_webhook_reads_a_capped_body_before_it_checks_the_signature(
+    services: Services,
+) -> None:
+    from app_kit import api_client, assert_error, make_app
+
+    from app.routes import integrations
+
+    app = make_app(services, integrations.public)
+    hook, cap = "/api/v1/integrations/github/webhook", integrations.MAX_WEBHOOK_BYTES
+    big = b"x" * (cap + 1)
+
+    async def chunked():  # no Content-Length: the size is only known by counting
+        for start in range(0, len(big), 65_536):
+            yield big[start : start + 65_536]
+
+    async with api_client(app) as client:
+        assert_error(await client.post(hook, content=big), 413, "too_large")
+        assert_error(await client.post(hook, content=chunked()), 413, "too_large")
+        # At the cap the body is read and judged by its signature, as before.
+        assert_error(await client.post(hook, content=b"x" * cap), 401, "unauthenticated")

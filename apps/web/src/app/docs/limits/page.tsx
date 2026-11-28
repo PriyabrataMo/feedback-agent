@@ -1,5 +1,5 @@
 import { DocPage } from "../_components/doc-page";
-import { A, C, ComingSoon, RefTable, Section, Ul } from "../_components/prose";
+import { A, C, RefTable, Section, Ul } from "../_components/prose";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/limits");
@@ -26,19 +26,17 @@ export default function LimitsPage() {
             ["Reports per hour", "30", "0 to 300", "The last 60 minutes"],
             ["Reports per month", "1,000", "0 to 10,000", "The last 30 days"],
             [
-              <span key="ip">
-                Reports per visitor IP per hour
-                <ComingSoon />
-              </span>,
+              "Reports per visitor address per hour",
               "10",
               "0 to 60",
-              "Saved, not enforced yet",
+              "The clock hour, per project",
             ],
           ]}
         />
         <p>
           Every report started counts, whether or not it was finished. A count
-          of 0 stops new reports.
+          of 0 stops new reports. An IPv6 visitor counts as the network they are
+          on.
         </p>
       </Section>
 
@@ -49,8 +47,20 @@ export default function LimitsPage() {
             right now. Try again in a few minutes.” Nothing is recorded.
           </li>
           <li>
-            Longest report: the report ends by itself and is saved like any
-            other. The user sees “Thank you! Your report was sent.”
+            Per visitor address: “You’ve started several reports from this
+            network recently. Please try again later.”
+          </li>
+          <li>
+            The organisation’s daily ceiling (see below): “Reporting is
+            unavailable for today on this site. Please try again tomorrow.” If
+            the platform as a whole is at its daily ceiling: “Reporting is at
+            capacity right now. Please try again later.”
+          </li>
+          <li>
+            Longest report: the report ends by itself, the voice assistant’s
+            call is ended by Showbug’s server at the same moment, and the report
+            is saved like any other. The user sees “Thank you! Your report was
+            sent. The session time limit was reached.”
           </li>
         </Ul>
       </Section>
@@ -88,6 +98,10 @@ export default function LimitsPage() {
             ["Members per organisation", "200"],
             ["Pending invites per organisation", "100"],
             ["Organisations per person", "20"],
+            [
+              "Reports an organisation may start in 24 hours",
+              "200, across all its projects",
+            ],
           ]}
         />
         <p>

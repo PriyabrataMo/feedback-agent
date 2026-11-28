@@ -25,6 +25,8 @@ class Project:
     # Hard cap so an exposed public key can't burn the model budget.
     max_sessions_per_hour: int
     max_sessions_per_month: int | None = None
+    # How many sessions one client address may start per hour in this project.
+    max_sessions_per_ip_hour: int = 10
     # None = no tracker configured; sessions are recorded but no ticket is created.
     ticket_sink: SinkConfig | None = None
     # The organisation that owns the project. None only for the built-in dev project, which has none.

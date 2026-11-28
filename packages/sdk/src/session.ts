@@ -3,6 +3,7 @@ import { maskVideo } from "./mask-video";
 import { maskUrl } from "./nav";
 import {
   BLOCK_SELECTOR,
+  MASK_INPUT_OPTIONS,
   MASK_TEXT_SELECTOR,
   maskInput,
   redactCardNumbers,
@@ -10,6 +11,7 @@ import {
 } from "./privacy";
 import { connectMock } from "./realtime/mock";
 import { connectOpenAI } from "./realtime/openai";
+import { relayExchange } from "./realtime/relay";
 import { insertByStart } from "./realtime/transcript-times";
 import type { RealtimeClient, RealtimeConnector } from "./realtime/types";
 import type {
@@ -76,10 +78,14 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       body: typeof body === "string" ? body : JSON.stringify(body),
       ...init,
     });
-    if (!res.ok)
+    if (!res.ok) {
+      // The API answers `{"error": "<code>"}`; the loader words the codes a visitor can act on.
+      const failure = await res.json().catch(() => null);
       throw Object.assign(new Error(`${path} failed: ${res.status}`), {
         status: res.status,
+        code: typeof failure?.error === "string" ? failure.error : undefined,
       });
+    }
     return res.json() as Promise<T>;
   };
 
@@ -93,7 +99,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
   // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.
-  const masked = maskVideo(screen.getVideoTracks()[0]);
+  const maskAllText = opts.maskAllText === true;
+  const masked = maskVideo(screen.getVideoTracks()[0], { maskAllText });
   const audioCtx = new AudioContext();
   const mixDest = audioCtx.createMediaStreamDestination();
   audioCtx.createMediaStreamSource(mic).connect(mixDest);
@@ -129,6 +136,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           {
             seq,
             contentType: recorder.mimeType,
+            // Signed into the URL: S3 refuses a body of any other length. The browser sends the Blob's size.
+            size: blob.size,
           },
         );
         const target = url.startsWith("/") ? apiBase + url : url;
@@ -165,12 +174,13 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       if (event.type === EventType.Meta) {
         event.data.href = maskUrl(event.data.href);
       }
-      pendingEvents.push(scrubEvent(event));
+      pendingEvents.push(scrubEvent(event, { maskAllText }));
     },
-    maskAllInputs: true,
+    maskInputOptions: MASK_INPUT_OPTIONS,
     maskInputFn: maskInput,
     blockSelector: BLOCK_SELECTOR,
-    maskTextSelector: MASK_TEXT_SELECTOR,
+    // rrweb has no way to unmask text under a masked ancestor, so maskAllText has no opt-out.
+    maskTextSelector: maskAllText ? "*" : MASK_TEXT_SELECTOR,
   });
   // SPA route changes show up in the replay as custom events (tag "navigation"); torn down in end().
   const stopNav = opts.subscribeNavigation?.((n) => {
@@ -249,9 +259,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     if (!force && (!due || changed < FRAME_CHANGE_THRESHOLD)) return null;
 
     canvas.width = FRAME_WIDTH;
-    canvas.height = Math.round(
-      (FRAME_WIDTH * source.height) / source.width,
-    );
+    canvas.height = Math.round((FRAME_WIDTH * source.height) / source.width);
     canvas
       .getContext("2d")!
       .drawImage(source, 0, 0, canvas.width, canvas.height);
@@ -278,9 +286,16 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const usage: Record<string, unknown> = { responses: 0 };
   let endPromise: Promise<void> | null = null;
 
+  const exchange = relayExchange({
+    apiBase,
+    publicKey,
+    connectUrl: created.realtime.connectUrl,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    markOwn: opts.markOwn,
+  });
+
   let agent: RealtimeClient | null = null;
   try {
-    opts.markOwn?.(created.realtime.connectUrl);
     agent = await CONNECTORS[created.realtime.provider](
       created.realtime,
       mic,
@@ -305,6 +320,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
         },
       },
       firstFrame,
+      exchange,
     );
   } catch {
     // Without the agent the recording is still useful: keep going.
@@ -341,7 +357,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   };
   addEventListener("pagehide", onPageHide);
 
-  function end(_reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
+  function end(reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
     if (endPromise) return endPromise;
     endPromise = (async () => {
       onStatus("uploading");
@@ -366,17 +382,21 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       void audioCtx.close();
       masked.stop();
 
-      await Promise.race([flushEvents().then(() => uploadChain), sleep(DRAIN_MS)]);
+      await Promise.race([
+        flushEvents().then(() => uploadChain),
+        sleep(DRAIN_MS),
+      ]);
       // /end is safe to repeat, so a dropped connection gets a few more tries.
       for (let attempt = 0; ; attempt++) {
         try {
           await api(endPath, endBody());
-          onStatus(
-            "done",
-            uploadFailures
-              ? "Part of the recording could not be uploaded."
-              : undefined,
-          );
+          const notes = [
+            reason === "timeout" && "The session time limit was reached.",
+            uploadFailures && "Part of the recording could not be uploaded.",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          onStatus("done", notes || undefined);
           return;
         } catch {
           if (attempt === 2)

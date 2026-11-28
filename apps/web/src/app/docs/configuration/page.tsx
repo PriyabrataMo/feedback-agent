@@ -1,5 +1,5 @@
 import { DocPage } from "../_components/doc-page";
-import { A, C, Callout, RefTable, Section } from "../_components/prose";
+import { A, C, RefTable, Section } from "../_components/prose";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/configuration");
@@ -37,6 +37,12 @@ export default function ConfigurationPage() {
               "Where reports are sent. Keep the value from your project page.",
             ],
             [
+              <C key="a">data-mask-all-text</C>,
+              "No",
+              "Not set",
+              "Hides all page text, not just form fields: the replay shows asterisks and the video boxes every piece of text. It has no opt-out. See Privacy and masking. Set it to “false” to turn it off again.",
+            ],
+            [
               <C key="a">async</C>,
               "No",
               "Not set",
@@ -47,6 +53,11 @@ export default function ConfigurationPage() {
         <p>
           The button’s position, colour and text are fixed for now. Custom
           styling is not configurable yet.
+        </p>
+        <p>
+          With the React component from the Install page, add{" "}
+          <C>script.dataset.maskAllText = &quot;&quot;;</C> next to the other{" "}
+          <C>script.dataset</C> lines to turn on <C>data-mask-all-text</C>.
         </p>
       </Section>
 
@@ -111,26 +122,31 @@ export default function ConfigurationPage() {
 
       <Section id="page" title="Attributes on your page">
         <p>
-          Put these on your own elements to control what the page replay
-          captures. Details and examples are in{" "}
+          Put these on your own elements to control what the page replay and the
+          video capture. Details and examples are in{" "}
           <A href="/docs/privacy">Privacy and masking</A>.
         </p>
         <RefTable
           head={["Attribute", "Effect"]}
           rows={[
             [
+              <C key="a">data-showbug-mask</C>,
+              "Replay: text is masked and the layout stays. Video: the element is covered. Clicks inside it are not logged.",
+            ],
+            [
+              <C key="a">data-showbug-block</C>,
+              "Replay: replaced by an empty box. Video: covered. Clicks inside it are not logged.",
+            ],
+            [
+              <C key="a">data-showbug-unmask</C>,
+              "On a form field or editor: recorded as typed and left uncovered. Card numbers are still hidden; password, card, one-time-code and hidden fields stay hidden.",
+            ],
+            [
               <C key="a">data-private</C>,
-              "The element and its children are left out of the page replay, and clicks on it are not logged.",
+              "The original name for data-showbug-block. It keeps working.",
             ],
           ]}
         />
-        <Callout title="More masking attributes are on the way">
-          <p>
-            <C>data-showbug-mask</C>, <C>data-showbug-block</C> and{" "}
-            <C>data-showbug-unmask</C> are described on the{" "}
-            <A href="/docs/privacy#attributes">privacy page</A>.
-          </p>
-        </Callout>
       </Section>
 
       <Section id="project" title="Project settings">
@@ -157,7 +173,7 @@ export default function ConfigurationPage() {
             [
               "Reports per visitor IP per hour",
               "10",
-              "0 to 60. Saved, but not enforced yet.",
+              "0 to 60. Per visitor address and project, per clock hour.",
             ],
             ["Status", "Active", "Pause to stop new reports; resume any time."],
             ["Keys", "One key", "Up to 10 active keys per project."],

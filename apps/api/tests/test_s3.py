@@ -7,6 +7,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+import app.storage.s3 as s3_module
 from app.config import S3Config, Settings
 from app.storage import (
     ByobConfig,
@@ -89,6 +90,46 @@ def test_delete(s3):
     run(s3.delete("a/b"))  # deleting a missing key is not an error
 
 
+def test_list_sizes_pairs_each_key_with_its_size(s3):
+    run(s3.put_object("p/s/media/000001.webm", b"12345", "video/webm"))
+    run(s3.put_object("p/s/media/000000.webm", b"12", "video/webm"))
+    run(s3.put_object("p/sx/media/000000.webm", b"x", "video/webm"))  # a sibling, not under p/s/
+    sizes = run(s3.list_sizes("p/s"))
+    assert sizes == [("p/s/media/000000.webm", 2), ("p/s/media/000001.webm", 5)]
+    assert run(s3.list("p/s")) == [key for key, _ in sizes]
+    assert run(s3.list_sizes("p/none")) == []
+
+
+def test_read_range_reads_only_the_bytes_asked_for_and_in_pieces(s3, monkeypatch):
+    run(s3.put_object("p/s/media/000000.webm", b"0123456789", "video/webm"))
+    monkeypatch.setattr(s3_module, "READ_PIECE", 3)
+
+    async def pieces(start, end):
+        return [piece async for piece in s3.read_range("p/s/media/000000.webm", start, end)]
+
+    assert run(pieces(2, 8)) == [b"234", b"567", b"8"]
+    assert run(pieces(0, 0)) == [b"0"]
+    assert run(pieces(9, 9)) == [b"9"]
+
+
+def test_delete_many_goes_in_batches_and_skips_keys_that_are_not_there(s3):
+    client = boto3.client("s3", region_name=REGION)
+    for i in range(1005):  # more than the 1000 keys one DeleteObjects call takes
+        client.put_object(Bucket=BUCKET, Key=f"many/{i:06d}", Body=b"")
+    run(s3.delete_many([*run(s3.list("many")), "many/never-existed"]))
+    assert run(s3.list("many")) == []
+    run(s3.delete_many([]))
+
+
+def test_delete_many_says_so_when_s3_refuses_a_key():
+    class Refusing:
+        def delete_objects(self, **_):
+            return {"Errors": [{"Code": "AccessDenied"}]}
+
+    with pytest.raises(RuntimeError, match="AccessDenied"):
+        run(S3Storage(BUCKET, lambda: Refusing()).delete_many(["a/b"]))
+
+
 def test_key_prefix_applied_and_stripped():
     with mock_aws():
         boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET)
@@ -108,7 +149,12 @@ def test_rejects_bad_keys(s3, bad):
 
 def test_presign_put_url_shape_and_content_type_is_signed(s3):
     url = run(
-        s3.presign_put("p/s/media/000001.webm", content_type="video/webm", expires_in_sec=300)
+        s3.presign_put(
+            "p/s/media/000001.webm",
+            content_type="video/webm",
+            content_length=123,
+            expires_in_sec=300,
+        )
     )
     u = urlparse(url)
     q = parse_qs(u.query)
@@ -116,8 +162,61 @@ def test_presign_put_url_shape_and_content_type_is_signed(s3):
     assert u.path == "/p/s/media/000001.webm"
     assert q["X-Amz-Expires"] == ["300"]
     assert q["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
-    assert "content-type" in q["X-Amz-SignedHeaders"][0]
+    # Both are signed headers, so S3 refuses a PUT whose type or length is another one.
+    assert q["X-Amz-SignedHeaders"][0].split(";") == ["content-length", "content-type", "host"]
     assert "testing" not in url.replace("X-Amz-Credential=testing", "")  # secret never in URL
+
+
+def s3_accepts(url: str, headers: dict[str, str]) -> bool:
+    """
+    What S3 does with a presigned PUT: rebuild the SigV4 canonical request from the request it received,
+    using the headers the URL says are signed, and compare its signature with the one in the URL.
+    """
+    import hashlib
+    import hmac
+    from urllib.parse import quote
+
+    u = urlparse(url)
+    q = parse_qs(u.query, keep_blank_values=True)
+    given = q.pop("X-Amz-Signature")[0]
+    signed = q["X-Amz-SignedHeaders"][0].split(";")
+    seen = {"host": u.netloc, **{k.lower(): v for k, v in headers.items()}}
+    canonical = "\n".join(
+        [
+            "PUT",
+            u.path,
+            "&".join(f"{quote(k, safe='')}={quote(v[0], safe='')}" for k, v in sorted(q.items())),
+            "".join(f"{h}:{seen[h].strip()}\n" for h in signed),
+            ";".join(signed),
+            "UNSIGNED-PAYLOAD",
+        ]
+    )
+    stamp = q["X-Amz-Date"][0]
+    _, day, region, service, _ = q["X-Amz-Credential"][0].split("/")
+    scope = f"{day}/{region}/{service}/aws4_request"
+    to_sign = (
+        f"AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{hashlib.sha256(canonical.encode()).hexdigest()}"
+    )
+    key = b"AWS4" + boto3.Session().get_credentials().get_frozen_credentials().secret_key.encode()
+    for part in (day, region, service, "aws4_request"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    return hmac.compare_digest(hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest(), given)
+
+
+def test_a_put_of_another_length_fails_the_signature(s3):
+    url = run(
+        s3.presign_put(
+            "p/s/media/000001.webm",
+            content_type="video/webm",
+            content_length=1000,
+            expires_in_sec=300,
+        )
+    )
+    right = {"Content-Type": "video/webm", "Content-Length": "1000"}
+    assert s3_accepts(url, right)  # positive control: the check above is S3's own algorithm
+    assert not s3_accepts(url, {**right, "Content-Length": "1001"})
+    assert not s3_accepts(url, {**right, "Content-Length": "5000000000"})
+    assert not s3_accepts(url, {**right, "Content-Type": "text/html"})
 
 
 def test_presigned_put_and_get_work_end_to_end(s3):
@@ -125,7 +224,12 @@ def test_presigned_put_and_get_work_end_to_end(s3):
     import requests
 
     put = run(
-        s3.presign_put("p/s/media/000001.webm", content_type="video/webm", expires_in_sec=300)
+        s3.presign_put(
+            "p/s/media/000001.webm",
+            content_type="video/webm",
+            content_length=len(b"chunk"),
+            expires_in_sec=300,
+        )
     )
     r = requests.put(put, data=b"chunk", headers={"Content-Type": "video/webm"})
     assert r.status_code == 200
@@ -141,7 +245,7 @@ def test_presign_get_shape(s3):
 
 def test_endpoint_url_uses_path_style():
     st = S3Storage.managed(BUCKET, region=REGION, endpoint_url="http://localhost:9000")
-    url = run(st.presign_put("k/1", content_type="video/webm", expires_in_sec=60))
+    url = run(st.presign_put("k/1", content_type="video/webm", content_length=1, expires_in_sec=60))
     u = urlparse(url)
     assert u.netloc == "localhost:9000" and u.path == f"/{BUCKET}/k/1"
 

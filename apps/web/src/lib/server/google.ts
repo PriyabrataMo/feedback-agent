@@ -1,14 +1,25 @@
 import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
+import { cookie } from "@/lib/cookies";
 
 /**
  * Google sign-in, authorization-code flow with PKCE. This server holds the client secret and exchanges
  * the code; the API then verifies the ID token itself (signature, audience, nonce), so a compromised
  * web tier still cannot mint a session for someone else.
  */
-export const OAUTH_COOKIE = "sb_oauth";
+export const OAUTH_COOKIE = cookie.oauth;
 export const OAUTH_SECONDS = 600;
+
+/** `path: "/"` because the `__Host-` prefix requires it. A deletion (`maxAge: 0`) must repeat every attribute. */
+export const oauthCookieOptions = (maxAge: number) =>
+  ({
+    httpOnly: true,
+    sameSite: "lax",
+    secure: cookie.secure,
+    path: "/",
+    maxAge,
+  }) as const;
 
 export type OAuthAttempt = {
   state: string;

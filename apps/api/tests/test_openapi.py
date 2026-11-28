@@ -74,6 +74,7 @@ CONTRACT = {
     ("GET", f"{ORG}/sessions/{{session_id}}/events", "getSessionEvents"),
     ("GET", f"{ORG}/sessions/{{session_id}}/media", "getSessionMedia"),
     ("POST", f"{ORG}/sessions/{{session_id}}/ticket/retry", "retrySessionTickets"),
+    ("DELETE", f"{ORG}/sessions/{{session_id}}", "deleteSession"),
 }
 DESTRUCTIVE = {
     "removeMember",
@@ -83,6 +84,7 @@ DESTRUCTIVE = {
     "revokeProjectKey",
     "removeIntegration",
     "rotateWebhookSecret",
+    "deleteSession",
 }
 
 

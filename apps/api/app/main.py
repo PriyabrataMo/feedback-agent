@@ -14,6 +14,7 @@ from .integrations.worker import DeliveryWorker
 from .openapi import install_openapi
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
+from .realtime.calls import CallReaper
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
 from .routes import dashboard, integrations, mcp, org_sessions, sdk, storage, tokens
@@ -59,6 +60,9 @@ def create_app(
                 await services.worker.start()
             await app.state.worker.start()
             yield
+            await (
+                app.state.reaper.aclose()
+            )  # end the calls still open, while the provider can still hear it
             await app.state.worker.stop()
             await http_client.aclose()
             if ticket_client is None:
@@ -97,6 +101,7 @@ def create_app(
         )
     else:
         app.state.realtime = MockProvider()
+    app.state.reaper = CallReaper(app.state.realtime, app.state.log)
 
     @app.exception_handler(ApiError)
     async def api_error(_: Request, exc: ApiError):

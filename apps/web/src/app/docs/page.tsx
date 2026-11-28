@@ -83,12 +83,13 @@ export default function OverviewPage() {
         <Ul>
           <li>
             <strong>Tab video and audio:</strong> the shared tab, the user’s
-            microphone and the agent’s voice in one recording.
+            microphone and the agent’s voice in one recording. Form fields are
+            covered in the video; other text on screen is not.
           </li>
           <li>
             <strong>Page replay:</strong> a DOM recording of the page (rrweb).
-            Every form input is masked. See{" "}
-            <A href="/docs/privacy">Privacy and masking</A>.
+            Form fields and editors are masked; other page text is recorded as
+            shown. See <A href="/docs/privacy">Privacy and masking</A>.
           </li>
           <li>
             <strong>Diagnostics:</strong> console messages, and the method,

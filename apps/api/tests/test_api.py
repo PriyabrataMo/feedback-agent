@@ -38,11 +38,11 @@ def session_id(client):
     return r.json()["sessionId"]
 
 
-def upload_url(client, sid, seq):
+def upload_url(client, sid, seq, size=6):
     r = client.post(
         f"/api/v1/sessions/{sid}/upload-url",
         headers=H,
-        json={"seq": seq, "contentType": "video/webm"},
+        json={"seq": seq, "contentType": "video/webm", "size": size},
     )
     assert r.status_code == 200
     return r.json()["url"]
@@ -111,6 +111,36 @@ def test_upload_and_signatures(client, session_id):
         client.post("/api/v1/sessions/ses_nope/upload-url", headers=H, json={"seq": 0}).status_code
         == 404
     )
+
+
+def test_the_dev_storage_route_refuses_a_body_over_its_cap_and_stops_reading_at_it(
+    client, session_id
+):
+    import asyncio
+
+    import httpx
+
+    url = upload_url(client, session_id, 0)
+    cap = 8_000_000
+    assert (
+        client.put(url, content=b"x" * (cap + 1)).status_code == 413
+    )  # declared in Content-Length
+    assert client.put(url, content=b"x" * cap).status_code == 200  # at the cap it is kept
+
+    pulled = []
+
+    async def endless():  # no Content-Length: the size is only known by counting, and it never ends
+        for n in range(40):
+            pulled.append(n)
+            yield b"x" * 1_000_000
+
+    async def put_it():
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return (await c.put(url, content=endless())).status_code
+
+    assert asyncio.run(put_it()) == 413
+    assert len(pulled) <= cap // 1_000_000 + 2, "the route read on past its cap"
 
 
 def test_expired_signature_and_path_traversal(client, session_id):
@@ -195,10 +225,8 @@ def test_session_cap_grace(tmp_path):
     app = create_app(Settings(data_dir=tmp_path), projects=reg)
     with TestClient(app) as c:
         sid = c.post("/api/v1/sessions", headers=H, json={}).json()["sessionId"]
-        assert (
-            c.post(f"/api/v1/sessions/{sid}/upload-url", headers=H, json={"seq": 0}).status_code
-            == 200
-        )
+        first = c.post(f"/api/v1/sessions/{sid}/upload-url", headers=H, json={"seq": 0, "size": 1})
+        assert first.status_code == 200
         # age the session past cap + grace
         app.state.store._db.execute("UPDATE sessions SET started_at='2000-01-01T00:00:00.000Z'")
         assert (
@@ -348,7 +376,7 @@ def test_upload_url_ignores_client_content_type(client, session_id):
     r = client.post(
         f"/api/v1/sessions/{session_id}/upload-url",
         headers=H,
-        json={"seq": 0, "contentType": "text/html"},
+        json={"seq": 0, "contentType": "text/html", "size": 1},
     )
     assert r.status_code == 200
     assert r.json()["key"].endswith(".webm")
@@ -374,9 +402,9 @@ def test_session_quota_is_atomic(tmp_path):
     from app.realtime.mock import MockProvider
 
     class SlowProvider(MockProvider):
-        async def create_client_session(self, *, instructions):
+        async def create_client_session(self, **kwargs):
             await asyncio.sleep(0.05)
-            return await super().create_client_session(instructions=instructions)
+            return await super().create_client_session(**kwargs)
 
     registry = ProjectRegistry([Project("proj_q", "pk_q", ("http://localhost:3000",), 180, 5)])
     app = create_app(Settings(data_dir=tmp_path), projects=registry, realtime=SlowProvider())
@@ -437,9 +465,32 @@ def test_a_session_has_a_budget_of_segments_and_upload_urls(client, session_id, 
     ]
     assert codes == [200, 200, 429]
     upload = f"/api/v1/sessions/{session_id}/upload-url"
-    assert client.post(upload, headers=H, json={"seq": 0}).status_code == 200
-    over = client.post(upload, headers=H, json={"seq": 1})
+    assert client.post(upload, headers=H, json={"seq": 0, "size": 1}).status_code == 200
+    over = client.post(upload, headers=H, json={"seq": 1, "size": 1})
     assert over.status_code == 429 and over.json() == {"error": "session_quota"}
+
+
+def test_a_dev_session_needs_a_size_and_has_a_byte_budget(client, session_id, monkeypatch):
+    from app.routes import sdk
+
+    upload = f"/api/v1/sessions/{session_id}/upload-url"
+    for body in ({"seq": 0}, {"seq": 0, "size": 0}, {"seq": 0, "size": 4_000_001}):
+        refused = client.post(upload, headers=H, json=body)
+        assert refused.status_code == 400 and refused.json() == {"error": "bad_size"}
+    monkeypatch.setattr(sdk, "SESSION_MAX_MEDIA_BYTES", 10)
+    sizes = [4, 4, 4, 2, 1]
+    codes = [
+        client.post(upload, headers=H, json={"seq": i, "size": n}).status_code
+        for i, n in enumerate(sizes)
+    ]
+    assert codes == [200, 200, 429, 200, 429]
+    monkeypatch.setattr(sdk, "SESSION_MAX_EVENT_BYTES", 8)
+    events = f"/api/v1/sessions/{session_id}/events"
+    # `{"t":1}` is 7 bytes as stored: a second one would pass the budget of 8.
+    assert (
+        client.post(events, headers=H, json={"seq": 0, "events": [{"t": 1}, 5]}).status_code == 200
+    )
+    assert client.post(events, headers=H, json={"seq": 1, "events": [{"t": 2}]}).status_code == 429
 
 
 def test_monthly_limit(tmp_path):

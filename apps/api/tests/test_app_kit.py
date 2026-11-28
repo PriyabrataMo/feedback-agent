@@ -40,7 +40,9 @@ KEY = "org_alpha/prj_alpha_1/ses_alpha_0/media/000001.webm"
 async def test_a_put_url_takes_only_the_content_type_it_was_signed_for(
     storage: MemoryStorage,
 ) -> None:
-    url = await storage.presign_put(KEY, content_type="video/webm", expires_in_sec=300)
+    url = await storage.presign_put(
+        KEY, content_type="video/webm", content_length=1, expires_in_sec=300
+    )
     with pytest.raises(SignatureMismatch, match="video/webm"):
         await storage.browser_put(url, b"x", content_type="video/webm;codecs=vp9")
     with pytest.raises(SignatureMismatch):
@@ -51,8 +53,37 @@ async def test_a_put_url_takes_only_the_content_type_it_was_signed_for(
     assert storage.objects == {KEY: (b"x", "video/webm")}
 
 
+async def test_a_put_url_takes_only_the_length_it_was_signed_for(storage: MemoryStorage) -> None:
+    url = await storage.presign_put(
+        KEY, content_type="video/webm", content_length=4, expires_in_sec=300
+    )
+    for body in (b"", b"abc", b"abcde"):
+        with pytest.raises(SignatureMismatch, match="4 bytes"):
+            await storage.browser_put(url, body, content_type="video/webm")
+    assert storage.objects == {}  # a refused PUT stores nothing
+
+    await storage.browser_put(url, b"abcd", content_type="video/webm")
+    assert storage.objects[KEY][0] == b"abcd"
+
+
+async def test_sizes_and_ranges_are_read_without_reading_the_whole_object(
+    storage: MemoryStorage,
+) -> None:
+    await storage.put_object("a/1", b"0123456789", "video/webm")
+    await storage.put_object("a/0", b"ab", "video/webm")
+    await storage.put_object("ab/0", b"x", "video/webm")
+    assert await storage.list_sizes("a/") == [("a/0", 2), ("a/1", 10)]
+
+    storage.piece = 4
+    assert [piece async for piece in storage.read_range("a/1", 2, 9)] == [b"2345", b"6789"]
+    assert [piece async for piece in storage.read_range("a/1", 0, 0)] == [b"0"]
+    assert storage.reads == [("a/1", 2, 9), ("a/1", 0, 0)] and storage.gets == []
+
+
 async def test_a_url_the_store_did_not_sign_is_refused(storage: MemoryStorage) -> None:
-    url = await storage.presign_put(KEY, content_type="video/webm", expires_in_sec=300)
+    url = await storage.presign_put(
+        KEY, content_type="video/webm", content_length=1, expires_in_sec=300
+    )
     for forged in (
         url + "&extra=1",
         url.replace("method=PUT", "method=GET"),
@@ -66,8 +97,12 @@ async def test_a_url_the_store_did_not_sign_is_refused(storage: MemoryStorage) -
 
 
 async def test_every_signature_is_a_fresh_url_bound_to_its_method(storage: MemoryStorage) -> None:
-    first = await storage.presign_put(KEY, content_type="video/webm", expires_in_sec=300)
-    second = await storage.presign_put(KEY, content_type="video/webm", expires_in_sec=300)
+    first = await storage.presign_put(
+        KEY, content_type="video/webm", content_length=4, expires_in_sec=300
+    )
+    second = await storage.presign_put(
+        KEY, content_type="video/webm", content_length=1, expires_in_sec=300
+    )
     read = await storage.presign_get(KEY, expires_in_sec=60)
     assert len({first, second, read}) == 3
 
@@ -80,7 +115,7 @@ async def test_every_signature_is_a_fresh_url_bound_to_its_method(storage: Memor
 
 
 async def test_presign_records_what_it_was_asked_to_sign(storage: MemoryStorage) -> None:
-    await storage.presign_put("k1", content_type="video/mp4", expires_in_sec=300)
+    await storage.presign_put("k1", content_type="video/mp4", content_length=9, expires_in_sec=300)
     await storage.presign_get("k1", expires_in_sec=60)
     assert [(p.method, p.key, p.content_type, p.expires_in_sec) for p in storage.presigned] == [
         ("PUT", "k1", "video/mp4", 300),
