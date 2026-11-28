@@ -41,6 +41,7 @@ CONTRACT = {
     ("DELETE", f"{ORG}/members/{{user_id}}", "removeMember"),
     ("GET", f"{ORG}/invites", "listInvites"),
     ("POST", f"{ORG}/invites", "createInvite"),
+    ("POST", f"{ORG}/invites/{{invite_id}}/resend", "resendInvite"),
     ("DELETE", f"{ORG}/invites/{{invite_id}}", "revokeInvite"),
     ("GET", f"{ORG}/audit", "listAuditEvents"),
     ("GET", f"{ORG}/tokens", "listApiTokens"),

@@ -42,6 +42,8 @@ export type Invite = {
   email: string;
   role: Role;
   status: string;
+  /** The email: queued, then sent or failed. null for an invite made before Showbug sent email. */
+  emailStatus: "queued" | "sent" | "failed" | null;
   createdAt: string;
   expiresAt: string;
 };

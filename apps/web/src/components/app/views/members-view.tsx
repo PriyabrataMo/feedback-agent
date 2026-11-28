@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useRef } from "react";
 import { ListSkeleton, PageHeader, Section } from "@/components/app/bits";
 import { InvitePanel, MembersTable } from "@/components/app/people-panels";
 import { atLeast, type Role } from "@/lib/platform";
@@ -8,7 +8,23 @@ import { useApi, useOrg } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
 
 function Invites({ orgId, myRole }: { orgId: string; myRole: Role }) {
-  const { invites } = useApi(Q.invites(orgId));
+  // While a message is still going out, look again every few seconds, so "Sending…" turns into "Sent" or
+  // "Failed" without a reload. It gives up after a minute.
+  const since = useRef(0);
+  const { invites } = useApi(Q.invites(orgId), {
+    refetchInterval: (query) => {
+      const sending = query.state.data?.invites.some(
+        (invite) =>
+          invite.status === "pending" && invite.emailStatus === "queued",
+      );
+      if (!sending) {
+        since.current = 0;
+        return false;
+      }
+      since.current ||= Date.now();
+      return Date.now() - since.current < 60_000 ? 3000 : false;
+    },
+  });
   return <InvitePanel orgId={orgId} invites={invites} myRole={myRole} />;
 }
 
@@ -33,7 +49,7 @@ function Invite({ orgId }: { orgId: string }) {
   return (
     <Section
       title="Invite someone"
-      description="Showbug does not send email yet. You create a link and send it yourself; only the invited address can use it."
+      description="Showbug emails the invitation. If it does not arrive, copy the link and send it yourself; only the invited address can use it."
     >
       <Suspense fallback={<ListSkeleton rows={2} />}>
         <Invites orgId={orgId} myRole={org.role} />

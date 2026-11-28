@@ -214,6 +214,7 @@ means the operation scans by design.
 | `provision_org` | `orgs.insert_one(*)` | `app/tenancy/orgs.py` | Create a tenant; there is no scope until the org row exists |
 | `operator_orgs` | `orgs.find(*)`, `orgs.find_one(*)`, `orgs.count(*)`, `orgs.update_one(_id)` | `app/tenancy/orgs.py` | Operator: list and look up organisations across tenants, and suspend, resume or start deleting one. `orgs.status` is the operator's alone |
 | `worker_claim` | `sessions.find(*)`, `sessions.find_one_and_update(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Ticket worker: claim the next session that needs a ticket, then work under its own scope |
+| `email_queue` | `email_jobs.find_one_and_update(*)`, `email_jobs.update_many(*)`, `email_jobs.count(*)`, `email_jobs.find_one(*)` | `app/integrations/queue.py` | Mail worker: claim the next due email job (or one whose lease expired), release leases on shutdown, and report queue depth. The job then runs under its own org's scope (`email_jobs.token_enc`, the sealed accept link, is hidden from every read but the worker's) |
 | `session_sweeper` | `sessions.find(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Mark sessions that never ended as abandoned once their deadline plus grace has passed |
 | `purge_discovery` | `orgs.find(*)` | `app/tenancy/lifecycle.py` | Find organisations marked deleting so the purge can remove their data |
 | `integrity_scan` | `orgs.find(*)`, `projects.find(*)`, `project_keys.find(*)`, `sessions.find(*)`, `memberships.find(*)`, `invites.find(*)`, `usage_counters.find(*)`, `audit_events.find(*)` | `app/tenancy/integrity.py` | Operator `verify`: read-only sweep for orphaned rows and mismatched tenant references |
@@ -312,7 +313,8 @@ role gets `403`.
 | `GET /api/v1/orgs/{org}/members` | viewer | |
 | `PATCH …/members/{user}` | admin | only an owner may grant or change `owner`; the last owner cannot be demoted (checked in a transaction) |
 | `DELETE …/members/{user}` | admin, or self | a member may leave; the last owner cannot |
-| `GET/POST /api/v1/orgs/{org}/invites`, `DELETE …/invites/{id}` | admin | the token is returned once, on creation; no email is sent |
+| `GET/POST /api/v1/orgs/{org}/invites`, `DELETE …/invites/{id}` | admin | the link is emailed (the request only queues the email, in the invite's transaction: `app/mail`, `docs/deploy.md` "Email") and also returned once, on creation. Each invite lists its `emailStatus` (`queued`, `sent`, `failed`); accepted ones stay listed for a week |
+| `POST …/invites/{id}/resend` | admin | a new invite for the same address and role, and so a new link and email; the old link stops working. At most one email per address a minute and five an hour, 50 an hour per org (`429 rate_limited`) |
 | `GET /api/v1/invites/{token}` | none | preview: organisation name, invited address, role, expiry |
 | `POST /api/v1/invites/{token}/accept` | any | the signed-in address must equal the invited one (`invite_email_mismatch`) |
 | `GET /api/v1/orgs/{org}/audit` | admin | newest first, 100 |

@@ -61,6 +61,7 @@ Secrets Manager, one JSON object each: `showbug/<env>/api` and `showbug/<env>/we
 | `DEMO_LOGIN_EMAIL`, `DEMO_LOGIN_PASSWORD_HASH` | this or Google | the single demo account; off when either is empty |
 | `GOOGLE_CLIENT_ID` | this or the demo login | |
 | `DASHBOARD_BASE_URL` | no | default: the env's web URL |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | no | invitation email, see [Email](#email). The bootstrap fills `ses` and `Showbug <noreply@showbugai.com>`; reply-to stays empty |
 | `LINEAR_API_KEY`, `LINEAR_TEAM_ID`, `TICKET_WEBHOOK_URL`, `TICKET_WEBHOOK_SECRET` | no | ticket sinks |
 
 | `…/web` | Required | |
@@ -92,6 +93,31 @@ curl -s https://<api>/api/v1/auth/methods                                 # whic
 ```
 
 `/healthz` does not look at MongoDB, S3 or OpenAI. Logs: `aws ssm start-session --target <instance>` then `docker logs api-<env>`.
+
+## Email
+
+Inviting someone emails them the accept link through Amazon SES (`sesv2 SendEmail`, ap-south-1). The request only queues the email, in the same transaction as the invite; the `worker-<env>` container sends it, retrying for about 15 minutes before the invite shows **Failed** (Resend tries again). The link also stays on screen as a fallback, so a broken mail setup never blocks an invitation.
+
+- **Identity.** `showbugai.com` is an SES identity in ap-south-1; mail is sent as `Showbug <noreply@showbugai.com>`. SES sends nothing until DKIM reads **Successful**: add the three DKIM CNAME records SES lists for the identity in Cloudflare (DNS only), then check `aws sesv2 get-email-identity --email-identity showbugai.com --query DkimAttributes.Status`. Until then each send should fail with `SES MessageRejected` (the usual answer for an unverified identity) and invites show Failed.
+- **Sandbox.** A new SES account may send only to verified addresses, 200 a day. Verify the addresses you test with, or request production access (SES console, Account dashboard) before inviting real people.
+- **Permission.** There are no keys: boto3 uses the instance role. The role `showbug-api-ec2` is not in a template, so add this once (it allows one action, on one identity, for one sender address):
+
+  ```sh
+  export AWS_PROFILE=personal3 AWS_REGION=ap-south-1
+  ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+  aws iam put-role-policy --role-name showbug-api-ec2 --policy-name showbug-ses-send --policy-document "{
+    \"Version\": \"2012-10-17\",
+    \"Statement\": [{
+      \"Effect\": \"Allow\", \"Action\": \"ses:SendEmail\",
+      \"Resource\": \"arn:aws:ses:ap-south-1:$ACCOUNT:identity/showbugai.com\",
+      \"Condition\": {\"StringEquals\": {\"ses:FromAddress\": \"noreply@showbugai.com\"}}
+    }]
+  }"
+  ```
+
+- **Settings.** `EMAIL_PROVIDER` is `ses` (the default when `APP_ENV` is anything but `development` or `test`) or `log`; `EMAIL_FROM` must be on the verified identity; `EMAIL_REPLY_TO` and `SES_REGION` are optional. `log` is for a laptop: it prints the whole message, link included, to the API log. Outside development it refuses to send, so a deployment set to `log` shows Failed instead of losing mail or logging links.
+- **Limits.** One email per address a minute and five an hour, and 50 an hour per organisation (`app/mail/jobs.py`); past that the invite or Resend answers 429.
+- **Watch it.** `docker logs worker-<env>` has one JSON line per email (`"msg": "email"` with `outcome` sent, retry, dead or cancelled), never the address or the link. Jobs are in the `email_jobs` collection; one stuck as `pending` with a `last_error` is being retried, `dead` is given up on. Delivery is at least once: a crash between SES accepting a message and the job being marked sent can send it twice.
 
 ## Backups and a restore drill
 

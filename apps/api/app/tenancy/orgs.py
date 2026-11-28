@@ -2,7 +2,7 @@
 Organisations, their members and their invites: the control plane's "who" (docs/platform-plan.md).
 
 An org is created by the user who becomes its first owner. People join by invite: a link, valid for a
-week, that only the invited address can accept. Roles are ordered (viewer < member < admin < owner);
+week, that is emailed to them (app/mail) and that only the invited address can accept. Roles are ordered (viewer < member < admin < owner);
 admins manage people and projects, and only owners may make or unmake owners. An org always has an
 owner: the last one cannot be demoted or removed.
 
@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 
 from ..db import DuplicateKey, Tx
+from ..mail import jobs as mail_jobs
+from ..mail.invite import link
 from ..state import Services
 from . import audit, tokens
 from .accounts import check_email, check_name, email_key
@@ -26,6 +28,9 @@ MAX_ORGS_PER_USER: Final = 20
 MAX_MEMBERS: Final = 200
 MAX_PENDING_INVITES: Final = 100
 INVITE_LIFETIME: Final = timedelta(days=7)
+ACCEPTED_SHOWN: Final = timedelta(
+    days=7
+)  # how long the Members page keeps listing an accepted invite
 _SLUG_ATTEMPTS: Final = 5
 
 
@@ -265,21 +270,30 @@ def _invite_view(row: dict[str, Any]) -> dict[str, Any]:
         "email": row["email_lc"],
         "role": row["role"],
         "status": row["status"],
+        # queued -> sent | failed. Absent on an invite made before email existed.
+        "emailStatus": row.get("email_status"),
         "createdAt": row["created_at"],
         "expiresAt": row["expires_at"],
     }
 
 
 def invite_url(services: Services, token: str) -> str:
-    return f"{services.settings.dashboard_base_url}/invite/{token}"
+    return link(services.settings.dashboard_base_url, token)
 
 
 async def list_invites(services: Services, access: OrgAccess) -> list[dict[str, Any]]:
+    """Pending invites, and the ones accepted this past week, newest first."""
+    now = services.clock.now()
     rows = await (
         services.mongo.org(access.scope)
         .coll("invites")
         .find(
-            {"status": "pending", "expires_at": {"$gt": services.clock.now()}},
+            {
+                "$or": [
+                    {"status": "pending", "expires_at": {"$gt": now}},
+                    {"status": "accepted", "accepted_at": {"$gt": now - ACCEPTED_SHOWN}},
+                ]
+            },
             limit=MAX_PENDING_INVITES,
             sort=[("created_at", -1)],
         )
@@ -288,11 +302,19 @@ async def list_invites(services: Services, access: OrgAccess) -> list[dict[str, 
 
 
 async def create_invite(
-    services: Services, actor: Actor, access: OrgAccess, email: object, role: object
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    email: object,
+    role: object,
+    *,
+    action: str = "invite.created",
 ) -> dict[str, Any]:
     """
-    Invite an address. The link is returned once, here; only its hash is stored. Inviting an address
-    again replaces its earlier pending invite, so one address never has two live links.
+    Invite an address and queue the email that carries the link. The link is also returned, once, here, so
+    the dashboard can offer it as a fallback; only its hash is stored. Inviting an address again replaces
+    its earlier pending invite, so one address never has two live links. The invite and its email job are
+    written in one transaction, so a send limit that refuses the email (RateLimited) refuses the invite too.
     """
     address = email_key(check_email(email))
     new_role = check_role(role)
@@ -315,10 +337,20 @@ async def create_invite(
         "role": new_role,
         "token_hash": tokens.hash_token(token),
         "status": "pending",
+        "email_status": "queued",
         "invited_by": actor.user_id,
         "created_at": now,
         "expires_at": now + INVITE_LIFETIME,
     }
+    job = mail_jobs.invite_job(
+        services.secrets,
+        access.scope.org_id,
+        row,
+        token,
+        org=access.org["name"],
+        inviter=actor.name or actor.email,
+        now=now,
+    )
 
     async def body(tx: Tx) -> None:
         invites = tx.org(access.scope).coll("invites")
@@ -326,19 +358,43 @@ async def create_invite(
             {"email_lc": address, "status": "pending"}, {"$set": {"status": "revoked"}}
         )
         await invites.insert_one(row)
+        await mail_jobs.enqueue(tx, access.scope, job, now)
         await audit.record(
             tx,
             access.scope,
             actor_id=actor.user_id,
             via=actor.via,
-            action="invite.created",
+            action=action,
             at=now,
             target={"invite_id": row["_id"]},
             meta={"email": address, "role": new_role},
         )
 
     await services.mongo.transaction(body)
+    services.worker.wake()  # send it now, not at the worker's next poll
     return {**_invite_view(row), "token": token, "url": invite_url(services, token)}
+
+
+async def resend_invite(
+    services: Services, actor: Actor, access: OrgAccess, invite_id: object
+) -> dict[str, Any]:
+    """
+    Email a pending invite again. Only the hash of a link is kept, so it cannot be sent twice: this makes a
+    new invite (and so a new link and a new email job) for the same address and role, and the old link stops
+    working. The send limits in app/mail/jobs.py apply.
+    """
+    if not is_id(invite_id):
+        raise NotFound()
+    old = (
+        await services.mongo.org(access.scope)
+        .coll("invites")
+        .find_one({"_id": invite_id, "status": "pending"})
+    )
+    if old is None:
+        raise NotFound()
+    return await create_invite(
+        services, actor, access, old["email_lc"], old["role"], action="invite.resent"
+    )
 
 
 async def revoke_invite(
@@ -458,5 +514,6 @@ __all__ = [
     "rank",
     "remove_member",
     "rename_org",
+    "resend_invite",
     "revoke_invite",
 ]

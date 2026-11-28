@@ -50,8 +50,8 @@ export default function TeamPage() {
             choose a role. Only owners can invite another owner.
           </li>
           <li>
-            Copy the invite link that appears and send it to them yourself.
-            Showbug does not email invites.
+            Showbug emails them the invitation. If it does not arrive, copy the
+            invite link that appears and send it to them yourself.
           </li>
           <li>
             They open the link and sign in with the invited address. A link used
@@ -61,6 +61,12 @@ export default function TeamPage() {
         <Ul>
           <li>An invite link works for 7 days.</li>
           <li>Inviting the same address again replaces the earlier invite.</li>
+          <li>
+            The Members page shows whether each invitation was sent, failed or
+            accepted. Resend (or Retry, after a failure) emails a new link and
+            ends the earlier one. An address can be emailed once a minute and
+            five times an hour.
+          </li>
           <li>Admins can revoke a pending invite from the Members page.</li>
         </Ul>
         <Callout title="Limits">

@@ -9,6 +9,7 @@ what it was asked to do:
                       header must be the one that was signed.
     ScriptedRealtime  a voice provider that answers like the mock one, or fails when told to.
     RecordingWorker   counts wake-ups instead of making tickets.
+    RecordingEmail    keeps the emails it was asked to send, or fails when told to.
     ManualClock       (tenancy_kit) time that only moves when the test moves it.
 
 conftest.py wires them into the `services` fixture. `make_app` and `api_client` turn that into something
@@ -35,6 +36,7 @@ from tenancy_kit import NOW, ManualClock
 
 from app.config import Settings
 from app.db import Mongo
+from app.mail.sender import Email, EmailSender
 from app.realtime import ClientSession, RealtimeProvider
 from app.state import Clock, Services, Worker, install, open_services
 from app.storage import StorageProvider
@@ -164,6 +166,27 @@ class RecordingWorker:
         self.wakes += 1
 
 
+# --- email ------------------------------------------------------------------------------------------
+
+
+class RecordingEmail:
+    """Implements `app.mail.sender.EmailSender`. A message that was refused is not in `sent`."""
+
+    def __init__(self) -> None:
+        self.sent: list[Email] = []
+        self._failures: list[BaseException] = []
+
+    def fail_next(self, error: BaseException, *, times: int = 1) -> None:
+        """Make the next `times` sends raise `error`: an EmailError, or anything else to play a bug."""
+        self._failures.extend([error] * times)
+
+    async def send(self, email: Email) -> str:
+        if self._failures:
+            raise self._failures.pop(0)
+        self.sent.append(email)
+        return f"msg-{len(self.sent)}"
+
+
 # --- services, app, client --------------------------------------------------------------------------
 
 
@@ -189,6 +212,7 @@ async def services_for(
     worker: Worker | None = None,
     clock: Clock | None = None,
     google: Any = None,
+    email: EmailSender | None = None,
     **settings: Any,
 ) -> AsyncIterator[Services]:
     """
@@ -203,6 +227,7 @@ async def services_for(
         worker=(lambda _: worker) if worker is not None else None,
         clock=clock or ManualClock(),
         google=google,
+        email=email,
     ) as services:
         yield services
 

@@ -172,6 +172,12 @@ PURPOSES: Final[dict[str, Purpose]] = {
             deliveries={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
         ),
         _purpose(
+            "email_queue",
+            "Mail worker: claim the next due email job (or one whose lease expired), release leases on "
+            "shutdown, and report queue depth. The job then runs under its own org's scope.",
+            email_jobs={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
+        ),
+        _purpose(
             "oauth_callback",
             "Finish an OAuth or app-install flow: the state names its org and project, and is used once.",
             oauth_states={FIND_ONE: keyed("_id"), FIND_ONE_AND_UPDATE: keyed("_id")},

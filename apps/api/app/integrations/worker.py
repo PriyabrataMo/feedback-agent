@@ -1,6 +1,7 @@
 """
-The delivery worker: claims due deliveries and sends each to its destination. Runs as its own process
-(`python -m app.worker`); any number of them can share the queue. See docs/integrations.md.
+The delivery worker: claims due deliveries and sends each to its destination, and claims due email jobs
+(invitations) and sends those (app/mail/jobs.py). Runs as its own process (`python -m app.worker`); any
+number of them can share the queues. See docs/integrations.md.
 """
 
 import asyncio
@@ -10,12 +11,14 @@ import os
 import secrets
 import socket
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 
+from ..mail import jobs as mail_jobs
 from ..state import Services
 from ..tenancy.recordings import iso, session_of
 from ..tenancy.scope import ProjectScope
@@ -37,6 +40,8 @@ STOP_GRACE = 20.0
 IDLE_MIN, IDLE_MAX = 0.5, 5.0
 BREAKER_AFTER = 5  # consecutive endpoint failures that open a destination's circuit
 BREAKER_MAX = 3600.0
+
+type Handler = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 def _emit(outcome: str, doc: dict[str, Any], **fields: Any) -> None:
@@ -75,6 +80,7 @@ class DeliveryWorker:
         self._concurrency = concurrency or settings.worker_concurrency
         self.owner = owner or f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
         self._queue = Queue(self._mongo)
+        self._mail = Queue(self._mongo, "email_queue", "email_jobs")
         self._tickets = replace(
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
             dashboard_base_url=settings.dashboard_base_url,
@@ -114,7 +120,11 @@ class DeliveryWorker:
             for task in late:
                 task.cancel()
             await asyncio.gather(*late, return_exceptions=True)
-            released = await self._queue.release(self.owner, left, self._clock.now())
+            now = (
+                self._clock.now()
+            )  # ids are unique across queues, so each release takes only its own
+            released = await self._queue.release(self.owner, left, now)
+            released += await self._mail.release(self.owner, left, now)
             if released:
                 log.warning(json.dumps({"msg": "released leases on shutdown", "count": released}))
 
@@ -127,21 +137,34 @@ class DeliveryWorker:
                 slots.release()  # type: ignore[unreachable]
                 break
             try:
-                doc = await self._queue.claim(self.owner, self._clock.now())
+                claimed = await self._claim()
             except Exception:
                 log.exception("claim failed")
-                doc = None
+                claimed = None
                 idle = IDLE_MAX
             await self._beat()
-            if doc is None:
+            if claimed is None:
                 slots.release()
                 await self._nap(idle)
                 idle = min(idle * 2, IDLE_MAX)
                 continue
+            doc, handler = claimed
             idle = IDLE_MIN
-            task = asyncio.create_task(self._job(doc))
+            task = asyncio.create_task(self._job(doc, handler))
             self._running[doc["_id"]] = task
             task.add_done_callback(self._done(doc["_id"], slots))
+
+    async def _claim(self) -> tuple[dict[str, Any], Handler] | None:
+        """The next due job. Mail goes first: a person is waiting on an invitation."""
+        now = self._clock.now()
+        if doc := await self._mail.claim(self.owner, now):
+            return doc, self._send_mail
+        if doc := await self._queue.claim(self.owner, now):
+            return doc, self.process
+        return None
+
+    async def _send_mail(self, doc: dict[str, Any]) -> None:
+        await mail_jobs.process(self._services, doc, self.owner)
 
     def _done(self, delivery_id: str, slots: asyncio.Semaphore) -> Any:
         def done(_task: asyncio.Task) -> None:
@@ -162,21 +185,22 @@ class DeliveryWorker:
             path = self._heartbeat
             await asyncio.to_thread(lambda: open(path, "w").close())
 
-    async def _job(self, doc: dict[str, Any]) -> None:
+    async def _job(self, doc: dict[str, Any], handler: Handler) -> None:
         try:
             async with asyncio.timeout(JOB_TIMEOUT):
-                await self.process(doc)
+                await handler(doc)
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("delivery job crashed: %s", doc["_id"])
+            log.exception("job crashed: %s", doc["_id"])
 
     async def run_once(self) -> bool:
-        """Claim and process one delivery inline. For tests and the CLI."""
-        doc = await self._queue.claim(self.owner, self._clock.now())
-        if doc is None:
+        """Claim and process one job (mail first, then a delivery) inline. For tests and the CLI."""
+        claimed = await self._claim()
+        if claimed is None:
             return False
-        await self.process(doc)
+        doc, handler = claimed
+        await handler(doc)
         return True
 
     # --- one delivery ------------------------------------------------------------------------------

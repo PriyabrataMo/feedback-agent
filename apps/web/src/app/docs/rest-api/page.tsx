@@ -393,7 +393,15 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${ORG_PATH}/invites`,
         "members:write",
         "admin",
-        "Body: email, role. Idempotency-Key. Its link is in the answer once. A token cannot invite an owner. Answers 201.",
+        "Body: email, role. Idempotency-Key. The invite is emailed, and its link is in the answer once. A token cannot invite an owner. Answers 201.",
+      ],
+      [
+        "resendInvite",
+        "POST",
+        `${ORG_PATH}/invites/{invite_id}/resend`,
+        "members:write",
+        "admin",
+        "Makes a new invite for the same address and role, emails it and ends the old link. Subject to a send limit per address (429 rate_limited). Answers 201.",
       ],
       [
         "revokeInvite",

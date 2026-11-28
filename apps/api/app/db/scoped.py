@@ -475,6 +475,7 @@ type OrgCollection = Literal[
     "oauth_states",
     "api_tokens",
     "idempotency_keys",
+    "email_jobs",
 ]
 type ProjectCollection = Literal[
     "project_keys",
@@ -491,6 +492,7 @@ _ORG_ORDER: Final = (
     # Children first, so a purge interrupted half way never leaves rows pointing at a missing parent.
     "usage_counters",
     "idempotency_keys",
+    "email_jobs",
     "deliveries",
     "oauth_states",
     "destinations",

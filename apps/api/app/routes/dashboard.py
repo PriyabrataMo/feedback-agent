@@ -234,6 +234,28 @@ async def create_invite(
     )
 
 
+@router.post(
+    "/orgs/{org_id}/invites/{invite_id}/resend",
+    **docs.op(
+        "resendInvite",
+        "Email an invite again",
+        tag=docs.INVITES,
+        status=201,
+        ok=CreatedInvite,
+        description="Makes a new invite for the same address and role, emails it, and ends the old link. "
+        "At most one email per address a minute and five an hour (429 `rate_limited`).",
+    ),
+)
+async def resend_invite(
+    invite_id: str, access: MembersWrite, actor: ActorDep, services: ServicesDep, idem: IdemDep
+) -> dict[str, Any]:
+    return await idem.run(
+        access,
+        lambda: orgs.resend_invite(services, actor, access, invite_id),
+        redact=("token", "url"),
+    )
+
+
 @router.delete(
     "/orgs/{org_id}/invites/{invite_id}",
     **docs.op(

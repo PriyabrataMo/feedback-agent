@@ -5,6 +5,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
   type QueryClient,
+  type UseSuspenseQueryOptions,
 } from "@tanstack/react-query";
 import { fetchApi } from "./fetcher";
 import { Q, queriesForHref, type Query } from "./queries";
@@ -19,8 +20,11 @@ const options = <T>(q: Query<T>) => ({
  * Reads a dashboard query, suspending until it has data: from the server's streamed answer or the cache the
  * browser already holds. A refetch later keeps showing the data it has. A failure goes to the error boundary.
  */
-export function useApi<T>(q: Query<T>): T {
-  return useSuspenseQuery(options(q)).data;
+export function useApi<T>(
+  q: Query<T>,
+  extra?: Pick<UseSuspenseQueryOptions<T>, "refetchInterval">,
+): T {
+  return useSuspenseQuery({ ...options(q), ...extra }).data;
 }
 
 /** The signed-in user, and the organisation in the URL as they see it. An organisation they are not in is a 404. */
