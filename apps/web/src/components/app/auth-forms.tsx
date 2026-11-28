@@ -7,11 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { clearQueries } from "@/lib/query/client";
 import { FormError } from "./bits";
+import { Form } from "./until-hydrated";
 
 export function DevSignIn({ next }: { next: string }) {
   const [state, action, pending] = useActionState(devSignIn, null);
   return (
-    <form
+    <Form
       action={(form) => {
         clearQueries();
         action(form);
@@ -43,7 +44,7 @@ export function DevSignIn({ next }: { next: string }) {
       >
         {pending ? "Signing in…" : "Continue with a dev account"}
       </Button>
-    </form>
+    </Form>
   );
 }
 
@@ -52,7 +53,7 @@ export function DemoSignIn({ next }: { next: string }) {
   // Controlled so React's form reset after a failed sign-in keeps the email.
   const [email, setEmail] = useState("");
   return (
-    <form
+    <Form
       action={(form) => {
         clearQueries();
         action(form);
@@ -86,14 +87,14 @@ export function DemoSignIn({ next }: { next: string }) {
       <Button type="submit" className="h-10 w-full" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
       </Button>
-    </form>
+    </Form>
   );
 }
 
 export function CreateOrgForm() {
   const [state, action, pending] = useActionState(createOrg, null);
   return (
-    <form
+    <Form
       action={(form) => {
         // The list of organisations the browser remembers is about to be out of date.
         clearQueries();
@@ -122,7 +123,7 @@ export function CreateOrgForm() {
       <Button type="submit" className="h-10 w-full" disabled={pending}>
         {pending ? "Creating…" : "Create organisation"}
       </Button>
-    </form>
+    </Form>
   );
 }
 

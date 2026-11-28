@@ -636,7 +636,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${ORG_PATH}/sessions`,
         "sessions:read",
         "viewer",
-        "Paginated, newest first. Filters: project, status (active, ended or abandoned).",
+        "Paginated, newest first (order=asc for oldest first). Filters: project, status (active, ended or abandoned), from and to (ISO 8601 times), q (text in the page, summary, reporter or session id). The first page also carries total, counted up to 1,000, and totalCapped.",
       ],
       [
         "getSession",

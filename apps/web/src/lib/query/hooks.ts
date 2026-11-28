@@ -3,16 +3,32 @@
 import { notFound } from "next/navigation";
 import {
   useQueryClient,
+  useSuspenseInfiniteQuery,
   useSuspenseQuery,
   type QueryClient,
   type UseSuspenseQueryOptions,
 } from "@tanstack/react-query";
 import { fetchApi } from "./fetcher";
-import { Q, queriesForHref, type Query } from "./queries";
+import { Q, pageUrl, queriesForHref, type Paged, type Query } from "./queries";
 
 const options = <T>(q: Query<T>) => ({
   queryKey: q.key,
   queryFn: ({ signal }: { signal: AbortSignal }) => fetchApi<T>(q.path, signal),
+  staleTime: q.staleTime,
+});
+
+/** The same read a page at a time: the page param is the cursor, empty for the first page. */
+const pageOptions = <T extends Paged>(q: Query<T>) => ({
+  queryKey: q.key,
+  queryFn: ({
+    pageParam,
+    signal,
+  }: {
+    pageParam: string;
+    signal: AbortSignal;
+  }) => fetchApi<T>(pageUrl(q.path, pageParam), signal),
+  initialPageParam: "",
+  getNextPageParam: (last: T) => last.nextCursor ?? undefined,
   staleTime: q.staleTime,
 });
 
@@ -25,6 +41,14 @@ export function useApi<T>(
   extra?: Pick<UseSuspenseQueryOptions<T>, "refetchInterval">,
 ): T {
   return useSuspenseQuery({ ...options(q), ...extra }).data;
+}
+
+/**
+ * Reads a paged query: the pages loaded so far and `fetchNextPage` for the next one. Like `useApi` it suspends
+ * until the first page is there, from the server's streamed answer or the cache.
+ */
+export function useApiPages<T extends Paged>(q: Query<T>) {
+  return useSuspenseInfiniteQuery(pageOptions(q));
 }
 
 /** The signed-in user, and the organisation in the URL as they see it. An organisation they are not in is a 404. */
@@ -41,7 +65,9 @@ export const useProjects = (orgId: string) =>
 /** Warms the data behind a dashboard link; it costs nothing when the cache is fresh. */
 export function prefetchHref(client: QueryClient, href: string): void {
   for (const q of queriesForHref(href)) {
-    void client.prefetchQuery(options(q));
+    void (q.paged
+      ? client.prefetchInfiniteQuery(pageOptions(q as Query<Paged>))
+      : client.prefetchQuery(options(q)));
   }
 }
 

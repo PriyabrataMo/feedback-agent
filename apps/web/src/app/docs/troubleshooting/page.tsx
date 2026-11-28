@@ -131,6 +131,22 @@ export default function TroubleshootingPage() {
             it on the project page. See <A href="/docs/limits">Limits</A>.
           </p>
         </Problem>
+        <Problem title="“This site isn't allowed to send reports. The site owner can add it in Showbug.”">
+          <p>
+            The key is right, but this page’s origin is not in the project’s
+            allowed origins. Add it on the project page. See{" "}
+            <A href="/docs/api-keys">API keys and security</A>.
+          </p>
+        </Problem>
+        <Problem title="“We couldn't reach Showbug from this page.”">
+          <p>
+            The request got no answer. Either the connection is down, or the
+            browser stopped the request because no project allows this page’s
+            origin (a typo in the domain, or <C>http</C> against <C>https</C>).
+            Check the allowed origins first; the console shows a CORS error in
+            that case, as in <A href="#cors">CORS errors</A>.
+          </p>
+        </Problem>
         <Problem title="“Something went wrong. Please try again.”">
           <p>
             Usually an origin, CSP or network problem: check the console as in{" "}

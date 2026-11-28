@@ -27,6 +27,9 @@ class Seen:
     in_transaction: bool
     max_time_ms: int | None = None
     limit: int | None = None
+    # What a `find` asked for, so a test can ask the server how it would run exactly that.
+    filter: Any = None
+    sort: Any = None
 
 
 class CommandSpy(monitoring.CommandListener):
@@ -56,6 +59,8 @@ class CommandSpy(monitoring.CommandListener):
                 in_transaction=cmd.get("autocommit") is False,
                 max_time_ms=cmd.get("maxTimeMS"),
                 limit=cmd.get("limit"),
+                filter=cmd.get("filter"),
+                sort=cmd.get("sort"),
             )
         )
 

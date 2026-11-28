@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
+import { Form } from "@/components/app/until-hydrated";
 
 type Status = "idle" | "loading" | "success" | "error";
 
@@ -145,7 +146,7 @@ export function WaitlistForm({
     "min-h-12 w-full rounded-lg border border-sb-ink/35 bg-sb-surface px-4 text-base text-sb-ink outline-none placeholder:text-sb-soft focus-visible:border-sb-focus focus-visible:ring-3 focus-visible:ring-sb-focus/40 disabled:cursor-not-allowed disabled:opacity-60";
 
   return (
-    <form onSubmit={onSubmit} className={cn("space-y-4", className)}>
+    <Form onSubmit={onSubmit} className={cn("space-y-4", className)}>
       <div>
         <label
           htmlFor={emailId}
@@ -302,6 +303,6 @@ export function WaitlistForm({
       >
         {failed ? message : ""}
       </p>
-    </form>
+    </Form>
   );
 }

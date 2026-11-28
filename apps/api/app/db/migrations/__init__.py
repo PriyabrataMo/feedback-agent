@@ -15,6 +15,7 @@ from . import (
     m0003_api_tokens,
     m0004_email_jobs,
     m0005_session_started_at,
+    m0006_sessions_list,
 )
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
@@ -23,4 +24,5 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     m0003_api_tokens.MIGRATION,
     m0004_email_jobs.MIGRATION,
     m0005_session_started_at.MIGRATION,
+    m0006_sessions_list.MIGRATION,
 )

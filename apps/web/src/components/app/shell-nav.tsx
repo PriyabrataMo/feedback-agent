@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   BookOpen,
   Check,
@@ -33,6 +33,7 @@ import {
 import type { OrgSummary, User } from "@/lib/platform";
 import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
 import { useOrg, useProjects } from "@/lib/query/hooks";
+import { parseFilter } from "@/lib/sessions-filter";
 
 type ProjectLink = { id: string; name: string };
 
@@ -361,12 +362,21 @@ export function Breadcrumbs({
 
 /** Searches the sessions list (a plain GET form, so it works before hydration too). */
 export function SearchBox({ orgId }: { orgId: string }) {
+  const params = useSearchParams();
+  // The filters in the address travel with the search (hidden fields: it is still a plain form), so a search
+  // narrows the list that is on screen instead of starting over.
+  const kept = Object.entries(parseFilter((name) => params.get(name))).filter(
+    ([name]) => name !== "q",
+  );
   return (
     <form
       role="search"
       action={`/dashboard/${orgId}/sessions`}
       className="relative hidden w-72 lg:block"
     >
+      {kept.map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
       <label htmlFor="global-search" className="sr-only">
         Search sessions
       </label>

@@ -28,6 +28,7 @@ import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
+import { Form, useHydrated } from "./until-hydrated";
 
 const ROLE_LABEL: Record<Role, string> = {
   viewer: "Viewer",
@@ -55,13 +56,15 @@ function RoleSelect({
   disabled?: boolean;
   onChange: (role: Role) => void;
 }) {
+  // Chosen before React attaches, a role would be dropped: the select waits for it.
+  const ready = useHydrated();
   return (
     <select
       id={id}
       aria-label={id ? undefined : label}
       className={selectClass}
       value={value}
-      disabled={disabled}
+      disabled={disabled || !ready}
       onChange={(event) => onChange(event.target.value as Role)}
     >
       {grantable(mine).map((role) => (
@@ -282,7 +285,7 @@ export function InvitePanel({
 
   return (
     <div className="space-y-5">
-      <form action={submit} className="flex flex-wrap items-end gap-2">
+      <Form action={submit} className="flex flex-wrap items-end gap-2">
         <div className="space-y-1.5">
           <Label htmlFor="invite-email">Email</Label>
           <Input
@@ -308,7 +311,7 @@ export function InvitePanel({
         <Button type="submit" disabled={pending}>
           {pending ? "Sending…" : "Send invite"}
         </Button>
-      </form>
+      </Form>
       <FormError message={error} />
 
       {link && (

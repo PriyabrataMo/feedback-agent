@@ -39,6 +39,17 @@ async def origin_known(state: State, origin: str | None) -> bool:
     return sdk_keys is not None and await sdk_keys.origin_known(origin)
 
 
+async def origin_refused(state: State, origin: str | None) -> ApiError:
+    """
+    The 403 for an Origin this key does not allow. Like `invalid_key` it carries CORS headers only for an origin
+    some project allows, the only ones a browser's preflight lets through, so a widget on a site that used the
+    wrong key can tell its visitor why. Any other origin never gets this far from a browser, and gets nothing.
+    """
+    return ApiError(
+        403, "origin_not_allowed", origin if await origin_known(state, origin) else None
+    )
+
+
 @dataclass
 class Authed:
     project: Project
@@ -48,8 +59,8 @@ class Authed:
 async def authenticate_sdk(request: Request) -> Authed:
     """
     Public-key auth + server-side origin allow-list. The SDK can be tampered with, so this is the
-    real gate (docs/architecture.md "Abuse"). Failures carry no CORS headers, except a dead key from a
-    known origin, so the widget can tell its user reporting is off (a paused project looks like this).
+    real gate (docs/architecture.md "Abuse"). Failures carry no CORS headers, except a dead key or an origin
+    the key does not allow, from an origin some project does allow, so the widget can tell its user why.
 
     A key is looked up in the built-in dev project first (development only has one), then among the
     keys organisations created in the dashboard. A revoked key, a suspended project and a suspended
@@ -61,14 +72,14 @@ async def authenticate_sdk(request: Request) -> Authed:
     project = state.projects.by_public_key(public_key)
     if project is not None:
         if not origin or origin not in project.allowed_origins:
-            raise ApiError(403, "origin_not_allowed")
+            raise await origin_refused(state, origin)
         return Authed(project, origin)
     sdk_keys = getattr(state, "sdk_keys", None)
     found = await sdk_keys.resolve(public_key) if sdk_keys is not None else None
     if found is None:
         raise ApiError(401, "invalid_key", origin if await origin_known(state, origin) else None)
     if not origin or not origin_allowed(origin, found.allowed_origins):
-        raise ApiError(403, "origin_not_allowed")
+        raise await origin_refused(state, origin)
     project = Project(
         id=found.project_id,
         public_key=found.public_key,

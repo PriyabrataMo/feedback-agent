@@ -3,6 +3,7 @@ import { createProject, record } from "../support/api";
 import { act } from "../support/act";
 import type { TestDb } from "../support/db";
 import { expect, test, type Owner } from "../support/fixtures";
+import { expectRows, inOrder, query } from "../support/sessions";
 
 const ORIGIN = "https://shop.test";
 
@@ -43,20 +44,6 @@ const controls = (page: Page) => ({
   range: page.getByRole("combobox", { name: "Created", exact: true }),
 });
 
-/** The reporters of the rows on screen, which name the sessions of the seed. */
-const reporters = (page: Page) => async () =>
-  (await page.locator("tbody tr td:nth-child(4)").allInnerTexts())
-    .map((name) => name.trim())
-    .sort();
-
-async function expectRows(page: Page, names: string[]) {
-  await expect.poll(reporters(page)).toEqual([...names].sort());
-}
-
-/** The query string as an object, so the tests do not depend on the order the filters were added in. */
-const query = (page: Page) => () =>
-  Object.fromEntries(new URL(page.url()).searchParams);
-
 async function open(page: Page, path: string) {
   await page.goto(path);
   await expectRows(page, ALL);
@@ -93,15 +80,11 @@ test.describe("sessions list", () => {
     await status.selectOption("ended");
     await expect(page).toHaveURL(/status=ended/);
     await expectRows(page, ["ann", "olga", "bob", "ida"]);
-    await expect(
-      page.getByText("4 sessions of 6", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("4 sessions", { exact: true })).toBeVisible();
 
     await status.selectOption("active");
     await expectRows(page, ["cy"]);
-    await expect(
-      page.getByText("1 session of 6", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("1 session", { exact: true })).toBeVisible();
 
     await status.selectOption("abandoned");
     await expectRows(page, ["abe"]);
@@ -173,9 +156,7 @@ test.describe("sessions list", () => {
     await expect
       .poll(query(page))
       .toEqual({ project: beta.id, status: "ended", range: "30" });
-    await expect(
-      page.getByText("1 session of 3", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("1 session", { exact: true })).toBeVisible();
 
     await status.selectOption("");
     await expectRows(page, ["bob", "cy"]);
@@ -230,9 +211,7 @@ test.describe("sessions list", () => {
     await search.press("Enter");
     await expect(page).toHaveURL(/\/sessions\?q=olga$/);
     await expectRows(page, ["olga"]);
-    await expect(
-      page.getByText("1 session of 6", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("1 session", { exact: true })).toBeVisible();
 
     const clear = page.getByRole("button", { name: "Clear “olga”" });
     await act.click(clear);
@@ -269,35 +248,56 @@ test.describe("sessions list", () => {
     await expectRows(page, ["ann", "abe", "bob", "cy"]); // the date filter stays
   });
 
-  test("columns sort the list @local", async ({ owner, db }) => {
+  test("Created sorts the list newest or oldest first, and the order is in the address @local", async ({
+    owner,
+    db,
+  }) => {
     await seed(owner, db);
     const { page } = owner;
     await page.goto(`${owner.dash}/sessions`);
     await expectRows(page, ALL);
-    const header = (name: string) => page.getByRole("columnheader", { name });
-    const order = async () =>
-      (await page.locator("tbody tr td:nth-child(4)").allInnerTexts()).map(
-        (name) => name.trim(),
-      );
+    const created = page.getByRole("columnheader", { name: "Created" });
+    const order = async () => (await inOrder(page)()).filter(Boolean);
 
-    await expect(header("Created")).toHaveAttribute("aria-sort", "descending");
+    await expect(created).toHaveAttribute("aria-sort", "descending");
     expect((await order()).slice(-2)).toEqual(["olga", "ida"]); // 10 and 40 days old, oldest last
 
-    await act.click(page.getByRole("button", { name: "Reporter" }));
-    await expect(header("Reporter")).toHaveAttribute("aria-sort", "ascending");
-    expect(await order()).toEqual(["abe", "ann", "bob", "cy", "ida", "olga"]);
+    await act.click(page.getByRole("button", { name: "Created" }));
+    await expect(created).toHaveAttribute("aria-sort", "ascending");
+    await expect(page).toHaveURL(/order=asc/);
+    await expect
+      .poll(async () => (await order()).slice(0, 2))
+      .toEqual(["ida", "olga"]);
 
-    await page.getByRole("button", { name: "Reporter" }).click();
-    await expect(header("Reporter")).toHaveAttribute("aria-sort", "descending");
-    expect(await order()).toEqual(["olga", "ida", "cy", "bob", "ann", "abe"]);
+    // The address is the order: a reload keeps it.
+    await page.reload();
+    await expect(
+      page.getByRole("columnheader", { name: "Created" }),
+    ).toHaveAttribute("aria-sort", "ascending");
+    await expect
+      .poll(async () => (await order()).slice(0, 2))
+      .toEqual(["ida", "olga"]);
 
-    await page.getByRole("button", { name: "Created" }).click();
-    await expect(header("Created")).toHaveAttribute("aria-sort", "ascending");
-    expect((await order()).slice(0, 2)).toEqual(["ida", "olga"]);
+    await act.click(page.getByRole("button", { name: "Created" }));
+    await expect(created).toHaveAttribute("aria-sort", "descending");
+    await expect(page).not.toHaveURL(/order=/);
+    await expect
+      .poll(async () => (await order()).slice(-2))
+      .toEqual(["olga", "ida"]);
 
-    await page.getByRole("button", { name: "Status" }).click();
-    await expect(header("Status")).toHaveAttribute("aria-sort", "ascending");
-    expect((await order())[0]).toBe("abe"); // Abandoned sorts before Ended and Recording
+    // A list read a page at a time can only be in the order the server sends it, so no other column sorts.
+    for (const name of [
+      "Status",
+      "Report",
+      "Project",
+      "Reporter",
+      "Duration",
+      "Ticket",
+    ]) {
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    }
   });
 
   test("Back and Forward step through the filters @local", async ({
@@ -368,7 +368,7 @@ test.describe("sessions list", () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route(
-      "**/api/bff/v1/orgs/*/sessions?project=*",
+      "**/api/bff/v1/orgs/*/sessions?*project=*",
       async (route) => {
         await held;
         await route.continue();

@@ -3,11 +3,10 @@ import { Suspense } from "react";
 import { SessionsSkeleton } from "@/components/app/bits";
 import { SessionsView } from "@/components/app/views/sessions-view";
 import { pageQueries } from "@/lib/query/queries";
+import { parseFilter } from "@/lib/sessions-filter";
 import { Hydrate } from "@/lib/server/prefetch";
 
 export const metadata: Metadata = { title: "Sessions" };
-
-const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export default function SessionsPage({
   params,
@@ -16,12 +15,11 @@ export default function SessionsPage({
   return (
     <Suspense fallback={<SessionsSkeleton />}>
       {Promise.all([params, searchParams]).then(([{ orgId }, query]) => (
+        // The first page of exactly the list this address asks for, started now and streamed in as it lands.
         <Hydrate
           queries={pageQueries.sessions(
             orgId,
-            typeof query.project === "string" && ID.test(query.project)
-              ? query.project
-              : undefined,
+            parseFilter((name) => query[name]),
           )}
         >
           <SessionsView orgId={orgId} />

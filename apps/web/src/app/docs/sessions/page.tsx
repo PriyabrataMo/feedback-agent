@@ -30,6 +30,14 @@ export default function SessionsPage() {
           the reporter (the <C>userId</C> you passed to identify, if any) and
           its status. Open a row to watch it.
         </p>
+        <p>
+          Narrow the list by project, status or time, and search the page,
+          summary, reporter or session id from the box at the top. The filters,
+          the search and the order are in the address, so a view can be shared
+          or bookmarked. The list shows 50 at a time with the total above it;{" "}
+          <strong>Load more</strong> adds the next 50. Click{" "}
+          <strong>Created</strong> to switch between newest and oldest first.
+        </p>
       </Section>
 
       <Section id="detail" title="A session’s page">
