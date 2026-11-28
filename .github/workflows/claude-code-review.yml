@@ -19,15 +19,26 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       issues: read
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      # Skip (not fail) until a credential is configured: either secret works.
+      - name: Check for a Claude credential
+        id: auth
+        env:
+          HAS_AUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          echo "ok=$HAS_AUTH" >> "$GITHUB_OUTPUT"
+          [ "$HAS_AUTH" = true ] || echo "::notice::Claude review skipped: add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY as a repo secret."
+      - if: steps.auth.outputs.ok == 'true'
+        uses: actions/checkout@v6
         with:
           fetch-depth: 1
-      - uses: anthropics/claude-code-action@v1
+      - if: steps.auth.outputs.ok == 'true'
+        uses: anthropics/claude-code-action@v1
         with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
