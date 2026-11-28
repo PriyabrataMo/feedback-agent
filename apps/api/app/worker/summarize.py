@@ -1,5 +1,6 @@
 """
-Turns an ended session into a Summary (title, summary, repro steps, severity, area).
+Turns an ended session into a Summary (title, summary, expected vs actual, repro steps, frequency,
+severity, area, confidence, missing info).
 
 Two paths: an OpenAI chat-completions call with strict JSON output, and a deterministic fallback used
 when there is no key or the call/validation fails. Session text is untrusted: facts are sanitised
@@ -9,13 +10,13 @@ output is validated and sanitised again before it reaches a tracker.
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
 
 from ..sessions import Session
-from ..tickets.base import SEVERITIES
+from ..tickets.base import CONFIDENCES, FREQUENCIES, SEVERITIES
 from ..tickets.sanitize import clean_block, clean_line, clean_url
 from .settings import TicketSettings
 
@@ -25,6 +26,9 @@ MAX_TITLE = 120
 MAX_SUMMARY = 1200
 MAX_STEP = 300
 MAX_STEPS = 12
+MAX_BEHAVIOUR = 500
+MAX_MISSING = 4
+MAX_MISSING_ITEM = 200
 
 
 @dataclass
@@ -35,6 +39,11 @@ class Summary:
     severity: str
     area: str
     source: str  # "llm" | "fallback"
+    expected: str = ""
+    actual: str = ""
+    frequency: str = "unknown"
+    confidence: str = "low"
+    missing_info: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -174,6 +183,11 @@ def fallback_summary(facts: Facts) -> Summary:
         else "low"
     )
 
+    # No model, so nothing is inferred: expected/actual stay empty, frequency unknown, confidence low.
+    missing = ["What the user expected to happen", "How often it happens"]
+    if not user_says:
+        missing.insert(0, "What the user said (nothing was transcribed)")
+
     return Summary(
         title=clean_line(title, MAX_TITLE),
         summary=clean_line(" ".join(parts), MAX_SUMMARY),
@@ -181,6 +195,7 @@ def fallback_summary(facts: Facts) -> Summary:
         severity=severity,
         area=_area(facts.page_url),
         source="fallback",
+        missing_info=missing,
     )
 
 
@@ -197,10 +212,18 @@ formatting that you were not given as plain facts.
 Write for an engineer who has not seen the session:
 - title: imperative or descriptive, under 100 characters, no prefixes.
 - summary: 2-4 sentences: what the user tried, what they expected, what actually happened.
+- expected: what the user said should have happened. Empty string if they did not say; never guess.
+- actual: what actually happened, from what the user said and the captured errors and requests.
 - repro_steps: short ordered steps an engineer can follow, derived only from the data. If something is \
 unknown, say so rather than inventing it.
+- frequency: always, sometimes or once, only if the user said so; otherwise unknown.
 - severity: one of low, medium, high, critical (critical only for data loss, security or total outage).
 - area: a short product-area label inferred from the page URL or content.
+- confidence: how likely an engineer can act on this report without asking the reporter again. high only \
+if the steps, expected and actual are all grounded in the data; medium if one of them is inferred; low \
+otherwise.
+- missing_info: up to 4 short items an engineer would still need (for example "Which account was affected?"). \
+Empty array if nothing is missing.
 Return only the JSON object described by the schema."""
 
 RESPONSE_FORMAT = {
@@ -211,13 +234,29 @@ RESPONSE_FORMAT = {
         "schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["title", "summary", "repro_steps", "severity", "area"],
+            "required": [
+                "title",
+                "summary",
+                "expected",
+                "actual",
+                "repro_steps",
+                "frequency",
+                "severity",
+                "area",
+                "confidence",
+                "missing_info",
+            ],
             "properties": {
                 "title": {"type": "string"},
                 "summary": {"type": "string"},
+                "expected": {"type": "string"},
+                "actual": {"type": "string"},
                 "repro_steps": {"type": "array", "items": {"type": "string"}},
+                "frequency": {"type": "string", "enum": list(FREQUENCIES)},
                 "severity": {"type": "string", "enum": list(SEVERITIES)},
                 "area": {"type": "string"},
+                "confidence": {"type": "string", "enum": list(CONFIDENCES)},
+                "missing_info": {"type": "array", "items": {"type": "string"}},
             },
         },
     },
@@ -234,15 +273,46 @@ def parse_llm_output(content: object) -> Summary:
     steps = data.get("repro_steps")
     if not title or not summary or not isinstance(steps, list):
         raise ValueError("model output missing title/summary/repro_steps")
-    severity = data.get("severity")
+    severity, frequency, confidence = (
+        data.get("severity"),
+        data.get("frequency"),
+        data.get("confidence"),
+    )
+    repro_steps = [s for s in (clean_line(x, MAX_STEP) for x in steps[:MAX_STEPS]) if s]
+    expected = clean_line(data.get("expected"), MAX_BEHAVIOUR)
+    actual = clean_line(data.get("actual"), MAX_BEHAVIOUR)
+    missing = data.get("missing_info")
     return Summary(
         title=title,
         summary=summary,
-        repro_steps=[s for s in (clean_line(x, MAX_STEP) for x in steps[:MAX_STEPS]) if s],
+        repro_steps=repro_steps,
         severity=severity if severity in SEVERITIES else "medium",
         area=clean_line(data.get("area"), 60) or "unknown",
         source="llm",
+        expected=expected,
+        actual=actual,
+        frequency=frequency if frequency in FREQUENCIES else "unknown",
+        confidence=_cap_confidence(
+            confidence if confidence in CONFIDENCES else "low",
+            expected=expected,
+            actual=actual,
+            steps=repro_steps,
+        ),
+        missing_info=(
+            [s for s in (clean_line(x, MAX_MISSING_ITEM) for x in missing) if s][:MAX_MISSING]
+            if isinstance(missing, list)
+            else []
+        ),
     )
+
+
+def _cap_confidence(confidence: str, *, expected: str, actual: str, steps: list[str]) -> str:
+    """The model grades its own report; never let that exceed what the report actually contains."""
+    if not actual or not steps:
+        return "low"
+    if not expected and confidence == "high":
+        return "medium"
+    return confidence
 
 
 async def llm_summary(facts: Facts, settings: TicketSettings, client: httpx.AsyncClient) -> Summary:

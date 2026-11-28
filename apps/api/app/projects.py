@@ -25,6 +25,8 @@ class Project:
     max_sessions_per_hour: int
     # None = no tracker configured; sessions are recorded but no ticket is created.
     ticket_sink: SinkConfig | None = None
+    # The organisation that owns the project. None only for the built-in dev project, which has none.
+    org_id: str | None = None
 
 
 class ProjectRegistry:

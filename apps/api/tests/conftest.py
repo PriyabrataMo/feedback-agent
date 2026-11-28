@@ -1,0 +1,226 @@
+"""
+Shared fixtures. The database fixtures talk to a real MongoDB replica set (tests/mongo_harness.py).
+
+Two guards apply to every test:
+
+* The developer's own `.env` may hold a live OpenAI key, a Linear token or a real Atlas URI. They are
+  blanked before the first test so nothing can reach a real service through them.
+* Async tests run under `blockbuster`, which raises the moment code blocks the event loop: a sync
+  file read, a `time.sleep`, a blocking socket. "Non-blocking" is a tested property, not an intention.
+"""
+
+import inspect
+import os
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from app_kit import MemoryStorage, RecordingWorker, ScriptedRealtime, services_for
+from mongo_harness import RunningMongo, acquire
+from mongo_spy import CommandSpy
+from pymongo import AsyncMongoClient
+from tenancy_kit import ManualClock, World, seed_two_tenants
+
+from app.db import Mongo
+from app.state import Services
+
+_BLANKED = (
+    "MONGODB_URI",
+    "MONGODB_DB",
+    "SECRETS_KEY",
+    "SECRETS_KEY_PREVIOUS",
+    "OPENAI_API_KEY",
+    "LINEAR_API_KEY",
+    "LINEAR_TEAM_ID",
+    "TICKET_WEBHOOK_URL",
+    "TICKET_WEBHOOK_SECRET",
+)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Blank rather than delete: python-dotenv never overrides a variable that is already set, so a
+    # test that calls Settings.from_env() cannot load these back from apps/api/.env.
+    for name in _BLANKED:
+        os.environ[name] = ""
+
+
+# --- no blocking calls on the event loop ----------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _forbid_blocking_calls(request: pytest.FixtureRequest) -> Iterator[None]:
+    """
+    Applies to async tests only: the older sync tests drive the app through TestClient, which blocks
+    on purpose. PyMongo makes one blocking call, an `os.stat` while it builds the connection
+    metadata (pymongo/pool_options.py, get_container_env_info); it runs once per client and is the
+    only allow-listed site. A test marked `blocking_data_plane` drives the widget's data plane, whose
+    session store is sqlite and blocks by design (app/sessions.py), so it is exempt too.
+    """
+    exempt = request.node.get_closest_marker("blocking_data_plane") is not None
+    if exempt or not inspect.iscoroutinefunction(request.function):
+        yield
+        return
+    from blockbuster import blockbuster_ctx
+
+    with blockbuster_ctx() as bb:
+        bb.functions["os.stat"].can_block_in("pymongo/pool_options.py", "get_container_env_info")
+        yield
+
+
+# --- a real MongoDB -------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def mongo_server() -> Iterator[RunningMongo]:
+    try:
+        server = acquire()
+    except RuntimeError as exc:
+        pytest.fail(str(exc), pytrace=False)
+    if server is None:
+        message = (
+            "no MongoDB for the data-layer tests: set TEST_MONGODB_URI to a replica set or "
+            "MONGOD_BIN to a mongod binary (docs/deploy.md)"
+        )
+        if os.environ.get("CI"):
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+@pytest.fixture(scope="session")
+def created_databases() -> list[str]:
+    return []
+
+
+@pytest.fixture(scope="session")
+def spy() -> CommandSpy:
+    return CommandSpy()
+
+
+@pytest.fixture(scope="session")
+def db_name(created_databases: list[str]) -> str:
+    name = f"showbug_test_{secrets.token_hex(4)}"
+    created_databases.append(name)
+    return name
+
+
+@pytest_asyncio.fixture(scope="session")
+async def raw_client(
+    mongo_server: RunningMongo, created_databases: list[str]
+) -> AsyncIterator[AsyncMongoClient[Any]]:
+    """A driver client that bypasses the data layer: the ground truth tests assert against."""
+    client: AsyncMongoClient[Any] = AsyncMongoClient(mongo_server.uri, tz_aware=True)
+    try:
+        yield client
+    finally:
+        for name in created_databases:
+            await client.drop_database(name)
+        await client.close()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def raw(raw_client: AsyncMongoClient[Any], db_name: str) -> Any:
+    return raw_client[db_name]
+
+
+@pytest_asyncio.fixture(scope="session")
+async def mongo(mongo_server: RunningMongo, spy: CommandSpy, db_name: str) -> AsyncIterator[Mongo]:
+    connection = await Mongo.connect(
+        mongo_server.uri, db_name, event_listeners=[spy], app_name="showbug-tests"
+    )
+    await connection.migrate()
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+@pytest_asyncio.fixture
+async def db(mongo: Mongo, raw: Any, spy: CommandSpy) -> Mongo:
+    """The shared, migrated database with every collection emptied, for one test."""
+    for name in await raw.list_collection_names():
+        if name != "schema_migrations":
+            await raw[name].delete_many({})
+    spy.reset()
+    return mongo
+
+
+@pytest_asyncio.fixture
+async def world(db: Mongo, raw: Any) -> World:
+    """`db` with two tenants seeded into it: `a` (alpha) and `b` (bravo), each with two projects."""
+    a, b = await seed_two_tenants(raw)
+    return World(db, raw, a, b)
+
+
+# --- the application around that database ---------------------------------------------------------------
+
+
+@pytest.fixture
+def clock() -> ManualClock:
+    """Time that moves only when a test moves it, starting at tenancy_kit.NOW (see the note there)."""
+    return ManualClock()
+
+
+@pytest.fixture
+def storage() -> MemoryStorage:
+    return MemoryStorage()
+
+
+@pytest.fixture
+def realtime() -> ScriptedRealtime:
+    return ScriptedRealtime()
+
+
+@pytest.fixture
+def worker() -> RecordingWorker:
+    return RecordingWorker()
+
+
+@pytest_asyncio.fixture
+async def services(
+    world: World,
+    spy: CommandSpy,
+    clock: ManualClock,
+    storage: MemoryStorage,
+    realtime: ScriptedRealtime,
+    worker: RecordingWorker,
+    tmp_path: Path,
+) -> AsyncIterator[Services]:
+    """
+    `Services` around `world`, built by `open_services` with the fakes from the fixtures above: the same
+    objects, so a test can drive `clock`, read `storage` and script `realtime` while the app uses them.
+    """
+    async with services_for(
+        world.mongo, tmp_path, storage=storage, realtime=realtime, worker=worker, clock=clock
+    ) as built:
+        spy.reset()  # building the services ran the (no-op) migration; tests count commands from here
+        yield built
+
+
+@pytest_asyncio.fixture
+async def fresh_mongo(
+    mongo_server: RunningMongo, spy: CommandSpy, created_databases: list[str]
+) -> AsyncIterator[Callable[[], Awaitable[Mongo]]]:
+    """A factory for connections to brand-new, unmigrated databases (migration tests)."""
+    opened: list[Mongo] = []
+
+    async def make() -> Mongo:
+        name = f"showbug_test_{secrets.token_hex(4)}"
+        created_databases.append(name)
+        connection = await Mongo.connect(
+            mongo_server.uri, name, event_listeners=[spy], app_name="showbug-tests"
+        )
+        opened.append(connection)
+        return connection
+
+    try:
+        yield make
+    finally:
+        for connection in opened:
+            await connection.close()

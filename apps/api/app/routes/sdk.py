@@ -16,6 +16,7 @@ from ..http import (
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
+from ..urls import mask_url
 
 router = APIRouter(prefix="/api/v1/sessions")
 
@@ -74,7 +75,7 @@ def _owned_session(request: Request, session_id: str, project_id: str, origin: s
 
 @router.post("")
 async def create_session(request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
     state = request.app.state
 
@@ -92,11 +93,16 @@ async def create_session(request: Request):
         state.store.create(
             id=session_id,
             project_id=project.id,
-            url=str(body.get("url") or "")[:2048],
+            url=mask_url(body.get("url")),
             user_agent=request.headers.get("user-agent", "")[:512],
             end_user=_clean_user(body.get("user")),
             realtime_provider=state.realtime.name,
-            prefix=f"{project.id}/{session_id}",
+            # Everything an organisation stores sits under its id, so one prefix is one tenant.
+            prefix=(
+                f"{project.org_id}/{project.id}/{session_id}"
+                if project.org_id
+                else f"{project.id}/{session_id}"
+            ),
         )
 
     try:
@@ -118,7 +124,7 @@ async def create_session(request: Request):
 
 @router.post("/{session_id}/upload-url")
 async def upload_url(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
     session = _owned_session(request, session_id, project.id, origin)
 
@@ -149,7 +155,7 @@ async def upload_url(session_id: str, request: Request):
 
 @router.post("/{session_id}/events")
 async def ingest_events(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
     session = _owned_session(request, session_id, project.id, origin)
 
@@ -176,7 +182,7 @@ async def ingest_events(session_id: str, request: Request):
 
 @router.post("/{session_id}/end")
 async def end_session(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
     _owned_session(request, session_id, project.id, origin)
 
@@ -269,14 +275,14 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
 
 
 def _clean_navigations(value: object) -> list[dict]:
-    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape and clip."""
+    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape, mask and clip."""
     out = []
     for n in _clip(value, 30):
         if isinstance(n, dict):
             out.append(
                 {
-                    "url": str(n.get("url") or "")[:2048],
-                    "from": str(n.get("from") or "")[:2048],
+                    "url": mask_url(n.get("url")),
+                    "from": mask_url(n.get("from")),
                     "title": str(n.get("title") or "")[:300],
                     "at": _number(n.get("at")),
                 }

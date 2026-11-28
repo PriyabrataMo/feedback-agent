@@ -269,6 +269,31 @@ def test_end_keeps_navigations(client, session_id):
     )
 
 
+def test_session_url_is_stored_without_query_or_credentials(client):
+    r = client.post(
+        "/api/v1/sessions",
+        headers=H,
+        json={"url": "http://user:pw@localhost:3000/orders/7?token=secret&e=a@b.c#frag"},
+    )
+    assert r.status_code == 201
+    detail = client.get(f"/api/v1/admin/sessions/{r.json()['sessionId']}").json()
+    assert detail["url"] == "http://localhost:3000/orders/7"
+
+
+def test_end_masks_navigation_urls(client, session_id):
+    nav = {"url": "http://localhost:3000/a?token=x", "from": "http://localhost:3000/?q=1#top"}
+    r = client.post(
+        f"/api/v1/sessions/{session_id}/end",
+        headers=H,
+        json={"context": {"navigations": [{**nav, "title": "T", "at": 1}]}},
+    )
+    assert r.status_code == 200
+    saved = client.get(f"/api/v1/admin/sessions/{session_id}").json()["context"]["navigations"]
+    assert saved == [
+        {"url": "http://localhost:3000/a", "from": "http://localhost:3000/", "title": "T", "at": 1}
+    ]
+
+
 def test_end_keeps_bounded_diagnostic_metadata(client, session_id):
     logs = [
         {"level": "info", "message": f"message {i}", "at": i, "ignored": "x"} for i in range(105)

@@ -317,3 +317,35 @@ html:has(.sb-page) {
     scroll-behavior: auto;
   }
 }
+
+/* ---- Showbug app (login, onboarding, dashboard, docs) ----
+   The shadcn tokens follow the brand tokens here, so the app shares the landing page's palette and its
+   light/dark switch. Set on <html> because dialogs and menus render in a portal outside the page. */
+html:has(.sb-app) {
+  --background: var(--sb-paper);
+  --foreground: var(--sb-ink);
+  --card: var(--sb-surface);
+  --card-foreground: var(--sb-ink);
+  --popover: var(--sb-surface);
+  --popover-foreground: var(--sb-ink);
+  --primary: var(--sb-ink);
+  --primary-foreground: var(--sb-paper);
+  --secondary: color-mix(in oklch, var(--sb-ink) 7%, var(--sb-surface));
+  --secondary-foreground: var(--sb-ink);
+  --muted: color-mix(in oklch, var(--sb-ink) 5%, var(--sb-surface));
+  --muted-foreground: var(--sb-soft);
+  --accent: color-mix(in oklch, var(--sb-ink) 7%, var(--sb-surface));
+  --accent-foreground: var(--sb-ink);
+  --destructive: var(--sb-rec);
+  --border: var(--sb-line);
+  --input: var(--sb-line);
+  --ring: var(--sb-focus);
+  background-color: var(--sb-paper);
+}
+
+.sb-code {
+  font-family: var(--font-geist-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  tab-size: 2;
+}

@@ -1,4 +1,5 @@
-import { record } from "rrweb";
+import { EventType, record } from "rrweb";
+import { maskUrl } from "./nav";
 import { connectMock } from "./realtime/mock";
 import { connectOpenAI } from "./realtime/openai";
 import type { RealtimeClient, RealtimeConnector } from "./realtime/types";
@@ -60,7 +61,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     sessionId: string;
     maxSessionSeconds: number;
     realtime: ClientSessionInfo;
-  }>("/sessions", { url: location.href, user: opts.user });
+  }>("/sessions", { url: maskUrl(location.href), user: opts.user });
   const { sessionId } = created;
 
   // ---- Recording: screen video + mic + agent voice mixed into one stream -------------------------
@@ -86,6 +87,11 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   let uploadChain: Promise<void> = Promise.resolve();
   let chunkSeq = 0;
   let uploadFailures = 0;
+  // The API signs exactly `video/webm` or `video/mp4` (routes/sdk.py), and Content-Type is a signed
+  // header on S3: sending the recorder's full type (`video/webm;codecs=vp8,opus`) fails the signature.
+  const uploadType = recorder.mimeType.includes("mp4")
+    ? "video/mp4"
+    : "video/webm";
   const uploadChunk = async (seq: number, blob: Blob) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -100,7 +106,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
         const res = await fetch(target, {
           method: "PUT",
           body: blob,
-          headers: { "Content-Type": recorder.mimeType },
+          headers: { "Content-Type": uploadType },
         });
         if (res.ok) return;
       } catch {
@@ -121,7 +127,13 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   let pendingEvents: unknown[] = [];
   let eventSeq = 0;
   const stopRrweb = record({
-    emit: (event) => void pendingEvents.push(event),
+    emit: (event) => {
+      // The Meta event carries the raw page URL; mask it like every other URL we send.
+      if (event.type === EventType.Meta) {
+        event.data.href = maskUrl(event.data.href);
+      }
+      pendingEvents.push(event);
+    },
     maskAllInputs: true,
     blockSelector: "[data-private]",
     maskTextSelector: "[data-private]",

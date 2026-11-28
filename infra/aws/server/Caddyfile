@@ -1,0 +1,6 @@
+# TLS in front of the API. Caddy gets and renews the certificates itself (Let's Encrypt).
+# API_HOSTS is a space-separated list of host names that point at this machine.
+{$API_HOSTS} {
+	encode zstd gzip
+	reverse_proxy api:8000
+}

@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from ..sessions import Session
 from ..storage import storage_for
 
 # Dashboard data + dev playback. No auth yet, so these are 404 in production; dashboard auth
@@ -16,35 +17,34 @@ def _dev_only(request: Request) -> None:
         raise HTTPException(404)
 
 
+def _session_or_404(request: Request, session_id: str) -> Session:
+    _dev_only(request)
+    session = request.app.state.store.get(session_id)
+    if session is None:
+        raise HTTPException(404)
+    return session
+
+
 @router.get("/admin/sessions")
 async def list_sessions(request: Request):
     _dev_only(request)
     return [s.to_api() for s in request.app.state.store.list()]
 
 
-@router.get("/admin/sessions/{session_id}")
-async def session_detail(session_id: str, request: Request):
-    _dev_only(request)
-    session = request.app.state.store.get(session_id)
-    if session is None:
-        raise HTTPException(404)
+async def detail_of(request: Request, session: Session) -> dict:
     storage = storage_for(request.app.state.local_storage, session.project_id)
     media = await storage.list(f"{session.prefix}/media")
     events = await storage.list(f"{session.prefix}/events")
     return {**session.to_api(), "mediaChunks": len(media), "replaySegments": len(events)}
 
 
-@router.get("/admin/sessions/{session_id}/events")
-async def session_events(session_id: str, request: Request):
-    """
-    Dashboard replay: the rrweb events of every stored NDJSON segment, concatenated in segment order
-    as one JSON array (empty when nothing was recorded). The dashboard fetches this straight from the
-    browser, so the Origin is reflected for allow-listed project origins only (dev-only like its siblings).
-    """
-    _dev_only(request)
-    session = request.app.state.store.get(session_id)
-    if session is None:
-        raise HTTPException(404)
+@router.get("/admin/sessions/{session_id}")
+async def session_detail(session_id: str, request: Request):
+    return await detail_of(request, _session_or_404(request, session_id))
+
+
+async def events_of(request: Request, session: Session) -> list[dict]:
+    """The rrweb events of every stored NDJSON segment, in segment order."""
     storage = storage_for(request.app.state.local_storage, session.project_id)
     events: list[dict] = []
     for key in await storage.list(f"{session.prefix}/events"):
@@ -58,6 +58,18 @@ async def session_events(session_id: str, request: Request):
                 continue  # a corrupt line must not break the whole replay
             if isinstance(event, dict):
                 events.append(event)
+    return events
+
+
+@router.get("/admin/sessions/{session_id}/events")
+async def session_events(session_id: str, request: Request):
+    """
+    Dashboard replay: the rrweb events of every stored NDJSON segment, concatenated in segment order
+    as one JSON array (empty when nothing was recorded). The dashboard fetches this straight from the
+    browser, so the Origin is reflected for allow-listed project origins only (dev-only like its siblings).
+    """
+    session = _session_or_404(request, session_id)
+    events = await events_of(request, session)
     headers = {"Cache-Control": "no-store", "Vary": "Origin"}
     origin = request.headers.get("origin")
     if origin and origin in request.app.state.projects.all_origins():
@@ -65,17 +77,8 @@ async def session_events(session_id: str, request: Request):
     return JSONResponse(events, headers=headers)
 
 
-@router.get("/sessions/{session_id}/media")
-async def stitched_media(session_id: str, request: Request):
-    """
-    Dashboard playback: stitches the per-chunk objects back into one stream. MediaRecorder chunks
-    from a single recording concatenate byte-for-byte into a valid file. Production playback uses a
-    worker-finalised object behind a presigned GET.
-    """
-    _dev_only(request)
-    session = request.app.state.store.get(session_id)
-    if session is None:
-        raise HTTPException(404)
+async def media_of(request: Request, session: Session) -> Response:
+    """One stream stitched from the session's chunks, with byte ranges so a player can seek."""
     storage = storage_for(request.app.state.local_storage, session.project_id)
     keys = await storage.list(f"{session.prefix}/media")
     if not keys:
@@ -96,6 +99,16 @@ async def stitched_media(session_id: str, request: Request):
         media_type=media_type,
         headers={"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{len(data)}"},
     )
+
+
+@router.get("/sessions/{session_id}/media")
+async def stitched_media(session_id: str, request: Request):
+    """
+    Dashboard playback: stitches the per-chunk objects back into one stream. MediaRecorder chunks
+    from a single recording concatenate byte-for-byte into a valid file. Production playback uses a
+    worker-finalised object behind a presigned GET.
+    """
+    return await media_of(request, _session_or_404(request, session_id))
 
 
 def _parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["invalid"] | None:

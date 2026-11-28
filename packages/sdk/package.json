@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build src/loader.ts src/session.ts --outdir ../../apps/web/public/sdk --format esm --splitting --minify --target browser",
-    "dev": "bun build src/loader.ts src/session.ts --outdir ../../apps/web/public/sdk --format esm --splitting --target browser --watch",
+    "build": "bun run build:loader && bun run build:session",
+    "build:loader": "bun build src/loader.ts --outdir ../../apps/web/public/sdk --format iife --minify --target browser",
+    "build:session": "bun build src/session.ts --outdir ../../apps/web/public/sdk --format esm --minify --target browser",
+    "dev": "bun run --parallel dev:loader dev:session",
+    "dev:loader": "bun build src/loader.ts --outdir ../../apps/web/public/sdk --format iife --target browser --watch",
+    "dev:session": "bun build src/session.ts --outdir ../../apps/web/public/sdk --format esm --target browser --watch",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

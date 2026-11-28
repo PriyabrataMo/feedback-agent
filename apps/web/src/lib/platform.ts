@@ -1,0 +1,150 @@
+/** Shapes of the dashboard API (apps/api, /api/v1) and the words shown for its error codes. */
+import type { Session, SessionDetail } from "./api";
+
+export type { Session, SessionDetail };
+
+export const ROLES = ["viewer", "member", "admin", "owner"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const atLeast = (role: Role, needed: Role) =>
+  ROLES.indexOf(role) >= ROLES.indexOf(needed);
+
+export type User = {
+  id: string;
+  email: string;
+  name: string | null;
+  pictureUrl: string | null;
+};
+
+export type OrgSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "suspended";
+  role: Role;
+};
+
+export type Me = { user: User; orgs: OrgSummary[] };
+
+export type Org = OrgSummary & { createdAt: string };
+
+export type Member = {
+  userId: string;
+  role: Role;
+  email: string;
+  name: string | null;
+  pictureUrl: string | null;
+  joinedAt: string;
+};
+
+export type Invite = {
+  id: string;
+  email: string;
+  role: Role;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export type CreatedInvite = Invite & { token: string; url: string };
+
+export type InvitePreview = {
+  orgId: string;
+  orgName: string;
+  email: string;
+  role: Role;
+  expiresAt: string;
+};
+
+export type Limits = {
+  max_session_seconds: number;
+  max_sessions_per_hour: number;
+  max_sessions_per_month: number;
+  max_sessions_per_ip_hour: number;
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "suspended";
+  allowedOrigins: string[];
+  reviewRequired: boolean;
+  limits: Limits;
+  createdAt: string;
+  updatedAt: string | null;
+};
+
+export type ProjectKey = {
+  id: string;
+  publicKey: string;
+  label: string | null;
+  status: "active" | "revoked";
+  createdAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+};
+
+export type CreatedProject = Project & { keys: ProjectKey[] };
+
+export type AuditEvent = {
+  id: string;
+  actor: { type: string; id: string } | null;
+  action: string;
+  target: string | null;
+  meta: Record<string, unknown> | null;
+  projectId: string | null;
+  at: string;
+};
+
+const MESSAGES: Record<string, string> = {
+  unauthenticated: "Your session has ended. Sign in again.",
+  forbidden: "Your role in this organisation does not allow that.",
+  owner_required: "Only an owner can do that.",
+  org_suspended: "This organisation is suspended. Contact support.",
+  not_found: "That no longer exists, or you do not have access to it.",
+  invalid: "Check the values and try again.",
+  invalid_email: "Enter a valid email address.",
+  invalid_role: "Choose a valid role.",
+  invalid_origins:
+    "Each origin must look like https://app.example.com: scheme and host, no path.",
+  invalid_limits: "A limit is outside the range the platform allows.",
+  invalid_status: "That status is not valid.",
+  already_member: "That person is already a member.",
+  invite_email_mismatch:
+    "This invite was sent to a different email address. Sign in with that account.",
+  last_owner:
+    "An organisation needs at least one owner. Make someone else an owner first.",
+  slug_taken: "That name is taken. Try another.",
+  org_limit:
+    "You have reached the number of organisations one account can own.",
+  project_limit: "This organisation has reached its project limit.",
+  key_limit:
+    "This project has reached its limit of active keys. Revoke one first.",
+  invite_limit: "Too many invites are pending. Revoke one first.",
+  member_limit: "This organisation has reached its member limit.",
+  account_disabled: "This account is disabled. Contact support.",
+  account_conflict:
+    "This Google account does not match the one linked to that email. Contact support.",
+  google_email_unverified: "Google has not verified that email address.",
+  google_not_configured: "Google sign-in is not configured on this server.",
+  google_unavailable:
+    "Google sign-in is unavailable right now. Try again shortly.",
+  rate_limited: "Too many requests. Wait a moment and try again.",
+  invalid_credentials: "That email or password is not right.",
+  busy: "The server is busy. Try again in a moment.",
+  oauth_state:
+    "The sign-in attempt expired or was opened in another browser. Try again.",
+  oauth_denied: "Sign-in was cancelled.",
+  oauth_exchange: "Google did not complete the sign-in. Try again.",
+  api_unreachable: "The Showbug API could not be reached. Try again shortly.",
+};
+
+export const messageFor = (code: string) =>
+  MESSAGES[code] ?? "Something went wrong. Try again.";
+
+/** Only same-site paths are followed after sign-in, so a crafted link cannot bounce a user elsewhere. */
+export function safeNext(value: unknown, fallback = "/dashboard"): string {
+  if (typeof value !== "string" || !/^\/(?![/\\])/.test(value)) return fallback;
+  return value;
+}

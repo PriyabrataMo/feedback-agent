@@ -27,26 +27,48 @@ class S3Config:
 class Settings:
     data_dir: Path = field(default_factory=lambda: API_ROOT / ".data")
     environment: str = "development"
+    # Secrets are repr=False so a logged Settings (or a traceback that shows one) never prints them.
     # HMAC secret for the dev-only signed storage URLs.
-    dev_storage_secret: str = "dev-only-secret"
-    openai_api_key: str | None = None
+    dev_storage_secret: str = field(default="dev-only-secret", repr=False)
+    openai_api_key: str | None = field(default=None, repr=False)
     realtime_model: str = "gpt-realtime"
     realtime_voice: str = "marin"
     # "local" (dev disk) or "s3" (managed bucket; BYOB projects always use S3).
     storage_backend: str = "local"
     s3: S3Config = field(default_factory=S3Config)
+    # MongoDB holds every tenant's data (docs/tenancy.md). Atlas URIs carry credentials: never log one.
+    mongodb_uri: str | None = field(default=None, repr=False)
+    mongodb_db: str = "showbug_dev"
+    # Fernet key that encrypts per-project secrets at rest. `secrets_key_previous` only decrypts, so
+    # rows written before a rotation stay readable until they are re-encrypted.
+    secrets_key: str | None = field(default=None, repr=False)
+    secrets_key_previous: str | None = field(default=None, repr=False)
+    # Google OAuth client id: the audience every Google ID token must carry (docs/google-oauth.md).
+    # Not a secret; the client secret lives only on the Next.js server.
+    google_client_id: str | None = None
+    # Where the dashboard is served. Invite links are built from it.
+    dashboard_base_url: str = "http://localhost:3000"
+    # Single-account demo sign-in (POST /auth/demo). Off unless both are set. The hash is the
+    # `scrypt$...` form app/tenancy/passwords.py writes.
+    demo_login_email: str | None = None
+    demo_login_password_hash: str | None = field(default=None, repr=False)
+
+    @property
+    def demo_login_enabled(self) -> bool:
+        return bool(self.demo_login_email and self.demo_login_password_hash)
 
     @property
     def is_production(self) -> bool:
         """True for anything but an explicit development/test env, so a typo like "prod" fails closed."""
-        return self.environment.strip().lower() not in ("development", "test")
+        return _is_production(self.environment)
 
     @classmethod
     def from_env(cls) -> "Settings":
         load_dotenv(API_ROOT / ".env")
+        environment = os.environ.get("APP_ENV", "development")
         return cls(
             data_dir=Path(os.environ.get("DATA_DIR", API_ROOT / ".data")),
-            environment=os.environ.get("APP_ENV", "development"),
+            environment=environment,
             dev_storage_secret=os.environ.get("DEV_STORAGE_SECRET", "dev-only-secret"),
             openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
             realtime_model=os.environ.get("REALTIME_MODEL", "gpt-realtime"),
@@ -58,4 +80,22 @@ class Settings:
                 endpoint_url=os.environ.get("S3_ENDPOINT_URL") or None,
                 key_prefix=(os.environ.get("S3_KEY_PREFIX") or "").strip("/"),
             ),
+            mongodb_uri=os.environ.get("MONGODB_URI") or None,
+            # Both environments get a database of their own: the waitlist already lives in
+            # "showbug", and tenant collections must never be created next to a public form's data.
+            mongodb_db=os.environ.get("MONGODB_DB")
+            or ("showbug_app" if _is_production(environment) else "showbug_dev"),
+            secrets_key=os.environ.get("SECRETS_KEY") or None,
+            secrets_key_previous=os.environ.get("SECRETS_KEY_PREVIOUS") or None,
+            google_client_id=(os.environ.get("GOOGLE_CLIENT_ID") or "").strip() or None,
+            dashboard_base_url=(
+                os.environ.get("DASHBOARD_BASE_URL") or "http://localhost:3000"
+            ).rstrip("/"),
+            demo_login_email=(os.environ.get("DEMO_LOGIN_EMAIL") or "").strip() or None,
+            demo_login_password_hash=(os.environ.get("DEMO_LOGIN_PASSWORD_HASH") or "").strip()
+            or None,
         )
+
+
+def _is_production(environment: str) -> bool:
+    return environment.strip().lower() not in ("development", "test")

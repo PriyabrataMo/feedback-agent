@@ -3,7 +3,7 @@
 from ..tickets.base import TicketDraft
 from ..tickets.sanitize import clean_line, defang_markdown, fenced
 from .settings import TicketSettings
-from .summarize import Facts, Summary
+from .summarize import MAX_BEHAVIOUR, MAX_MISSING_ITEM, Facts, Summary
 
 TRANSCRIPT_BUDGET = 4000
 
@@ -29,11 +29,22 @@ def build_draft(
     out: list[str] = []
 
     out += ["## Summary", defang_markdown(summary.summary, 1200), ""]
+    if summary.expected or summary.actual:
+        out += ["## Expected vs actual"]
+        out.append(
+            f"- Expected: {defang_markdown(summary.expected, MAX_BEHAVIOUR) or '_not stated_'}"
+        )
+        out.append(f"- Actual: {defang_markdown(summary.actual, MAX_BEHAVIOUR) or '_not stated_'}")
+        out.append("")
     out += ["## Steps to reproduce", "_Derived from the session; verify against the recording._"]
     out += [f"{i}. {defang_markdown(s, 300)}" for i, s in enumerate(summary.repro_steps, 1)] or [
         "_None captured._"
     ]
     out.append("")
+    if summary.missing_info:
+        out += ["## Still unknown"]
+        out += [f"- {defang_markdown(m, MAX_MISSING_ITEM)}" for m in summary.missing_info]
+        out.append("")
 
     out += ["## Context"]
     out.append(f"- Page: {facts.page_url}" if facts.page_url else "- Page: _not captured_")
@@ -46,6 +57,7 @@ def build_draft(
     out.append(f"- Session: `{session_id}` ({facts.started_at} to {facts.ended_at})")
     out.append(f"- Recording and replay (login required): {recording_url}")
     out.append(f"- Severity guess: {summary.severity} · Area: {defang_markdown(summary.area, 60)}")
+    out.append(f"- Frequency: {summary.frequency} · Report confidence: {summary.confidence}")
     out.append("")
 
     if facts.transcript:
@@ -88,4 +100,9 @@ def build_draft(
         page_url=facts.page_url,
         recording_url=recording_url,
         source=summary.source,
+        expected=summary.expected,
+        actual=summary.actual,
+        frequency=summary.frequency,
+        confidence=summary.confidence,
+        missing_info=summary.missing_info,
     )

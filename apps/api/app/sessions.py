@@ -204,6 +204,22 @@ class SessionStore:
             rows = self._db.execute("SELECT * FROM sessions ORDER BY started_at DESC").fetchall()
         return [_row_to_session(r) for r in rows]
 
+    def list_for_projects(
+        self, project_ids: builtins.list[str], *, limit: int = 200
+    ) -> builtins.list[Session]:
+        """The newest sessions of these projects only: how an organisation sees its own and no others."""
+        if not project_ids:
+            return []
+        marks = ",".join(
+            "?" * len(project_ids)
+        )  # placeholders only; the ids are bound, not spliced
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM sessions WHERE project_id IN ({marks}) ORDER BY started_at DESC LIMIT ?",
+                (*project_ids, limit),
+            ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
     def recent_count(self, project_id: str, since: timedelta) -> int:
         cutoff = (
             (datetime.now(UTC) - since).isoformat(timespec="milliseconds").replace("+00:00", "Z")

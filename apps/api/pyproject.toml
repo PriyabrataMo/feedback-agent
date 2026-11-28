@@ -9,6 +9,9 @@ dependencies = [
     "httpx>=0.27",
     "python-dotenv>=1.0",
     "boto3>=1.43.118",
+    "pymongo>=4.13",
+    "cryptography>=45",
+    "pyjwt[crypto]>=2.9",
 ]
 
 [dependency-groups]
@@ -19,6 +22,9 @@ dev = [
     "pre-commit>=4.6.2",
     "pytest>=8",
     "ruff>=0.16.6",
+    "pytest-asyncio>=1.0",
+    "blockbuster>=1.5",
+    "hypothesis>=6.100",
 ]
 
 [tool.ruff]
@@ -63,6 +69,14 @@ major_version_zero = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# One event loop for the whole run: AsyncMongoClient binds to the loop it is first used on, so
+# every async test and fixture shares the session loop and the single Mongo connection.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = [
+    "blocking_data_plane: drives the sqlite-backed data plane, which blocks the event loop by design",
+]
 
 [tool.uv]
 package = false

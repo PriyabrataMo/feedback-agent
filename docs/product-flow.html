@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Showbug Product Flow</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Geist:wght@400;500;600&family=Geist+Mono:wght@500;600&display=swap">
+<style>/* Layout: one narrow reading column; wide figures scroll inside their own frame; lists as dense, scannable rows. */
+:root {
+  --paper: #f3f4f9;
+  --surface: #ffffff;
+  --ink: #141a38;
+  --soft: #4f5675;
+  --line: #d3d8e8;
+  --accent: #2b59d9;
+  --accent-tint: #e3eaff;
+  --ok: #17754a;
+  --ok-tint: #ddf2e6;
+  --warn: #8a5600;
+  --warn-tint: #fcefd0;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --font-body: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0b0f1e; --surface: #141a30; --ink: #e8ebf7; --soft: #a5acc7; --line: #2a3252;
+    --accent: #86a3ff; --accent-tint: #1b2650; --ok: #5fd49a; --ok-tint: #12332a;
+    --warn: #f0c060; --warn-tint: #3a2e10; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0b0f1e; --surface: #141a30; --ink: #e8ebf7; --soft: #a5acc7; --line: #2a3252;
+  --accent: #86a3ff; --accent-tint: #1b2650; --ok: #5fd49a; --ok-tint: #12332a;
+  --warn: #f0c060; --warn-tint: #3a2e10; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font: 16px/1.55 var(--font-body);
+  padding-block: 32px 80px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 64px; }
+.wrap > * { min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.12; }
+h1 { font-size: clamp(2.2rem, 6vw, 3.6rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: clamp(1.5rem, 3.4vw, 2rem); font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.05rem; font-weight: 700; }
+p { margin: 0; }
+.eyebrow { font: 600 0.75rem/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--soft); }
+.lead { font-size: 1.2rem; max-width: 62ch; color: var(--ink); }
+.sub { color: var(--soft); max-width: 65ch; }
+header.top { display: grid; gap: 18px; }
+header.top .meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: 500 0.78rem/1 var(--font-mono); padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft); background: var(--surface); }
+nav.jump { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-block: 14px; border-block: 1px solid var(--line); font-size: 0.9rem; }
+nav.jump a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); padding-block: 2px; }
+nav.jump a:hover, nav.jump a:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+section { display: grid; gap: 20px; }
+section > header { display: grid; gap: 8px; }
+.glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.glance div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 6px; align-content: start; }
+.glance b { font: 700 1rem var(--font-display); }
+.glance span { color: var(--soft); font-size: 0.92rem; }
+.actors { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.actor { border-top: 3px solid var(--ink); padding-top: 12px; display: grid; gap: 6px; align-content: start; }
+.actor p { color: var(--soft); font-size: 0.93rem; }
+.fig { margin: 0; display: grid; gap: 10px; }
+.fig .scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.fig svg { display: block; width: 100%; height: auto; font-family: var(--font-body); }
+figcaption { color: var(--soft); font-size: 0.92rem; max-width: 70ch; }
+svg .lane { fill: transparent; stroke: var(--line); stroke-width: 1; }
+svg .lane.alt { fill: var(--paper); }
+svg .lane-name { fill: var(--soft); font: 600 11px var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em; }
+svg .colh { fill: var(--soft); font: 600 10px var(--font-mono); letter-spacing: 0.08em; }
+svg .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; }
+svg .box.accent { fill: var(--accent-tint); stroke: var(--accent); }
+svg .box.ok { fill: var(--ok-tint); stroke: var(--ok); }
+svg .box.bad { fill: var(--warn-tint); stroke: var(--warn); stroke-dasharray: 5 3; }
+svg .box.dash { stroke-dasharray: 5 3; }
+svg text.t { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
+svg text.s { fill: var(--soft); font-size: 11px; }
+svg .lbl { fill: var(--soft); font-size: 11px; }
+svg .lbl2 { fill: var(--ink); font-size: 12px; font-weight: 600; }
+svg .arrow { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+svg .arrow.dash { stroke-dasharray: 5 4; stroke: var(--soft); }
+svg .ah { fill: var(--ink); }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tools span.lab { font: 600 0.75rem var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--soft); margin-right: 4px; }
+.tools button { font: 600 0.85rem var(--font-body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
+.tools button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.tools button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+h3.grp { margin-top: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
+.rows { display: grid; }
+.row { display: grid; grid-template-columns: 3.4rem 1fr auto; gap: 14px; align-items: baseline; padding-block: 12px; border-bottom: 1px solid var(--line); }
+.row[hidden] { display: none; }
+.row .id { font: 600 0.8rem var(--font-mono); color: var(--soft); }
+.row p { min-width: 0; }
+.row .pre { color: var(--soft); }
+.row .so { color: var(--soft); }
+.cov { font: 500 0.75rem var(--font-mono); color: var(--soft); margin-left: 6px; white-space: nowrap; }
+.pill { font: 700 0.7rem/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 8px; border-radius: 4px; border: 1px solid var(--line); color: var(--soft); }
+.pill.mvp { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.pill.next { color: var(--accent); border-color: var(--accent); }
+.decisions { display: grid; gap: 14px; }
+.decision { display: grid; grid-template-columns: 2.4rem 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+.decision > div { min-width: 0; display: grid; gap: 8px; }
+.dnum { font: 800 1.6rem/1 var(--font-display); color: var(--accent); }
+.decision .rec { background: var(--accent-tint); padding: 10px 12px; border-radius: 6px; }
+.decision .why { color: var(--soft); }
+.decision .cov { margin: 0; }
+.scope { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.scope div { border: 1px solid var(--line); border-radius: 8px; padding: 16px; background: var(--surface); display: grid; gap: 8px; align-content: start; }
+.scope ul { margin: 0; padding-left: 1.1em; color: var(--soft); display: grid; gap: 4px; font-size: 0.93rem; }
+@media (max-width: 560px) {
+  .row { grid-template-columns: 1fr auto; }
+  .row .id { grid-column: 1; }
+  .row .pill { grid-row: 1; grid-column: 2; }
+  .row p { grid-column: 1 / -1; }
+  .decision { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <p class="eyebrow">Product brainstorm · round 1 · no technical design yet</p>
+    <h1>From “something is broken” to a ticket a developer can act on</h1>
+    <p class="lead">A user clicks a button, talks to a voice agent while their screen is captured, and the developer gets a finished bug ticket with the recording.</p>
+    <div class="meta"><span class="chip">4 diagrams</span><span class="chip">4 actors</span><span class="chip">24 user stories</span><span class="chip">26 requirements</span><span class="chip">7 decisions to make</span></div>
+    <nav class="jump" aria-label="Sections">
+      <a href="#flow">The whole flow</a><a href="#reporter">Reporter screens</a><a href="#ticket">Ticket states</a><a href="#setup">Setup</a><a href="#stories">User stories</a><a href="#reqs">Requirements</a><a href="#decisions">Decisions</a>
+    </nav>
+  </header>
+
+  <section aria-labelledby="actors-h">
+    <header><p class="eyebrow">Who is involved</p><h2 id="actors-h">Four actors, one of them is not a person</h2>
+    <p class="sub">Only the admin and developer pay. The reporter never signs up for anything, so their screens must work with no explanation.</p></header>
+    <div class="actors"><div class="actor"><h3>Reporter</h3><p>A person using the customer&#x27;s app who hit a problem. Often not technical. Not a Showbug customer.</p></div><div class="actor"><h3>Voice agent</h3><p>Showbug&#x27;s AI interviewer. Talks with the reporter and asks what a developer would ask.</p></div><div class="actor"><h3>Developer</h3><p>On the customer&#x27;s team. Receives the ticket, watches the replay, fixes the bug.</p></div><div class="actor"><h3>Admin</h3><p>Sets Showbug up and decides the rules. In a small team, usually the same person as the developer.</p></div></div>
+  </section>
+
+  <section id="flow" aria-labelledby="flow-h">
+    <header><p class="eyebrow">Diagram 1</p><h2 id="flow-h">The whole flow in seven steps</h2>
+    <p class="sub">Read left to right. Each row is a different actor. This is the picture to keep in mind for everything below.</p></header>
+    <figure class="fig"><div class="scroll"><svg viewBox="0 0 1000 420" role="img" aria-label="Swimlane of one report: the reporter starts and talks with the voice agent, presses Done, Showbug drafts a ticket, a developer optionally approves it, Showbug posts it to the tracker, and the developer fixes it." style="min-width:900px"><defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="a1s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="ah"/></marker></defs><rect x="0" y="30" width="1000" height="96" class="lane"/><text x="14" y="82" class="lane-name">Reporter</text><rect x="0" y="126" width="1000" height="96" class="lane alt"/><text x="14" y="178" class="lane-name">Voice agent</text><rect x="0" y="222" width="1000" height="96" class="lane"/><text x="14" y="274" class="lane-name">Showbug</text><rect x="0" y="318" width="1000" height="96" class="lane alt"/><text x="14" y="370" class="lane-name">Developer</text><text x="182" y="19" class="colh" text-anchor="middle">1 START</text><text x="306" y="19" class="colh" text-anchor="middle">2 TALK</text><text x="430" y="19" class="colh" text-anchor="middle">3 FINISH</text><text x="554" y="19" class="colh" text-anchor="middle">4 DRAFT</text><text x="678" y="19" class="colh" text-anchor="middle">5 REVIEW</text><text x="802" y="19" class="colh" text-anchor="middle">6 SEND</text><text x="926" y="19" class="colh" text-anchor="middle">7 FIX</text><rect x="130.0" y="48.0" width="104" height="60" rx="8" class="box"/><text x="182" y="66.5" class="t" text-anchor="middle">Clicks Report,</text><text x="182" y="81.5" class="t" text-anchor="middle">allows screen</text><text x="182" y="96.5" class="t" text-anchor="middle">and mic</text><rect x="254.0" y="48.0" width="104" height="60" rx="8" class="box"/><text x="306" y="66.5" class="t" text-anchor="middle">Describes and</text><text x="306" y="81.5" class="t" text-anchor="middle">shows the</text><text x="306" y="96.5" class="t" text-anchor="middle">problem</text><rect x="254.0" y="144.0" width="104" height="60" rx="8" class="box accent"/><text x="306" y="170.0" class="t" text-anchor="middle">Asks follow-up</text><text x="306" y="185.0" class="t" text-anchor="middle">questions</text><rect x="378.0" y="48.0" width="104" height="60" rx="8" class="box"/><text x="430" y="81.5" class="t" text-anchor="middle">Presses Done</text><rect x="502.0" y="240.0" width="104" height="60" rx="8" class="box accent"/><text x="554" y="266.0" class="t" text-anchor="middle">Drafts the</text><text x="554" y="281.0" class="t" text-anchor="middle">ticket</text><rect x="626.0" y="336.0" width="104" height="60" rx="8" class="box dash"/><text x="678" y="362.0" class="t" text-anchor="middle">Reviews and</text><text x="678" y="377.0" class="t" text-anchor="middle">approves</text><rect x="750.0" y="240.0" width="104" height="60" rx="8" class="box"/><text x="802" y="266.0" class="t" text-anchor="middle">Posts to</text><text x="802" y="281.0" class="t" text-anchor="middle">tracker</text><rect x="874.0" y="336.0" width="104" height="60" rx="8" class="box ok"/><text x="926" y="354.5" class="t" text-anchor="middle">Opens ticket,</text><text x="926" y="369.5" class="t" text-anchor="middle">watches replay,</text><text x="926" y="384.5" class="t" text-anchor="middle">fixes it</text><path d="M234 78 H254" class="arrow" marker-end="url(#a1)"/><path d="M306 110 V142" class="arrow" marker-end="url(#a1)" marker-start="url(#a1s)"/><text x="314" y="132" class="lbl" text-anchor="start">talk</text><path d="M358 78 H378" class="arrow" marker-end="url(#a1)"/><path d="M482 78 H492.0 V270 H502" class="arrow" marker-end="url(#a1)"/><path d="M606 270 H616.0 V366 H626" class="arrow" marker-end="url(#a1)"/><path d="M730 366 H740.0 V270 H750" class="arrow" marker-end="url(#a1)"/><path d="M854 270 H864.0 V366 H874" class="arrow" marker-end="url(#a1)"/><path d="M554 240 V214 H802 V238" class="arrow dash" marker-end="url(#a1)"/><text x="678.0" y="206" class="lbl" text-anchor="middle">auto-send, if the project turns it on</text><text x="678" y="409" class="lbl" text-anchor="middle">skipped when auto-send is on</text></svg></div><figcaption>One report, left to right. The highlighted boxes are where Showbug adds value: the follow-up questions and the drafted ticket. The dashed path is the optional review step.</figcaption></figure>
+  </section>
+
+  <section id="reporter" aria-labelledby="rep-h">
+    <header><p class="eyebrow">Diagram 2</p><h2 id="rep-h">What the reporter sees</h2>
+    <p class="sub">Six screens, three ways out. The reporter is the person we have the least control over, so the exits are part of the design.</p></header>
+    <figure class="fig"><div class="scroll"><svg viewBox="0 0 1000 270" role="img" aria-label="Six screens the reporter moves through from an idle button to a thank-you with a reference ID, with three exits: cancelling at consent, denying permissions, and losing the connection mid-session." style="min-width:900px"><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="a2s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="ah"/></marker></defs><rect x="10.0" y="39.0" width="130" height="62" rx="8" class="box"/><text x="75.0" y="66.0" class="t" text-anchor="middle">Button idle</text><text x="75.0" y="81.0" class="s" text-anchor="middle">always visible</text><rect x="180.0" y="39.0" width="130" height="62" rx="8" class="box"/><text x="245.0" y="66.0" class="t" text-anchor="middle">Consent</text><text x="245.0" y="81.0" class="s" text-anchor="middle">what is recorded</text><rect x="350.0" y="39.0" width="130" height="62" rx="8" class="box"/><text x="415.0" y="66.0" class="t" text-anchor="middle">Permissions</text><text x="415.0" y="81.0" class="s" text-anchor="middle">screen + mic</text><rect x="520.0" y="39.0" width="130" height="62" rx="8" class="box accent"/><text x="585.0" y="66.0" class="t" text-anchor="middle">Live session</text><text x="585.0" y="81.0" class="s" text-anchor="middle">talk and show</text><rect x="690.0" y="39.0" width="130" height="62" rx="8" class="box"/><text x="755.0" y="66.0" class="t" text-anchor="middle">Wrapping up</text><text x="755.0" y="81.0" class="s" text-anchor="middle">upload, draft</text><rect x="860.0" y="39.0" width="130" height="62" rx="8" class="box ok"/><text x="925.0" y="66.0" class="t" text-anchor="middle">Thank you</text><text x="925.0" y="81.0" class="s" text-anchor="middle">reference ID</text><path d="M140.0 70 H180.0" class="arrow" marker-end="url(#a2)"/><text x="160.0" y="62" class="lbl" text-anchor="middle">click</text><path d="M310.0 70 H350.0" class="arrow" marker-end="url(#a2)"/><text x="330.0" y="62" class="lbl" text-anchor="middle">start</text><path d="M480.0 70 H520.0" class="arrow" marker-end="url(#a2)"/><text x="500.0" y="62" class="lbl" text-anchor="middle">allow</text><path d="M650.0 70 H690.0" class="arrow" marker-end="url(#a2)"/><text x="670.0" y="62" class="lbl" text-anchor="middle">Done</text><path d="M820.0 70 H860.0" class="arrow" marker-end="url(#a2)"/><text x="840.0" y="62" class="lbl" text-anchor="middle">sent</text><path d="M245.0 101.0 V174.0" class="arrow dash" marker-end="url(#a2)"/><text x="253.0" y="152" class="lbl" text-anchor="start">cancel</text><rect x="167.0" y="174.0" width="156" height="62" rx="8" class="box bad"/><text x="245.0" y="201.0" class="t" text-anchor="middle">Cancelled</text><text x="245.0" y="216.0" class="s" text-anchor="middle">nothing is kept</text><path d="M415.0 101.0 V174.0" class="arrow dash" marker-end="url(#a2)"/><text x="423.0" y="152" class="lbl" text-anchor="start">deny</text><rect x="337.0" y="174.0" width="156" height="62" rx="8" class="box bad"/><text x="415.0" y="201.0" class="t" text-anchor="middle">Permission denied</text><text x="415.0" y="216.0" class="s" text-anchor="middle">explain, offer retry</text><path d="M585.0 101.0 V174.0" class="arrow dash" marker-end="url(#a2)"/><text x="593.0" y="152" class="lbl" text-anchor="start">drops</text><rect x="507.0" y="174.0" width="156" height="62" rx="8" class="box bad"/><text x="585.0" y="201.0" class="t" text-anchor="middle">Connection lost</text><text x="585.0" y="216.0" class="s" text-anchor="middle">keep what we have, retry</text></svg></div><figcaption>What the reporter sees, in order. The dashed exits matter as much as the happy path: each one needs a clear message and must never leave a half-recorded report behind.</figcaption></figure>
+  </section>
+
+  <section id="ticket" aria-labelledby="tk-h">
+    <header><p class="eyebrow">Diagram 3</p><h2 id="tk-h">What happens to a report afterwards</h2>
+    <p class="sub">The states the developer sees in the dashboard. Each one needs a label and a next action.</p></header>
+    <figure class="fig"><div class="scroll"><svg viewBox="0 0 1000 280" role="img" aria-label="Ticket states from Captured through Drafting, Ready for review, Sending and Sent, with a dashed shortcut that skips review when auto-send is on, and failure states for a failed draft, a discarded report and a failed delivery." style="min-width:900px"><defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="a3s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="ah"/></marker></defs><rect x="10.0" y="70.0" width="140" height="60" rx="8" class="box"/><text x="80.0" y="96.0" class="t" text-anchor="middle">Captured</text><text x="80.0" y="111.0" class="s" text-anchor="middle">recording uploaded</text><rect x="215.0" y="70.0" width="140" height="60" rx="8" class="box accent"/><text x="285.0" y="96.0" class="t" text-anchor="middle">Drafting</text><text x="285.0" y="111.0" class="s" text-anchor="middle">AI writes the ticket</text><rect x="420.0" y="70.0" width="140" height="60" rx="8" class="box"/><text x="490.0" y="96.0" class="t" text-anchor="middle">Ready for review</text><text x="490.0" y="111.0" class="s" text-anchor="middle">waiting for a person</text><rect x="625.0" y="70.0" width="140" height="60" rx="8" class="box"/><text x="695.0" y="96.0" class="t" text-anchor="middle">Sending</text><text x="695.0" y="111.0" class="s" text-anchor="middle">posting to tracker</text><rect x="830.0" y="70.0" width="140" height="60" rx="8" class="box ok"/><text x="900.0" y="96.0" class="t" text-anchor="middle">Sent</text><text x="900.0" y="111.0" class="s" text-anchor="middle">link back to ticket</text><path d="M150.0 100 H215.0" class="arrow" marker-end="url(#a3)"/><text x="182.5" y="92" class="lbl" text-anchor="middle">uploaded</text><path d="M355.0 100 H420.0" class="arrow" marker-end="url(#a3)"/><text x="387.5" y="92" class="lbl" text-anchor="middle">drafted</text><path d="M560.0 100 H625.0" class="arrow" marker-end="url(#a3)"/><text x="592.5" y="92" class="lbl" text-anchor="middle">approved</text><path d="M765.0 100 H830.0" class="arrow" marker-end="url(#a3)"/><text x="797.5" y="92" class="lbl" text-anchor="middle">delivered</text><path d="M285.0 70.0 V40 H695.0 V68.0" class="arrow dash" marker-end="url(#a3)"/><text x="490.0" y="32" class="lbl" text-anchor="middle">auto-send, if the project turns it on</text><path d="M285.0 130.0 V195.0" class="arrow dash" marker-end="url(#a3)"/><text x="293.0" y="168" class="lbl" text-anchor="start">fails</text><rect x="207.0" y="195.0" width="156" height="60" rx="8" class="box bad"/><text x="285.0" y="221.0" class="t" text-anchor="middle">Draft failed</text><text x="285.0" y="236.0" class="s" text-anchor="middle">show raw transcript</text><path d="M490.0 130.0 V195.0" class="arrow dash" marker-end="url(#a3)"/><text x="498.0" y="168" class="lbl" text-anchor="start">rejects</text><rect x="412.0" y="195.0" width="156" height="60" rx="8" class="box bad"/><text x="490.0" y="221.0" class="t" text-anchor="middle">Discarded</text><text x="490.0" y="236.0" class="s" text-anchor="middle">junk or duplicate</text><path d="M695.0 130.0 V195.0" class="arrow dash" marker-end="url(#a3)"/><text x="703.0" y="168" class="lbl" text-anchor="start">fails</text><rect x="617.0" y="195.0" width="156" height="60" rx="8" class="box bad"/><text x="695.0" y="221.0" class="t" text-anchor="middle">Delivery failed</text><text x="695.0" y="236.0" class="s" text-anchor="middle">retry, then alert admin</text></svg></div><figcaption>Every report ends in exactly one state. Nothing is silently lost: a failed draft still shows the transcript, and a failed delivery is retried and then surfaced to the admin.</figcaption></figure>
+  </section>
+
+  <section id="setup" aria-labelledby="su-h">
+    <header><p class="eyebrow">Diagram 4</p><h2 id="su-h">How a customer gets started</h2>
+    <p class="sub">The admin’s first ten minutes. If this is slow or confusing, nothing else matters.</p></header>
+    <figure class="fig"><div class="scroll"><svg viewBox="0 0 1000 190" role="img" aria-label="Six setup steps: create a project, allow sites, paste one script tag, connect a tracker, send a test report, go live. Steps one and two and four to six happen in the dashboard; step three happens in the customer&#x27;s own app." style="min-width:900px"><defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker><marker id="a4s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="ah"/></marker></defs><rect x="10.0" y="17.0" width="140" height="70" rx="8" class="box"/><text x="80.0" y="48.0" class="t" text-anchor="middle">1 Create project</text><text x="80.0" y="63.0" class="s" text-anchor="middle">name, get a key</text><rect x="178.0" y="17.0" width="140" height="70" rx="8" class="box"/><text x="248.0" y="48.0" class="t" text-anchor="middle">2 Allow sites</text><text x="248.0" y="63.0" class="s" text-anchor="middle">domains it may run on</text><rect x="346.0" y="17.0" width="140" height="70" rx="8" class="box"/><text x="416.0" y="48.0" class="t" text-anchor="middle">3 Paste one tag</text><text x="416.0" y="63.0" class="s" text-anchor="middle">script in your app</text><rect x="514.0" y="17.0" width="140" height="70" rx="8" class="box"/><text x="584.0" y="48.0" class="t" text-anchor="middle">4 Connect tracker</text><text x="584.0" y="63.0" class="s" text-anchor="middle">Linear or webhook</text><rect x="682.0" y="17.0" width="140" height="70" rx="8" class="box"/><text x="752.0" y="48.0" class="t" text-anchor="middle">5 Send a test</text><text x="752.0" y="63.0" class="s" text-anchor="middle">see it end to end</text><rect x="850.0" y="17.0" width="140" height="70" rx="8" class="box ok"/><text x="920.0" y="48.0" class="t" text-anchor="middle">6 Go live</text><text x="920.0" y="63.0" class="s" text-anchor="middle">turn it on for users</text><path d="M150.0 52 H178.0" class="arrow" marker-end="url(#a4)"/><path d="M318.0 52 H346.0" class="arrow" marker-end="url(#a4)"/><path d="M486.0 52 H514.0" class="arrow" marker-end="url(#a4)"/><path d="M654.0 52 H682.0" class="arrow" marker-end="url(#a4)"/><path d="M822.0 52 H850.0" class="arrow" marker-end="url(#a4)"/><path d="M10.0 110 V118 H318.0 V110" class="arrow"/><text x="164.0" y="138" class="lbl2" text-anchor="middle">in the Showbug dashboard</text><path d="M346.0 110 V118 H486.0 V110" class="arrow"/><text x="416.0" y="138" class="lbl2" text-anchor="middle">in your app</text><path d="M514.0 110 V118 H990.0 V110" class="arrow"/><text x="752.0" y="138" class="lbl2" text-anchor="middle">in the Showbug dashboard</text></svg></div><figcaption>Setup is the first thing a customer experiences. Only step 3 touches their code, and the test report in step 5 proves the whole chain before any real user sees the button.</figcaption></figure>
+  </section>
+
+  <section id="stories" aria-labelledby="st-h">
+    <header><p class="eyebrow">User stories</p><h2 id="st-h">What each person needs</h2>
+    <p class="sub">MVP is the smallest set that completes the loop in Diagram 1. Next and Later are real, but do not block a first customer.</p></header>
+    <div class="tools" role="group" aria-label="Filter by priority"><span class="lab">Show</span>
+      <button type="button" data-filter="All" aria-pressed="true">All</button>
+      <button type="button" data-filter="MVP" aria-pressed="false">MVP</button>
+      <button type="button" data-filter="Next" aria-pressed="false">Next</button>
+      <button type="button" data-filter="Later" aria-pressed="false">Later</button></div>
+    <div><h3 class="grp">Reporter</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">R1</span><p><span class="pre">As a reporter, I want to</span> <strong>start a report from a button in the app I am already using</strong>, <span class="so">so that I do not have to leave, find an email address or explain where I am.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">R2</span><p><span class="pre">As a reporter, I want to</span> <strong>see what is recorded and who sees it before anything starts</strong>, <span class="so">so that I can decide whether to continue.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">R3</span><p><span class="pre">As a reporter, I want to</span> <strong>talk instead of type and be asked questions</strong>, <span class="so">so that I do not need to know what a developer needs to hear.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">R4</span><p><span class="pre">As a reporter, I want to</span> <strong>show the problem on my screen while I talk</strong>, <span class="so">so that I can point at it instead of describing it.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">R5</span><p><span class="pre">As a reporter, I want to</span> <strong>stop at any moment, and have nothing sent if I cancel</strong>, <span class="so">so that I stay in control.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">R6</span><p><span class="pre">As a reporter, I want to</span> <strong>see a clear confirmation with a reference ID when I finish</strong>, <span class="so">so that I know my report got through.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">R7</span><p><span class="pre">As a reporter, I want to</span> <strong>type instead of talk when my microphone is blocked or unavailable</strong>, <span class="so">so that I can still report.</span></p><span class="pill next">Next</span></div><div class="row" data-p="Later"><span class="id">R8</span><p><span class="pre">As a reporter, I want to</span> <strong>be told when my problem is fixed</strong>, <span class="so">so that I know it was worth reporting.</span></p><span class="pill later">Later</span></div><div class="row" data-p="Later"><span class="id">R9</span><p><span class="pre">As a reporter, I want to</span> <strong>talk in my own language</strong>, <span class="so">so that I can explain it properly.</span></p><span class="pill later">Later</span></div></div><h3 class="grp">Developer</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">D1</span><p><span class="pre">As a developer, I want to</span> <strong>get a ticket with what broke, steps, and expected versus actual</strong>, <span class="so">so that I can start without asking the reporter anything.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">D2</span><p><span class="pre">As a developer, I want to</span> <strong>watch the recording and a replay of the page with the transcript beside it</strong>, <span class="so">so that I see the bug instead of guessing.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">D3</span><p><span class="pre">As a developer, I want to</span> <strong>see the URL, browser, console errors, failed requests and who the user was</strong>, <span class="so">so that I can reproduce it.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">D4</span><p><span class="pre">As a developer, I want to</span> <strong>review and edit the draft before it reaches my tracker</strong>, <span class="so">so that junk and wrong guesses stay out of the backlog.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">D5</span><p><span class="pre">As a developer, I want to</span> <strong>see reports of the same problem grouped together</strong>, <span class="so">so that I know how many people hit it.</span></p><span class="pill next">Next</span></div><div class="row" data-p="Next"><span class="id">D6</span><p><span class="pre">As a developer, I want to</span> <strong>get a suggested severity and labels</strong>, <span class="so">so that triage is faster.</span></p><span class="pill next">Next</span></div><div class="row" data-p="Later"><span class="id">D7</span><p><span class="pre">As a developer, I want to</span> <strong>send a follow-up question back to the reporter through the agent</strong>, <span class="so">so that I can close gaps without email.</span></p><span class="pill later">Later</span></div></div><h3 class="grp">Admin</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">A1</span><p><span class="pre">As an admin, I want to</span> <strong>install with a single script tag</strong>, <span class="so">so that setup takes minutes, not a sprint.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">A2</span><p><span class="pre">As an admin, I want to</span> <strong>limit which sites and pages show the button</strong>, <span class="so">so that it never appears on a sensitive screen.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">A3</span><p><span class="pre">As an admin, I want to</span> <strong>send tickets to Linear, or to any tool through a webhook</strong>, <span class="so">so that reports land where my team already works.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">A4</span><p><span class="pre">As an admin, I want to</span> <strong>pass in who the user is, such as id, email and plan</strong>, <span class="so">so that tickets say who reported and how important they are.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">A5</span><p><span class="pre">As an admin, I want to</span> <strong>choose how much is captured</strong>, <span class="so">so that I control what data we collect from our users.</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">A6</span><p><span class="pre">As an admin, I want to</span> <strong>delete a session and all its media, and set how long we keep them</strong>, <span class="so">so that I can meet our privacy promises.</span></p><span class="pill next">Next</span></div><div class="row" data-p="Next"><span class="id">A7</span><p><span class="pre">As an admin, I want to</span> <strong>set usage limits per project</strong>, <span class="so">so that voice sessions cannot surprise me with a bill.</span></p><span class="pill next">Next</span></div><div class="row" data-p="Later"><span class="id">A8</span><p><span class="pre">As an admin, I want to</span> <strong>change the button&#x27;s look and wording</strong>, <span class="so">so that it matches our product.</span></p><span class="pill later">Later</span></div></div></div>
+  </section>
+
+  <section id="reqs" aria-labelledby="rq-h">
+    <header><p class="eyebrow">Functional requirements</p><h2 id="rq-h">What the product must do</h2>
+    <p class="sub">Grouped by where they fall in the flow. The grey codes at the end of each line are the user stories it serves. The filter above applies here too.</p></header>
+    <div><h3 class="grp">Entry and identity</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR1</span><p>A floating button, added by one script tag, opens the report panel. <span class="cov">R1 A1</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">FR2</span><p>The host app can open the panel from its own menu or link. <span class="cov">R1</span></p><span class="pill next">Next</span></div><div class="row" data-p="MVP"><span class="id">FR3</span><p>The button only appears on allowed sites and pages. <span class="cov">A2</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR4</span><p>The host app can pass the user&#x27;s id, email, plan and custom fields. <span class="cov">A4</span></p><span class="pill mvp">MVP</span></div></div><h3 class="grp">Consent and privacy</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR5</span><p>A consent step before any capture says what is recorded, who processes it and how to stop. <span class="cov">R2</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR6</span><p>The reporter can stop at any time. Cancelling discards everything. <span class="cov">R5</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR7</span><p>Fields marked private are hidden in the replay. Each project picks a capture mode. <span class="cov">A5</span></p><span class="pill mvp">MVP</span></div></div><h3 class="grp">Capture and conversation</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR8</span><p>Capture the shared tab, the microphone and page context: URL, clicks, console, failed requests. <span class="cov">R4 D3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR9</span><p>The agent greets, asks what went wrong, and follows up until it knows what happened, where, expected versus actual, and how often. <span class="cov">R3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR10</span><p>The agent can refer to what is on screen. Depends on decision 2 below. <span class="cov">R4</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR11</span><p>Sessions have a time limit, with a warning before it ends. <span class="cov">R3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">FR12</span><p>A text fallback when the microphone is blocked. <span class="cov">R7</span></p><span class="pill next">Next</span></div><div class="row" data-p="MVP"><span class="id">FR13</span><p>If the connection drops, keep what was captured and offer a retry. <span class="cov">R5 R6</span></p><span class="pill mvp">MVP</span></div></div><h3 class="grp">Ticket</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR14</span><p>Draft a ticket: title, summary, steps, expected versus actual, severity guess, reporter, environment, link to the recording. <span class="cov">D1 D3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR15</span><p>The transcript is timestamped and links into the replay. <span class="cov">D2</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR16</span><p>A review queue where a person edits, approves or discards a draft. <span class="cov">D4</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">FR17</span><p>A per-project switch to send tickets without review. <span class="cov">D4</span></p><span class="pill next">Next</span></div><div class="row" data-p="Next"><span class="id">FR18</span><p>Group reports that describe the same problem. <span class="cov">D5</span></p><span class="pill next">Next</span></div></div><h3 class="grp">Delivery</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR19</span><p>Send to Linear, and to any tool through a signed webhook. <span class="cov">A3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR20</span><p>Retry failed deliveries and alert the admin after repeated failures. <span class="cov">A3</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">FR21</span><p>Send to GitHub Issues and Jira. <span class="cov">A3</span></p><span class="pill next">Next</span></div></div><h3 class="grp">Dashboard and settings</h3><div class="rows"><div class="row" data-p="MVP"><span class="id">FR22</span><p>A session list with status (processing, ready, sent, failed), search and filters. <span class="cov">D2</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR23</span><p>A replay player: video, page replay and transcript, kept in sync. <span class="cov">D2</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="MVP"><span class="id">FR24</span><p>Project settings: allowed sites, tracker, capture mode. <span class="cov">A1 A2 A3 A5</span></p><span class="pill mvp">MVP</span></div><div class="row" data-p="Next"><span class="id">FR25</span><p>Delete a session and its media. Set retention. <span class="cov">A6</span></p><span class="pill next">Next</span></div><div class="row" data-p="Next"><span class="id">FR26</span><p>Usage and spend per project, with limits. <span class="cov">A7</span></p><span class="pill next">Next</span></div></div></div>
+  </section>
+
+  <section id="decisions" aria-labelledby="dc-h">
+    <header><p class="eyebrow">For you to decide</p><h2 id="dc-h">Seven product decisions before we build</h2>
+    <p class="sub">Each has a recommendation to react to. Disagreeing with any of them is useful.</p></header>
+    <div class="decisions"><article class="decision"><span class="dnum">1</span><div><h3>Review a draft first, or send tickets automatically?</h3><p class="rec"><strong>Recommendation.</strong> Review first by default. Auto-send is a per-project switch that comes later.</p><p class="why">People&#x27;s reports are messy. One wrong ticket in the backlog costs trust faster than a short delay does.</p><p class="cov">Affects FR16 FR17</p></div></article><article class="decision"><span class="dnum">2</span><div><h3>Does the agent see the screen, or only the page context?</h3><p class="rec"><strong>Recommendation.</strong> Page context by default. Seeing the screen is an opt-in mode with its own consent text.</p><p class="why">Seeing the screen makes follow-ups sharper (&quot;I see the Export button&quot;), but screen pixels may contain data we cannot mask. The consent copy must match whichever mode runs.</p><p class="cov">Affects FR5 FR7 FR10</p></div></article><article class="decision"><span class="dnum">3</span><div><h3>Who can report: signed-in users only, or anyone?</h3><p class="rec"><strong>Recommendation.</strong> Signed-in users, identified by the host app. Anonymous reporting is a project setting, off by default.</p><p class="why">Identity is what makes a ticket actionable. Anonymous traffic also brings spam and cost risk.</p><p class="cov">Affects FR4</p></div></article><article class="decision"><span class="dnum">4</span><div><h3>What does the reporter get back?</h3><p class="rec"><strong>Recommendation.</strong> A reference ID on the thank-you screen. Nothing else in the first version.</p><p class="why">Fix notifications need an email address and a link back to the tracker. Both are extra scope.</p><p class="cov">Affects R6 R8</p></div></article><article class="decision"><span class="dnum">5</span><div><h3>How do we handle apps with several pages?</h3><p class="rec"><strong>Recommendation.</strong> Single-page apps first. Say plainly in the docs that a full page reload ends the session.</p><p class="why">Our test showed capture stops on any full page load. A separate window survives it, but it changes the reporter&#x27;s experience. Worth deciding on purpose.</p><p class="cov">Affects FR8 FR13</p></div></article><article class="decision"><span class="dnum">6</span><div><h3>How long can a session run?</h3><p class="rec"><strong>Recommendation.</strong> A soft stop at 3 minutes with a warning, and a hard stop at 5.</p><p class="why">Short sessions produce focused tickets and keep voice cost predictable.</p><p class="cov">Affects FR11</p></div></article><article class="decision"><span class="dnum">7</span><div><h3>Which devices at launch?</h3><p class="rec"><strong>Recommendation.</strong> Desktop Chrome only.</p><p class="why">Screen sharing from a browser is unreliable on phones, Safari and Firefox. A narrow promise we keep beats a wide one we do not.</p><p class="cov">Affects FR8</p></div></article></div>
+  </section>
+
+  <section aria-labelledby="sc-h">
+    <header><p class="eyebrow">Scope</p><h2 id="sc-h">Left out of this round on purpose</h2></header>
+    <div class="scope">
+      <div><h3>Technical design</h3><ul><li>Voice and AI providers</li><li>Storage, replay format, data model</li><li>API and script-tag internals</li></ul></div>
+      <div><h3>Business</h3><ul><li>Pricing and plans</li><li>Billing and usage metering</li><li>Team seats and permissions</li></ul></div>
+      <div><h3>Platform</h3><ul><li>Mobile and native apps</li><li>Single sign-on</li><li>Self-hosting</li></ul></div>
+    </div>
+  </section>
+</div>
+<script>(function () {
+  var active = { MVP: true, Next: true, Later: true };
+  var buttons = document.querySelectorAll("[data-filter]");
+  function apply() {
+    document.querySelectorAll(".row[data-p]").forEach(function (r) {
+      r.hidden = !active[r.getAttribute("data-p")];
+    });
+    document.querySelectorAll("[data-filter]").forEach(function (b) {
+      var k = b.getAttribute("data-filter");
+      if (k === "All") b.setAttribute("aria-pressed", String(active.MVP && active.Next && active.Later));
+      else b.setAttribute("aria-pressed", String(!!active[k]) );
+    });
+  }
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.getAttribute("data-filter");
+      if (k === "All") { active = { MVP: true, Next: true, Later: true }; }
+      else { active = { MVP: false, Next: false, Later: false }; active[k] = true; }
+      apply();
+    });
+  });
+  apply();
+})();
+</script>
+
+</body>
+</html>

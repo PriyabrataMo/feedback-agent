@@ -11,6 +11,8 @@ import httpx
 T = TypeVar("T")
 
 SEVERITIES = ("low", "medium", "high", "critical")
+FREQUENCIES = ("always", "sometimes", "once", "unknown")
+CONFIDENCES = ("low", "medium", "high")
 
 
 class TicketError(Exception):
@@ -48,6 +50,13 @@ class TicketDraft:
     recording_url: str
     source: str  # "llm" | "fallback": how the summary was produced
     labels: list[str] = field(default_factory=list)
+    # Structured report. Defaults keep drafts stored before these fields existed loadable.
+    expected: str = ""
+    actual: str = ""
+    frequency: str = "unknown"  # one of FREQUENCIES
+    # Could a developer act on this without asking the reporter again? One of CONFIDENCES.
+    confidence: str = "low"
+    missing_info: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)

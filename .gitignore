@@ -13,3 +13,7 @@ next-env.d.ts
 # Built SDK bundle (run `bun run build:sdk`)
 apps/web/public/sdk/
 .vercel/
+# MongoDB archives written by `bun run backup:mongo` (customer data: never commit)
+backups/
+# Built packages
+packages/*/dist/

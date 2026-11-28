@@ -5,6 +5,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from .projects import Project
+from .tenancy.origins import origin_allowed
 
 
 def cors_headers(origin: str | None) -> dict[str, str]:
@@ -33,17 +34,37 @@ class Authed:
     origin: str
 
 
-def authenticate_sdk(request: Request) -> Authed:
+async def authenticate_sdk(request: Request) -> Authed:
     """
     Public-key auth + server-side origin allow-list. The SDK can be tampered with, so this is the
     real gate (docs/architecture.md "Abuse"). Failures carry no CORS headers on purpose.
+
+    A key is looked up in the built-in dev project first (development only has one), then among the
+    keys organisations created in the dashboard. A revoked key, a suspended project and a suspended
+    organisation all look like a key that does not exist.
     """
     origin = request.headers.get("origin")
-    project = request.app.state.projects.by_public_key(request.headers.get("x-public-key"))
-    if project is None:
+    public_key = request.headers.get("x-public-key")
+    state = request.app.state
+    project = state.projects.by_public_key(public_key)
+    if project is not None:
+        if not origin or origin not in project.allowed_origins:
+            raise ApiError(403, "origin_not_allowed")
+        return Authed(project, origin)
+    sdk_keys = getattr(state, "sdk_keys", None)
+    found = await sdk_keys.resolve(public_key) if sdk_keys is not None else None
+    if found is None:
         raise ApiError(401, "invalid_key")
-    if not origin or origin not in project.allowed_origins:
+    if not origin or not origin_allowed(origin, found.allowed_origins):
         raise ApiError(403, "origin_not_allowed")
+    project = Project(
+        id=found.project_id,
+        public_key=found.public_key,
+        allowed_origins=found.allowed_origins,
+        max_session_seconds=found.max_session_seconds,
+        max_sessions_per_hour=found.max_sessions_per_hour,
+        org_id=found.org_id,
+    )
     return Authed(project, origin)
 
 

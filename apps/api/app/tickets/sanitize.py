@@ -6,7 +6,8 @@ fence so it can never become headings, links, images or instructions in the trac
 """
 
 import re
-from urllib.parse import urlsplit, urlunsplit
+
+from ..urls import mask_url
 
 # C0/C1 controls except \t and \n.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -32,17 +33,12 @@ def clean_line(value: object, max_len: int) -> str:
 
 
 def clean_url(value: object, max_len: int = 500) -> str:
-    """http(s) URLs only, fragment dropped. Anything else (javascript:, data:, garbage) becomes ''."""
-    text = clean_line(value, 2048)
-    try:
-        parts = urlsplit(text)
-    except ValueError:
+    """Absolute http(s) URL, privacy-masked (see mask_url: no query, no credentials). Anything else becomes ''."""
+    masked = mask_url(clean_line(value, 2048))
+    if not masked.startswith(("http://", "https://")):
         return ""
-    if parts.scheme not in ("http", "https") or not parts.netloc or " " in text:
-        return ""
-    safe = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
     # Percent-encode characters that could break out of markdown/HTML when the URL is printed bare.
-    safe = "".join(f"%{ord(c):02X}" if c in '<>"`[]{}|^\\' else c for c in safe)
+    safe = "".join(f"%{ord(c):02X}" if c in '<>"`[]{}|^\\' else c for c in masked)
     return clean_line(safe, max_len)
 
 
