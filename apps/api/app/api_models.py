@@ -102,6 +102,9 @@ class Invite(Model):
     email: str
     role: Role
     status: Literal["pending", "accepted", "revoked"]
+    emailStatus: Literal["queued", "sent", "failed"] | None = Field(
+        description="Whether the invitation email went out; null for an invite made before email existed."
+    )
     createdAt: datetime
     expiresAt: datetime
 

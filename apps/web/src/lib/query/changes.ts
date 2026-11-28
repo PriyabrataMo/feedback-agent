@@ -5,6 +5,7 @@ import {
   createProject,
   removeMember,
   renameOrg,
+  resendInvite,
   retryTicket,
   revokeInvite,
   revokeKey,
@@ -90,6 +91,12 @@ export const changes = {
       name: "createInvite",
       work: () => createInvite(o, email, role),
       invalidate: [Q.invites(o).key, audit(o)],
+    }),
+  resendInvite: (o: string, inviteId: string) =>
+    change({
+      name: "resendInvite",
+      work: () => resendInvite(o, inviteId),
+      invalidate: [Q.invites(o).key],
     }),
   revokeInvite: (o: string, inviteId: string) =>
     change({

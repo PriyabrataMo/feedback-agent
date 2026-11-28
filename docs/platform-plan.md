@@ -71,7 +71,7 @@ Decisions and why:
    only; move sessions to MongoDB (the collections and guards in `docs/tenancy.md` are designed for it).
 2. **Tickets are skipped for organisation projects.** The worker marks them `skipped`; the per-project
    sink (Linear or webhook) has storage (`secretbox.py`) but no dashboard screen or route yet.
-3. **Invites are copy-a-link.** No email is sent. Needs an email provider.
+3. **Invites are emailed through SES** (`docs/deploy.md`, "Email"), with the link still shown as a fallback. SES needs DKIM verified and, outside the sandbox, production access.
 4. **Key revocation takes up to 30 seconds** to reach the data plane (key cache).
 5. **No delete** for organisations, projects or sessions from the dashboard, and no retention sweep.
 6. **No billing or plans.** Limits are the only usage control.

@@ -515,7 +515,7 @@ const DEFS: Def[] = [
     items: "invites",
     cols: { ID: "id", EMAIL: "email", ROLE: "role", EXPIRES: "expiresAt" },
   }),
-  POST("invites create <email>", "Invite someone", `${O}/invites`, {
+  POST("invites create <email>", "Invite someone by email", `${O}/invites`, {
     create: true,
     note: "The invite link (url) is shown only once.",
     flags: {
@@ -523,6 +523,12 @@ const DEFS: Def[] = [
     },
     body: ({ a, v }) => ({ email: a.email, role: str(v.role) }),
   }),
+  POST(
+    "invites resend <invite>",
+    "Email an invite again (the old link stops working)",
+    `${O}/invites/{invite}/resend`,
+    { create: true, note: "The new invite link (url) is shown only once." },
+  ),
   DELETE(
     "invites revoke <invite>",
     "Revoke a pending invite",

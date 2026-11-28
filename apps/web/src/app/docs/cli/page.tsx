@@ -117,7 +117,12 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
       ["invites list", "List pending invites.", "members:read"],
       [
         "invites create <email> --role <role>",
-        "Invite someone. Its link is shown once.",
+        "Invite someone. The invite is emailed, and its link is shown once.",
+        "members:write",
+      ],
+      [
+        "invites resend <invite>",
+        "Email an invite again. This makes a new link and ends the old one.",
         "members:write",
       ],
       [

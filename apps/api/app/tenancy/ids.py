@@ -11,7 +11,7 @@ from typing import Final, Literal, TypeGuard
 from ..db import ID_RE
 
 type Prefix = Literal[
-    "org", "prj", "usr", "ses", "mem", "inv", "key", "aud", "dst", "dlv", "evt", "tok"
+    "org", "prj", "usr", "ses", "mem", "inv", "key", "aud", "dst", "dlv", "evt", "tok", "eml"
 ]
 
 _SLUG_MAX: Final = 40

@@ -418,12 +418,14 @@ async def test_invites_expire_can_be_revoked_and_are_replaced(
     owner = bearer(world.a.token)
     body = {"email": "pat@example.com", "role": "member"}
     first = (await client.post(org, json=body, headers=owner)).json()
+    clock.advance(seconds=61)  # one email per address a minute (app/mail/jobs.py, test_mail.py)
     second = (await client.post(org, json=body, headers=owner)).json()
     assert_error(await client.get(f"/api/v1/invites/{first['token']}"), 404, "not_found")
     assert (await client.get(f"/api/v1/invites/{second['token']}")).status_code == 200
     assert (await client.delete(f"{org}/{second['id']}", headers=owner)).status_code == 204
     assert_error(await client.delete(f"{org}/{second['id']}", headers=owner), 404, "not_found")
     assert_error(await client.get(f"/api/v1/invites/{second['token']}"), 404, "not_found")
+    clock.advance(seconds=61)
     third = (await client.post(org, json=body, headers=owner)).json()
     clock.advance(days=7, seconds=1)
     assert_error(await client.get(f"/api/v1/invites/{third['token']}"), 404, "not_found")

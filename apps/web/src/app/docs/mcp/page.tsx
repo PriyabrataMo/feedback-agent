@@ -96,7 +96,12 @@ const TOOL_GROUPS: readonly { title: string; tools: readonly Tool[] }[] = [
       ["list_invites", "List pending invites.", "members:read"],
       [
         "create_invite",
-        "Invite someone. The invite link is returned once.",
+        "Invite someone by email. The invite link is also returned, once.",
+        "members:write",
+      ],
+      [
+        "resend_invite",
+        "Email an invite again, with a new link. The old link stops working.",
         "members:write",
       ],
       ["revoke_invite", "Revoke a pending invite.", "members:write", true],

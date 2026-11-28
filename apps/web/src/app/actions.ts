@@ -163,6 +163,16 @@ export async function createInvite(orgId: string, email: string, role: Role) {
   );
 }
 
+/** A new link and a new email for a pending invite; the earlier link stops working. */
+export async function resendInvite(orgId: string, inviteId: string) {
+  return attempt(() =>
+    authed<CreatedInvite>(
+      `/orgs/${seg(orgId)}/invites/${seg(inviteId)}/resend`,
+      { method: "POST", body: {} },
+    ),
+  );
+}
+
 export async function revokeInvite(orgId: string, inviteId: string) {
   return attempt(async () => {
     await authed(`/orgs/${seg(orgId)}/invites/${seg(inviteId)}`, {

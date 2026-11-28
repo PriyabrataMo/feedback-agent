@@ -23,6 +23,7 @@ from fastapi import Depends, FastAPI, Request
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Mongo
+from .mail.sender import EmailSender, LogSender, build_sender
 from .ratelimit import RateLimiter
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
@@ -94,6 +95,8 @@ class Services:
     clock: Clock = field(default_factory=SystemClock)
     # None when GOOGLE_CLIENT_ID is not set: Google sign-in then answers 503 `google_not_configured`.
     google: GoogleVerifier | None = None
+    # Outbound email (app/mail). `open_services` picks the provider from the settings.
+    email: EmailSender = field(default_factory=LogSender)
     # One bucket per API token (app/ratelimit.py). `open_services` sizes it from the settings.
     token_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(120))
 
@@ -152,6 +155,8 @@ def settings_problems(settings: Settings) -> list[str]:
             problems.append("S3_REGION is not set")
     elif settings.is_production:
         problems.append("STORAGE_BACKEND must be 's3' in production")
+    if settings.email_provider not in ("ses", "log"):
+        problems.append("EMAIL_PROVIDER must be 'ses' or 'log'")
     if settings.is_production:
         if _missing(settings.secrets_key):
             problems.append("SECRETS_KEY is not set")
@@ -187,6 +192,7 @@ async def open_services(
     worker: WorkerFactory | None = None,
     clock: Clock | None = None,
     google: GoogleVerifier | None = None,
+    email: EmailSender | None = None,
 ) -> AsyncIterator[Services]:
     """
     Check the settings, connect, and build `Services`; close what was opened on the way out.
@@ -194,8 +200,8 @@ async def open_services(
     Development and tests bring the schema up to date. Production never migrates by itself: it refuses
     to start on a database whose migrations are behind (`python -m app.cli migrate`).
 
-    A `mongo`, `storage` or `realtime` passed in is used as given and left open on exit; tests pass
-    theirs. `worker` is a factory, because a worker needs the other services: it receives them (with a
+    A `mongo`, `storage`, `realtime` or `email` sender passed in is used as given and left open on exit;
+    tests pass theirs. `worker` is a factory, because a worker needs the other services: it receives them (with a
     NullWorker in its place) and must keep only what it needs. The worker it returns is stopped on exit
     but never started here: the web app starts it, the CLI does not.
     """
@@ -244,6 +250,7 @@ async def open_services(
             worker=NullWorker(),
             clock=clock or SystemClock(),
             google=google,
+            email=email or build_sender(settings),
             token_limiter=RateLimiter(settings.api_token_rate_per_minute),
         )
         if worker is not None:

@@ -52,6 +52,13 @@ class Settings:
     # `scrypt$...` form app/tenancy/passwords.py writes.
     demo_login_email: str | None = None
     demo_login_password_hash: str | None = field(default=None, repr=False)
+    # Outbound email (docs/deploy.md, "Email"). "ses" sends through AWS SES with the machine's own
+    # credentials; "log" only writes the message to the log, for development. The sender must be an
+    # address on a verified SES identity.
+    email_provider: str = "log"
+    email_from: str = "Showbug <noreply@showbugai.com>"
+    email_reply_to: str | None = None
+    ses_region: str = "ap-south-1"
 
     # Integrations (docs/integrations.md). Each provider is offered only when its keys are set.
     linear_client_id: str | None = None
@@ -112,6 +119,13 @@ class Settings:
             demo_login_email=(os.environ.get("DEMO_LOGIN_EMAIL") or "").strip() or None,
             demo_login_password_hash=(os.environ.get("DEMO_LOGIN_PASSWORD_HASH") or "").strip()
             or None,
+            # A production-grade deployment sends for real unless told otherwise.
+            email_provider=(
+                _opt("EMAIL_PROVIDER") or ("ses" if _is_production(environment) else "log")
+            ).lower(),
+            email_from=_opt("EMAIL_FROM") or cls.email_from,
+            email_reply_to=_opt("EMAIL_REPLY_TO"),
+            ses_region=_opt("SES_REGION") or cls.ses_region,
             linear_client_id=_opt("LINEAR_OAUTH_CLIENT_ID"),
             linear_client_secret=_opt("LINEAR_OAUTH_CLIENT_SECRET"),
             github_app_id=_opt("GITHUB_APP_ID"),

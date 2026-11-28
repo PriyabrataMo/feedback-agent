@@ -902,6 +902,10 @@ describe("command table against the contract", () => {
       body: { email: "a@b.test", role: "member" },
     },
     {
+      args: ["invites", "resend", "inv_1"],
+      req: "POST /orgs/org_1/invites/inv_1/resend",
+    },
+    {
       args: ["invites", "revoke", "inv_1", "--yes"],
       req: "DELETE /orgs/org_1/invites/inv_1",
     },
@@ -935,6 +939,7 @@ describe("command table against the contract", () => {
     "projects create",
     "keys create",
     "invites create",
+    "invites resend",
     "integrations add-webhook",
     "integrations add-linear",
     "integrations add-github",
