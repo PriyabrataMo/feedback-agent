@@ -19,7 +19,7 @@ export default function DocsLayout({
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-3 md:px-8">
           <div className="flex items-center gap-3">
-            <Brand />
+            <Brand href="/dashboard" />
             <span aria-hidden="true" className="text-border">
               /
             </span>
