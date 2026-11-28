@@ -16,6 +16,7 @@ import time
 from typing import Any, Final, cast
 
 from ..db import DuplicateKey
+from ..ratelimit import address_key
 from ..state import Services
 from . import tokens
 from .dashboard_auth import API_TOKEN_ROLE_CAP, SESSION_LIFETIME, Actor, rank
@@ -160,23 +161,33 @@ async def sign_in_dev(
 
 
 _DEMO_WINDOW: Final = 60.0
-_DEMO_ATTEMPTS: Final = 5  # failures per client address
-_DEMO_CEILING: Final = 60  # failures from everyone: a backstop, not the limit
-_demo_failures: list[tuple[float, str]] = []
+_DEMO_ATTEMPTS: Final = 5  # failures per client address; there is no limit across addresses
+_DEMO_TRACKED: Final = (
+    10_000  # failures remembered at most. Each one cost a password hash, which is rate-bound.
+)
+_demo_failures: list[tuple[float, str]] = []  # (when, address key), oldest first
 
 
 async def sign_in_demo(
     services: Services, email: object, password: object, client: str = ""
 ) -> tuple[str, dict[str, Any]]:
-    """The one demo account: on only when DEMO_LOGIN_EMAIL and DEMO_LOGIN_PASSWORD_HASH are both set."""
+    """
+    The one demo account: on only when DEMO_LOGIN_EMAIL and DEMO_LOGIN_PASSWORD_HASH are both set.
+
+    `client` is the visitor's address. The login form posts through the Next.js server, which passes the
+    address Caddy saw on in `X-Forwarded-For`; uvicorn trusts that header (FORWARDED_ALLOW_IPS) and reports it
+    as the request's client. That is safe because port 8000 is not published: the only callers are Caddy, which
+    replaces whatever a browser sent with the connecting address, and the web container. Without it every
+    browser would share one address, and five wrong passwords a minute would lock the account for everyone.
+    """
     settings = services.settings
     if not settings.demo_login_enabled:
         raise NotFound()
     # Only failures count, per client address, so a stranger cannot lock the real user out.
     now = time.monotonic()
+    address = address_key(client)
     _demo_failures[:] = [f for f in _demo_failures if now - f[0] < _DEMO_WINDOW]
-    mine = sum(1 for f in _demo_failures if f[1] == client)
-    if mine >= _DEMO_ATTEMPTS or len(_demo_failures) >= _DEMO_CEILING:
+    if sum(1 for f in _demo_failures if f[1] == address) >= _DEMO_ATTEMPTS:
         raise RateLimited("rate_limited", retry_after=int(_DEMO_WINDOW))
     demo_email = cast(str, settings.demo_login_email)
     given = email_key(email.strip()) if isinstance(email, str) else ""
@@ -186,7 +197,8 @@ async def sign_in_demo(
         password if isinstance(password, str) else "", settings.demo_login_password_hash
     )
     if not (email_ok and password_ok):
-        _demo_failures.append((now, client))
+        _demo_failures.append((now, address))
+        del _demo_failures[:-_DEMO_TRACKED]
         raise Unauthenticated("invalid_credentials")
     user = await _find_or_create(services, None, check_email(demo_email), "Demo")
     if user.get("status") != "active":

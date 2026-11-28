@@ -44,29 +44,51 @@ window.Showbug?.identify({ userId: "u_123", accountId: "acme", plan: "pro" }); /
 
 ## Privacy
 
-- Every form value is masked in the page replay. Network capture keeps method, URL without query, status
-  and timing; never headers or bodies. URLs lose their query strings.
-- `data-private` on an element leaves it out of the replay and the click log.
-- Being added by the privacy work (see `/docs/privacy`): `data-showbug-mask`, `data-showbug-block`
-  (alias of `data-private`), `data-showbug-unmask`, card-number redaction and video covering.
-- The tab video is a real screen recording. Until video covering ships, do not load the widget on pages
-  that show data that must never be recorded.
+All masking runs in the visitor's browser, before anything is uploaded. The server removes card numbers from
+transcripts, console messages and click text and strips query strings from addresses a second time, but it
+cannot mask replay events or video. The full list and examples are at `/docs/privacy`.
+
+- **Page replay:** every form field's value is starred, and password, card, one-time-code and hidden fields
+  become `********`. Text in `contenteditable` editors is masked like a field. Luhn-valid card numbers become
+  `[REDACTED]`. The content of `<meta>` tags named csrf, xsrf, token, nonce or secret is dropped. Other page
+  text and attributes (link addresses with their query strings, `data-*`, image and stylesheet URLs) are
+  recorded as they are.
+- **Tab video:** the widget paints solid boxes over every text-like field and editor (a one-time code, PIN,
+  API key or "show password" box included), over card numbers written in page text, over fields inside open
+  shadow roots and same-origin iframes, and over each cross-origin or sandboxed iframe. Checkboxes, radio
+  buttons and buttons stay visible, and so does everything else on screen: page text, images, anything
+  inside a closed shadow root.
+- **Audio** is recorded as spoken. The agent tells people not to read out secrets, but card numbers are
+  removed from the transcript only, not from the audio.
+- **Attributes you add:** `data-showbug-mask` (text hidden, element covered in the video),
+  `data-showbug-block` (replaced by a box, covered in the video; `data-private` is the older name),
+  `data-showbug-unmask` (a field, editor or iframe shown as typed; card numbers are still hidden, and
+  password, card, one-time-code and hidden fields stay hidden). Clicks inside a masked, blocked or editor
+  element are not logged.
+- **`data-mask-all-text`** on the loader `<script>` tag hides all page text: starred in the replay, boxed in
+  the video. It has no opt-out. Text drawn in images or canvas still shows.
+- Network capture keeps method, URL without query, status and timing; never headers or bodies. URLs lose
+  their query strings.
 
 ## Content Security Policy
 
 ```
 script-src   <loader origin>
-connect-src  <API origin> https://api.openai.com https://*.s3.ap-south-1.amazonaws.com
+connect-src  <API origin> https://*.s3.ap-south-1.amazonaws.com
 style-src    'unsafe-inline'
 ```
+
+The widget no longer calls the voice provider's API from the page: its WebRTC offer goes to the API origin, which
+opens the call. Sites that already allow `https://api.openai.com` can keep or drop it.
 
 `Permissions-Policy` must not deny `display-capture` or `microphone`.
 
 ## Limits
 
 Per project, set in the dashboard: longest report 180 s (30 to 600), 30 reports per hour (0 to 300), 1,000
-per 30 days (0 to 10,000). The per-IP limit (default 10 per hour) is saved but not enforced yet. Pausing the
-project or revoking a key stops new reports within 30 seconds.
+per 30 days (0 to 10,000), and 10 per visitor address per hour (0 to 60). Above the projects, an organisation may
+start 200 reports in 24 hours and the platform 500. Pausing the project or revoking a key stops new reports
+within 30 seconds.
 
 ## Troubleshooting
 

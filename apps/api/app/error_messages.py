@@ -82,6 +82,7 @@ MESSAGES: Final[dict[str, str]] = {
     "webhook_unresolvable": "The webhook host does not resolve.",
     "webhook_private_address": "The webhook URL points at a private or internal address.",
     # the service
+    "storage_unavailable": "The recordings could not be reached, so nothing was deleted. Try again shortly.",
     "rate_limited": "Too many requests. Wait for the time in Retry-After, then retry.",
     "busy": "The server is busy. Try again shortly.",
     "unavailable": "The service is temporarily unavailable. Retry shortly.",

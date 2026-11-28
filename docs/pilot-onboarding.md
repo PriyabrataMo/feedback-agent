@@ -11,7 +11,7 @@ Collect from the partner:
 |---|---|
 | Every origin the widget runs on (scheme, host, port), staging and prod | Exact-match allow-list, no wildcards |
 | Linear team, or an HTTPS webhook URL that verifies our signature | Tickets (section 4) |
-| Which screens show data that must never be recorded | The video is a real copy of the tab; masking covers the replay (`/docs/privacy`) |
+| Which screens show data that must never be recorded | The video is a real copy of the tab: form fields are covered, other text on screen is not. Mark those areas `data-showbug-block`, or use `data-mask-all-text` (`/docs/privacy`) |
 | Their Content-Security-Policy, if any | `/docs/install#csp` |
 | The owner's work Google address | They sign in with it and accept the invite |
 
@@ -64,6 +64,8 @@ this only suits one partner per environment. Per-project connections are planned
 ## 7. Known limits for a pilot
 
 - Desktop Chrome (and likely other Chromium browsers) only; tab sharing required.
-- The per-IP limit is saved but not enforced; the hourly and monthly limits are.
-- Video covering of sensitive fields is in progress (`/docs/privacy`); until then keep the widget off screens
-  with card or other must-not-record data.
+- Reports are limited per project (per hour, per month, and 10 an hour per visitor address, so a tester on one
+  network may need that raised on the project page), and per organisation (200 in 24 hours): `/docs/limits`.
+- The video covers form fields, editors, card numbers in page text and unreadable iframes; names, balances
+  and other plain text on screen are recorded as shown unless marked (`/docs/privacy`). Audio is recorded as
+  spoken. Keep the widget off screens whose plain text must never be recorded.

@@ -2,9 +2,11 @@ import asyncio
 import hashlib
 import hmac
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import BinaryIO
 
-from .base import StorageProvider
+from .base import READ_PIECE, StorageProvider
 
 
 class LocalStorage(StorageProvider):
@@ -28,7 +30,10 @@ class LocalStorage(StorageProvider):
             raise ValueError("invalid storage key")
         return full
 
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
+        # The length is not part of this URL: the dev route (routes/storage.py) caps every body at 8 MB.
         exp = int(time.time()) + expires_in_sec
         return f"/api/v1/storage/{key}?exp={exp}&sig={self._sign(key, 'PUT', exp)}"
 
@@ -50,13 +55,33 @@ class LocalStorage(StorageProvider):
         except (FileNotFoundError, IsADirectoryError):
             return None
 
-    async def list(self, prefix: str) -> list[str]:
-        def scan() -> list[Path]:
+    async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
+        def scan() -> list[tuple[str, int]]:
             base = self._resolve(prefix)
-            return [p for p in base.rglob("*") if p.is_file()] if base.is_dir() else []
+            files = [p for p in base.rglob("*") if p.is_file()] if base.is_dir() else []
+            return [(p.relative_to(self.root).as_posix(), p.stat().st_size) for p in files]
 
-        files = await asyncio.to_thread(scan)
-        return sorted(p.relative_to(self.root).as_posix() for p in files)
+        return sorted(await asyncio.to_thread(scan))
+
+    async def list(self, prefix: str) -> list[str]:
+        return [key for key, _ in await self.list_sizes(prefix)]
+
+    async def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:
+        def open_at() -> BinaryIO:
+            handle = self._resolve(key).open("rb")
+            handle.seek(start)
+            return handle
+
+        handle = await asyncio.to_thread(open_at)
+        try:
+            left = end - start + 1
+            while left > 0 and (
+                piece := await asyncio.to_thread(handle.read, min(READ_PIECE, left))
+            ):
+                left -= len(piece)
+                yield piece
+        finally:
+            await asyncio.to_thread(handle.close)
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(lambda: self._resolve(key).unlink(missing_ok=True))

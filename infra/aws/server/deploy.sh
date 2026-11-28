@@ -110,7 +110,9 @@ healthy() {  # container, command that exits 0 when it answers
     if docker exec "$1" "${@:2}" 2>/dev/null; then echo "$1: healthy"; return 0; fi
     sleep 2
   done
-  echo "$1: NOT healthy"; docker logs --tail 40 "$1" 2>&1 | sed -E 's#(mongodb(\+srv)?://)[^@ ]+@#\1<hidden>@#g'
+  # A status line only. This output ends up in a public Actions log, and container logs can hold anything a request
+  # carried, so they stay on the box: `docker logs --tail 40 <name>` over SSM.
+  echo "$1: NOT healthy ($(docker inspect "$1" --format 'state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' 2>/dev/null || echo 'container not found'))"
   return 1
 }
 healthy "api-$ENV" python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3).status == 200 else 1)'

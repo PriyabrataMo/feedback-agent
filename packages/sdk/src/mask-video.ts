@@ -2,7 +2,7 @@ import {
   BLOCK_SELECTOR,
   MASK_TEXT_SELECTOR,
   WIDGET_CLASS,
-  fieldPrivacy,
+  coveredInVideo,
   hasCardNumber,
 } from "./privacy";
 
@@ -10,25 +10,50 @@ const FPS = 15;
 /** Captured frames lag the DOM by a few frames: cover where a region was over this window, not just now. */
 const TRAIL_MS = 500;
 const PAD = 6;
-/** Cross-origin payment iframes (Stripe Elements, Braintree, Adyen...) can't be inspected, so cover them whole. */
-const PAYMENT_FRAME = /stripe|braintree|adyen|checkout|paypal|square|recurly|chargebee|card|payment/i;
+/**
+ * Shadow roots, frames and text are looked up again when the page changed (at most every REDISCOVER_MIN_MS,
+ * or ten times the last lookup's cost on a huge page) and regardless every REDISCOVER_MS.
+ */
+const REDISCOVER_MIN_MS = 250;
+const REDISCOVER_MS = 500;
+/** With maskAllText, past this many text boxes the frame is covered whole instead of costing a rect read each. */
+const MAX_TEXT_BOXES = 3000;
 
 const MARKED = `${BLOCK_SELECTOR},${MASK_TEXT_SELECTOR}`;
-const SELECTOR = `input,textarea,select,iframe,${MARKED}`;
+const SELECTOR = `input,textarea,select,iframe,frame,${MARKED}`;
+const FRAMES = new Set(["IFRAME", "FRAME"]);
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-function isSensitive(el: Element): boolean {
+/** A frame's document, or null when it is cross-origin or sandboxed: nothing inside it can be inspected. */
+function frameDoc(el: Element): Document | null {
+  try {
+    return (el as HTMLIFrameElement).contentDocument;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether an element's box is painted over. Every text-like field and editor is (data-showbug-unmask opts
+ * out), and so is a frame we cannot look into, which fails closed. A frame we can read is walked instead,
+ * unless it is an editing surface (designMode).
+ */
+export function isCovered(el: Element): boolean {
   if (el.closest(`.${WIDGET_CLASS}`)) return false;
   if (el.matches(MARKED)) return true;
-  const tag = el.tagName;
-  if (tag === "IFRAME") {
-    const f = el as HTMLIFrameElement;
-    return PAYMENT_FRAME.test(`${f.src} ${f.name} ${f.title}`);
+  const attr = (n: string) => el.getAttribute(n);
+  if (FRAMES.has(el.tagName)) {
+    const doc = frameDoc(el);
+    return (
+      attr("data-showbug-unmask") == null && (!doc || doc.designMode === "on")
+    );
   }
-  // input, textarea, select
-  if (fieldPrivacy((n) => el.getAttribute(n)) === "secret") return true;
-  return hasCardNumber((el as HTMLInputElement).value ?? "");
+  // An unmasked field still loses a card number typed into it.
+  return (
+    coveredInVideo(el.tagName.toLowerCase(), attr) ||
+    hasCardNumber((el as HTMLInputElement).value ?? "")
+  );
 }
 
 /**
@@ -36,8 +61,15 @@ function isSensitive(el: Element): boolean {
  * drawn onto a canvas, sensitive regions are painted over with solid boxes (a blur can be reversed or read
  * through), and only the canvas stream reaches MediaRecorder and the agent. Fails closed: if the regions
  * can't be computed, the whole frame is covered.
+ *
+ * Regions are found in the page, its open shadow roots and its same-origin frames (a scaled or rotated
+ * frame is covered whole). Closed shadow roots cannot be seen into. With `maskAllText` the box of every
+ * element that holds text is covered too.
  */
-export function maskVideo(track: MediaStreamTrack) {
+export function maskVideo(
+  track: MediaStreamTrack,
+  { maskAllText = false } = {},
+) {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -46,43 +78,118 @@ export function maskVideo(track: MediaStreamTrack) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
 
-  // Text nodes showing a card number, kept up to date from DOM mutations instead of a full scan per frame.
+  // Text nodes showing a card number (exact line boxes), and with maskAllText the element holding each
+  // piece of text. Kept up to date from DOM mutations instead of a full scan per frame, and rebuilt from
+  // scratch on every lookup so entries for text that is gone do not pile up.
   const cardText = new Set<Text>();
-  const check = (t: Text) =>
+  const textBoxes = new Set<Element>();
+  const check = (t: Text) => {
     hasCardNumber(t.data) ? cardText.add(t) : cardText.delete(t);
+    if (maskAllText && t.parentElement && /\S/.test(t.data))
+      textBoxes.add(t.parentElement);
+  };
   const scan = (root: Node) => {
     if (root.nodeType === Node.TEXT_NODE) return void check(root as Text);
-    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    if (!root.firstChild) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) check(n as Text);
   };
+
+  let dirty = false;
   const observer = new MutationObserver((records) => {
-    for (const r of records)
-      r.type === "characterData" ? scan(r.target) : r.addedNodes.forEach(scan);
+    for (const r of records) {
+      if (r.type === "characterData") scan(r.target);
+      else if (r.addedNodes.length) {
+        dirty = true;
+        r.addedNodes.forEach(scan);
+      }
+    }
   });
-  observer.observe(document.documentElement, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-  });
-  scan(document.documentElement);
+  const WATCH = { subtree: true, childList: true, characterData: true };
+
+  // Every document and shadow root to search, and the readable frames among them (parents first).
+  let roots: (Document | ShadowRoot)[] = [];
+  let frames: Element[] = [];
+  const watched = new WeakSet<Node>();
+  const discover = () => {
+    roots = [];
+    frames = [];
+    cardText.clear();
+    textBoxes.clear();
+    const visit = (root: Document | ShadowRoot) => {
+      roots.push(root);
+      if (!watched.has(root)) {
+        watched.add(root);
+        observer.observe(root, WATCH);
+      }
+      scan(root);
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+        else if (FRAMES.has(el.tagName)) {
+          const doc = frameDoc(el);
+          if (!doc) continue;
+          if (!watched.has(el)) {
+            watched.add(el);
+            el.addEventListener("load", () => (dirty = true));
+          }
+          frames.push(el);
+          visit(doc);
+        }
+      }
+    };
+    visit(document);
+  };
+  discover();
+  let lastLookup = performance.now();
+  let minGap = REDISCOVER_MIN_MS;
 
   const currentRects = (): Rect[] => {
     const out: Rect[] = [];
-    const add = (r: DOMRect) => {
-      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0)
-        out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+    // Where each document's top-left sits in the page's viewport: a frame's rects are relative to it.
+    const origin = new Map<Document, [number, number]>([[document, [0, 0]]]);
+    const add = (r: DOMRect, doc: Document) => {
+      const o = origin.get(doc);
+      if (!o || r.width <= 0 || r.height <= 0) return;
+      const x = r.left + o[0];
+      const y = r.top + o[1];
+      if (x + r.width > 0 && y + r.height > 0)
+        out.push({ x, y, w: r.width, h: r.height });
     };
-    for (const el of document.querySelectorAll(SELECTOR))
-      if (isSensitive(el)) add(el.getBoundingClientRect());
-    const range = document.createRange();
+    for (const f of frames) {
+      const base = origin.get(f.ownerDocument);
+      const doc = frameDoc(f);
+      if (!base || !doc) continue;
+      const r = f.getBoundingClientRect();
+      const { offsetWidth, offsetHeight } = f as HTMLElement;
+      // A scaled or rotated frame breaks the offset maths: cover it whole rather than guess where things are.
+      if (
+        Math.abs(r.width - offsetWidth) > 1 ||
+        Math.abs(r.height - offsetHeight) > 1
+      ) {
+        add(r, f.ownerDocument);
+        continue;
+      }
+      origin.set(doc, [
+        base[0] + r.left + f.clientLeft,
+        base[1] + r.top + f.clientTop,
+      ]);
+    }
+    for (const root of roots)
+      for (const el of root.querySelectorAll(SELECTOR))
+        if (isCovered(el)) add(el.getBoundingClientRect(), el.ownerDocument);
+    if (textBoxes.size > MAX_TEXT_BOXES) throw new Error("too much text");
+    for (const el of textBoxes) {
+      if (el.isConnected) add(el.getBoundingClientRect(), el.ownerDocument);
+      else textBoxes.delete(el);
+    }
     for (const t of cardText) {
       if (!t.isConnected) {
         cardText.delete(t);
         continue;
       }
+      const range = t.ownerDocument.createRange();
       range.selectNodeContents(t);
-      for (const r of range.getClientRects()) add(r);
+      for (const r of range.getClientRects()) add(r, t.ownerDocument);
     }
     return out;
   };
@@ -100,6 +207,15 @@ export function maskVideo(track: MediaStreamTrack) {
     ctx.fillStyle = "#6b7280";
     try {
       const now = performance.now();
+      if (
+        (dirty && now - lastLookup > minGap) ||
+        now - lastLookup > REDISCOVER_MS
+      ) {
+        dirty = false;
+        discover();
+        lastLookup = performance.now();
+        minGap = Math.max(REDISCOVER_MIN_MS, (lastLookup - now) * 10);
+      }
       trail = trail.filter((t) => now - t.at < TRAIL_MS);
       trail.push({ at: now, rects: currentRects() });
       // Layout px to video px; pinch zoom shows only the visual viewport.

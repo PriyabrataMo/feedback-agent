@@ -19,6 +19,7 @@ import {
   clearToken,
   readToken,
   seg,
+  visitorAddress,
   writeToken,
 } from "@/lib/server/session";
 
@@ -91,6 +92,7 @@ export async function demoSignIn(
   try {
     session = await call("/auth/demo", {
       method: "POST",
+      headers: await visitorAddress(),
       body: {
         email: text(form.get("email")),
         password: String(form.get("password") ?? ""),
@@ -263,4 +265,14 @@ export async function retryTicket(orgId: string, sessionId: string) {
       method: "POST",
     }),
   );
+}
+
+/** Admins and owners only (the API refuses anyone else). Removes the recording, replay, transcript and ticket log. */
+export async function deleteSession(orgId: string, sessionId: string) {
+  return attempt(async () => {
+    await authed(`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, {
+      method: "DELETE",
+    });
+    return null;
+  });
 }

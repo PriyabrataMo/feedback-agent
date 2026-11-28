@@ -359,6 +359,7 @@ EXPECTED_INDEXES: dict[str, dict[str, bool]] = {
         "org_ticket_status": False,
         "ticket_queue": False,
         "active_deadline": False,
+        "started_at": False,
     },
     "usage_counters": {"expires_ttl": False, "org_project": False},
     "audit_events": {"org_at": False, "org_project_at": False},

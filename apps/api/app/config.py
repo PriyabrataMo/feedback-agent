@@ -77,6 +77,15 @@ class Settings:
     delivery_worker_in_api: bool = True
     # Requests per minute one API token may make (app/ratelimit.py).
     api_token_rate_per_minute: int = 120
+    # How many sessions may start in any 24 hours (docs/tenancy.md, "Quotas and abuse limits"): one
+    # organisation's share, and the whole platform's, which is the spend ceiling for realtime AI. A session
+    # is capped at its project's length (600 s at most), so the worst case is this many sessions of that
+    # length. Each environment counts its own database. 0 stops new sessions.
+    org_daily_sessions: int = 200
+    platform_daily_sessions: int = 500
+    # Salt of the hash that stands in for a client address in the per-address session limit. It is the waitlist's
+    # salt (WAITLIST_IP_SALT) when one is set, so one secret salts both; without it DEV_STORAGE_SECRET does.
+    ip_hash_salt: str | None = field(default=None, repr=False)
 
     @property
     def demo_login_enabled(self) -> bool:
@@ -141,6 +150,9 @@ class Settings:
             api_token_rate_per_minute=max(
                 1, int(os.environ.get("API_TOKEN_RATE_PER_MINUTE") or 120)
             ),
+            org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
+            platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
+            ip_hash_salt=_opt("WAITLIST_IP_SALT"),
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"
             and not _is_production(environment),

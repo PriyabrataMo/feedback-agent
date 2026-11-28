@@ -1,14 +1,14 @@
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { cookie, sessionToken } from "@/lib/cookies";
 
 /**
  * The dashboard session. The API issues an opaque token at sign-in; this server keeps it in an httpOnly
- * cookie and attaches it to every API call, so the token never reaches browser JavaScript.
+ * cookie (named in lib/cookies.ts) and attaches it to every API call, so the token never reaches browser JavaScript.
+ * The cookie lasts as long as the API's session lifetime; the API is the authority and may end a session sooner.
  */
-export const SESSION_COOKIE = "sb_session";
-/** Matches the API's session lifetime; the API is the authority and may end a session sooner. */
 const SESSION_SECONDS = 60 * 60 * 24 * 7;
 
 /** A runtime setting: read per call, so one build serves every environment. Never falls back to localhost in production. */
@@ -37,29 +37,55 @@ export class PlatformError extends Error {
 }
 
 export async function readToken(): Promise<string | null> {
-  return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+  return sessionToken(await cookies());
 }
 
 export const sessionCookieOptions = () =>
   ({
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: cookie.secure,
     path: "/",
     maxAge: SESSION_SECONDS,
   }) as const;
 
+/** An expired copy of a session cookie. It repeats the attributes: a browser ignores a `__Host-` cookie without them. */
+export const expiredSessionCookie = () => ({
+  ...sessionCookieOptions(),
+  maxAge: 0,
+});
+
 /** Only callable from a Server Action or Route Handler. */
 export async function writeToken(token: string): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions());
+  const jar = await cookies();
+  jar.set(cookie.session, token, sessionCookieOptions());
+  if (cookie.legacy !== cookie.session)
+    jar.set(cookie.legacy, "", expiredSessionCookie());
 }
 
-/** Only callable from a Server Action or Route Handler. */
+/** Only callable from a Server Action or Route Handler. Clears the legacy name too, or it would keep the visitor signed in. */
 export async function clearToken(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const jar = await cookies();
+  for (const name of new Set([cookie.session, cookie.legacy])) {
+    jar.set(name, "", expiredSessionCookie());
+  }
 }
 
-type Call = { method?: string; body?: unknown; token?: string | null };
+/**
+ * The visitor's address, for a call whose API route limits by client address. Caddy sets `X-Forwarded-For` to the
+ * connecting address and replaces whatever the browser sent; without this the API sees only this server's.
+ */
+export async function visitorAddress(): Promise<Record<string, string>> {
+  const first = (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim();
+  return first ? { "x-forwarded-for": first } : {};
+}
+
+type Call = {
+  method?: string;
+  body?: unknown;
+  token?: string | null;
+  headers?: Record<string, string>;
+};
 
 /** The API answers `{error: {code, message}}`; the widget API's older `{error: "<code>"}` is read too. */
 const errorCode = (error: unknown): string => {
@@ -70,7 +96,10 @@ const errorCode = (error: unknown): string => {
 
 /** One API call. Throws PlatformError for any non-2xx answer; returns undefined for 204. */
 export async function call<T>(path: string, init: Call = {}): Promise<T> {
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    ...init.headers,
+  };
   if (init.token) headers.authorization = `Bearer ${init.token}`;
   if (init.body !== undefined) headers["content-type"] = "application/json";
   let res: Response;

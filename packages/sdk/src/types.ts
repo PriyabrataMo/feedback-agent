@@ -53,6 +53,8 @@ export type SessionOptions = {
   screen: MediaStream;
   mic: MediaStream;
   getContext: () => PageContext;
+  /** Hide all page text, not just fields: the replay's text nodes and the video boxes of text (data-mask-all-text). */
+  maskAllText?: boolean;
   /** SPA navigation feed from the loader (so session.js needn't bundle its own history patch). */
   subscribeNavigation?: (
     listener: (n: {

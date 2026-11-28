@@ -8,6 +8,7 @@ import {
   TicketStatus,
   duration,
 } from "@/components/app/bits";
+import { DeleteSession } from "@/components/app/delete-session";
 import { LocalTime } from "@/components/app/local-time";
 import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionPlayback } from "@/components/session-playback";
@@ -58,6 +59,9 @@ export function SessionView({
         }
       >
         <SessionStatus status={session.status} />
+        {atLeast(org.role, "admin") && (
+          <DeleteSession orgId={org.id} sessionId={session.id} />
+        )}
       </PageHeader>
 
       <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">

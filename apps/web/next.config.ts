@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  poweredByHeader: false,
   async headers() {
     return [
       {
@@ -17,6 +18,14 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          // No includeSubDomains here: this app also serves the apex marketing site, where it would bind every
+          // subdomain. The Caddyfile adds it for the dashboard and API hosts, which have none.
+          { key: "Strict-Transport-Security", value: "max-age=31536000" },
+          // Microphone and display capture are left alone: /demo records with the widget.
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), geolocation=(), payment=(), usb=()",
+          },
         ],
       },
       {

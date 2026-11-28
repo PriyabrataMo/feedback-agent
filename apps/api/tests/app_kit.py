@@ -23,6 +23,7 @@ to send requests to:
 Never call `Settings.from_env()` in a test: it loads apps/api/.env, which can hold live credentials.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -37,7 +38,8 @@ from tenancy_kit import NOW, ManualClock
 from app.config import Settings
 from app.db import Mongo
 from app.mail.sender import Email, EmailSender
-from app.realtime import ClientSession, RealtimeProvider
+from app.realtime import ClientSession, RealtimeCall, RealtimeProvider
+from app.realtime.calls import CallReaper
 from app.state import Clock, Services, Worker, install, open_services
 from app.storage import StorageProvider
 
@@ -56,6 +58,9 @@ class Presigned:
     url: str
     content_type: str | None  # what a PUT url was signed for; None for GET
     expires_in_sec: int
+    content_length: int | None = (
+        None  # the exact body length a PUT url was signed for; None for GET
+    )
 
 
 class SignatureMismatch(Exception):
@@ -63,22 +68,37 @@ class SignatureMismatch(Exception):
 
 
 class MemoryStorage(StorageProvider):
-    """Object storage in a dict. It blocks nothing, so it is safe under blockbuster."""
+    """
+    Object storage in a dict. It blocks nothing, so it is safe under blockbuster. It also keeps what was
+    asked of it: `gets` (whole-object reads) and `reads` (ranged reads), so a test can show that a
+    recording was streamed in ranges and never read whole. `piece` is how much a ranged read hands over
+    at a time; a test sets it small to see a range come back in several pieces.
+    """
 
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}  # key -> (body, content type)
         self.presigned: list[Presigned] = []
+        self.gets: list[str] = []
+        self.reads: list[tuple[str, int, int]] = []
+        self.piece = 256 * 1024
 
     def _sign(
-        self, method: Literal["PUT", "GET"], key: str, content_type: str | None, ttl: int
+        self,
+        method: Literal["PUT", "GET"],
+        key: str,
+        content_type: str | None,
+        ttl: int,
+        content_length: int | None = None,
     ) -> str:
         # The counter makes every url unique, so a test can tell a fresh url from a reused one.
         url = f"https://objects.test/{quote(key)}?method={method}&n={len(self.presigned)}"
-        self.presigned.append(Presigned(method, key, url, content_type, ttl))
+        self.presigned.append(Presigned(method, key, url, content_type, ttl, content_length))
         return url
 
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
-        return self._sign("PUT", key, content_type, expires_in_sec)
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
+        return self._sign("PUT", key, content_type, expires_in_sec, content_length)
 
     async def presign_get(self, key: str, *, expires_in_sec: int) -> str:
         return self._sign("GET", key, None, expires_in_sec)
@@ -90,10 +110,15 @@ class MemoryStorage(StorageProvider):
         raise SignatureMismatch(f"not a {method} url this store signed")
 
     async def browser_put(self, url: str, body: bytes, *, content_type: str) -> None:
-        """The browser's `PUT url` with a Content-Type header. A different type than was signed fails."""
+        """
+        The browser's `PUT url`. The browser sets Content-Length from the body, so a different type, or a
+        body of a different length than was signed, fails the way S3 fails it.
+        """
         signed = self._signed(url, "PUT")
         if content_type != signed.content_type:
             raise SignatureMismatch(f"signed for {signed.content_type!r}, sent {content_type!r}")
+        if len(body) != signed.content_length:
+            raise SignatureMismatch(f"signed for {signed.content_length} bytes, sent {len(body)}")
         self.objects[signed.key] = (body, content_type)
 
     async def browser_get(self, url: str) -> bytes:
@@ -104,11 +129,24 @@ class MemoryStorage(StorageProvider):
         self.objects[key] = (body, content_type)
 
     async def get_object(self, key: str) -> bytes | None:
+        self.gets.append(key)
         found = self.objects.get(key)
         return None if found is None else found[0]
 
+    # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
+    async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
+        return sorted(
+            (k, len(body)) for k, (body, _) in self.objects.items() if k.startswith(prefix)
+        )
+
     async def list(self, prefix: str) -> list[str]:
         return sorted(key for key in self.objects if key.startswith(prefix))
+
+    async def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:
+        self.reads.append((key, start, end))
+        body = self.objects[key][0]
+        for at in range(start, end + 1, self.piece):
+            yield body[at : min(at + self.piece, end + 1)]
 
     async def delete(self, key: str) -> None:
         self.objects.pop(key, None)
@@ -118,20 +156,54 @@ class MemoryStorage(StorageProvider):
 
 
 class ScriptedRealtime:
-    """Answers like the mock provider, records every call, and fails on request."""
+    """
+    Answers like the mock provider, records every call, and fails on request. `connect` plays the relay's
+    provider: it keeps the offers it was given, answers with a call id, and `hang_up` keeps the ids it ended.
+    """
 
     name = "scripted"
 
     def __init__(self) -> None:
         self.calls: list[str] = []  # the instructions each call was given
+        self.offers: list[str] = []  # the SDP offers `connect` accepted
+        self.hung_up: list[str] = []  # the call ids `hang_up` ended
+        self.call_id: str | None = (
+            "rtc_test"  # what `connect` reports; None plays a provider that gives none
+        )
         self._failures: list[BaseException] = []
+        self._connect_failures: list[BaseException] = []
+        self._hang_up_failures: list[BaseException] = []
 
-    def fail_next(self, error: BaseException | None = None, *, times: int = 1) -> None:
+    def fail_next(
+        self,
+        error: BaseException | None = None,
+        *,
+        times: int = 1,
+        on: Literal["create", "connect", "hang_up"] = "create",
+    ) -> None:
         """Make the next `times` calls raise `error`. The default message carries PROVIDER_LEAK."""
         failure = error or RuntimeError(f"provider refused the request ({PROVIDER_LEAK})")
-        self._failures.extend([failure] * times)
+        queue = {
+            "create": self._failures,
+            "connect": self._connect_failures,
+            "hang_up": self._hang_up_failures,
+        }[on]
+        queue.extend([failure] * times)
 
-    async def create_client_session(self, *, instructions: str) -> ClientSession:
+    async def connect(self, *, instructions: str, offer_sdp: str) -> RealtimeCall:
+        if self._connect_failures:
+            raise self._connect_failures.pop(0)
+        self.offers.append(offer_sdp)
+        return RealtimeCall(sdp="v=0 scripted answer", call_id=self.call_id)
+
+    async def hang_up(self, call_id: str) -> None:
+        if self._hang_up_failures:
+            raise self._hang_up_failures.pop(0)
+        self.hung_up.append(call_id)
+
+    async def create_client_session(
+        self, *, instructions: str, session_id: str = ""
+    ) -> ClientSession:
         self.calls.append(instructions)
         if self._failures:
             raise self._failures.pop(0)
@@ -261,6 +333,7 @@ def make_platform_app(services: Services) -> FastAPI:
     )
     app.state.settings = services.settings
     app.state.local_storage = services.storage
+    app.state.reaper = CallReaper(services.realtime, logging.getLogger("test"))
     app.state.ticket_http = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _request: httpx.Response(500))
     )

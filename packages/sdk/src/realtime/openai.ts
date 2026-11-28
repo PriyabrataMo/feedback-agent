@@ -4,7 +4,7 @@ import type { RealtimeConnector } from "./types";
 /** Waits for the agent's closing line to finish playing before honouring end_session. */
 const END_FALLBACK_MS = 6000;
 
-export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, initialFrame) => {
+export const connectOpenAI: RealtimeConnector = async (_session, mic, handlers, initialFrame, exchange) => {
   const pc = new RTCPeerConnection();
 
   const audioEl = new Audio();
@@ -67,13 +67,7 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
   try {
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    const res = await fetch(session.connectUrl, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" },
-      body: offer.sdp,
-    });
-    if (!res.ok) throw new Error(`realtime handshake failed: ${res.status}`);
-    await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+    await pc.setRemoteDescription({ type: "answer", sdp: await exchange(offer.sdp ?? "") });
     await opened;
   } catch (err) {
     channel.close();

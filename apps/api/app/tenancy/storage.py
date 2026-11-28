@@ -16,6 +16,7 @@ with plain string-prefix matching (S3) also returns `org_10/...`, which is the o
 """
 
 import re
+from collections.abc import AsyncIterator
 from typing import Final
 
 from ..db import ID_PATTERN, TenancyViolation
@@ -88,9 +89,14 @@ class TenantStorage:
 
     # --- the provider, behind the checks -----------------------------------------------------------
 
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
         return await self._provider.presign_put(
-            self.check_key(key), content_type=content_type, expires_in_sec=expires_in_sec
+            self.check_key(key),
+            content_type=content_type,
+            content_length=content_length,
+            expires_in_sec=expires_in_sec,
         )
 
     async def presign_get(self, key: str, *, expires_in_sec: int) -> str:
@@ -105,6 +111,16 @@ class TenantStorage:
     async def delete(self, key: str) -> None:
         await self._provider.delete(self.check_key(key))
 
+    def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:
+        return self._provider.read_range(self.check_key(key), start, end)
+
+    # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
+    async def list_sizes(self, prefix: str | None = None) -> list[tuple[str, int]]:
+        """Like `list`, with each object's size in bytes."""
+        checked = self.prefix if prefix is None else self.check_prefix(prefix)
+        found = await self._provider.list_sizes(checked)
+        return [(key, size) for key, size in found if key.startswith(checked)]
+
     async def list(self, prefix: str | None = None) -> list[str]:
         """Keys under `prefix`, default the whole scope. Anything the provider returns from outside is dropped."""
         checked = self.prefix if prefix is None else self.check_prefix(prefix)
@@ -118,8 +134,7 @@ class TenantStorage:
         """
         checked = self.prefix if prefix is None else self.check_prefix(prefix)
         keys = await self.list(checked)
-        for key in keys:
-            await self._provider.delete(key)
+        await self._provider.delete_many(keys)
         return len(keys)
 
 

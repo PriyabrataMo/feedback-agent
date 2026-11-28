@@ -140,6 +140,8 @@ const MESSAGES: Record<string, string> = {
   oauth_denied: "Sign-in was cancelled.",
   oauth_exchange: "Google did not complete the sign-in. Try again.",
   api_unreachable: "The Showbug API could not be reached. Try again shortly.",
+  storage_unavailable:
+    "The recordings could not be reached, so nothing was deleted. Try again shortly.",
 };
 
 export const messageFor = (code: string) =>

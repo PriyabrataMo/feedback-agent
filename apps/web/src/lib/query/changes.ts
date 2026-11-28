@@ -3,6 +3,7 @@ import {
   createInvite,
   createKey,
   createProject,
+  deleteSession,
   removeMember,
   renameOrg,
   resendInvite,
@@ -196,6 +197,13 @@ export const changes = {
       name: "retryTicket",
       work: () => retryTicket(o, s),
       invalidate: [Q.session(o, s).key, ["org", o, "sessions"]],
+    }),
+  /** The session's own read is left alone: it is gone, so refetching it would only answer 404. */
+  deleteSession: (o: string, s: string) =>
+    change({
+      name: "deleteSession",
+      work: () => deleteSession(o, s),
+      invalidate: [["org", o, "sessions"], audit(o)],
     }),
 
   // ---- integrations ----

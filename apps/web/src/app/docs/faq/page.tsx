@@ -40,8 +40,11 @@ export default function FaqPage() {
 
       <Section id="delete" title="Can we delete a session?">
         <p>
-          Not from the dashboard yet. Ask your Showbug contact to delete
-          specific sessions or all of a project’s data.
+          Yes. An admin or owner opens the session and chooses{" "}
+          <strong>Delete session</strong>. The recording, replay, transcript,
+          summary and ticket log are deleted for good. Tickets already created
+          in Linear or GitHub stay where they are. To delete all of a project’s
+          data, ask your Showbug contact.
         </p>
       </Section>
 

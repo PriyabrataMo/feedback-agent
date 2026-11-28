@@ -29,12 +29,21 @@ def no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-async def _body(request: Request) -> dict[str, Any]:
+async def capped_body(request: Request, limit: int) -> bytes:
+    """The body, read only as far as `limit`: a declared or a streamed excess is refused before it is held."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise DomainError("too_large", status=413)
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
-        if len(raw) > MAX_BODY_BYTES:
+        if len(raw) > limit:
             raise DomainError("too_large", status=413)
+    return bytes(raw)
+
+
+async def _body(request: Request) -> dict[str, Any]:
+    raw = await capped_body(request, MAX_BODY_BYTES)
     if not raw:
         return {}
     try:
@@ -108,6 +117,8 @@ IntegrationsRead = Annotated[OrgAccess, _needs("integrations:read", "viewer")]
 IntegrationsLookup = Annotated[OrgAccess, _needs("integrations:read", "admin")]
 IntegrationsWrite = Annotated[OrgAccess, _needs("integrations:write", "admin")]
 SessionsRead = Annotated[OrgAccess, _needs("sessions:read", "viewer")]
+# Erasing a recording is for signed-in admins and owners. No scope exists for it, so no API token can.
+SessionsDelete = Annotated[OrgAccess, _needs(None, "admin")]
 TokensAdmin = Annotated[OrgAccess, _needs(None, "admin")]
 
 

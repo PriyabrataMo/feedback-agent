@@ -4,14 +4,16 @@ import {
   OAUTH_COOKIE,
   appOrigin,
   exchangeCode,
+  oauthCookieOptions,
   type OAuthAttempt,
 } from "@/lib/server/google";
 import {
   PlatformError,
-  SESSION_COOKIE,
   call,
+  expiredSessionCookie,
   sessionCookieOptions,
 } from "@/lib/server/session";
+import { cookie } from "@/lib/cookies";
 import { safeNext, type User } from "@/lib/platform";
 
 function readAttempt(raw: string | undefined): OAuthAttempt | null {
@@ -46,7 +48,7 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const fail = (code: string) => {
     const response = NextResponse.redirect(`${origin}/login?error=${code}`);
-    response.cookies.delete({ name: OAUTH_COOKIE, path: "/api/auth/google" });
+    response.cookies.set(OAUTH_COOKIE, "", oauthCookieOptions(0));
     return response;
   };
 
@@ -72,7 +74,10 @@ export async function GET(request: NextRequest) {
   }
 
   const response = NextResponse.redirect(`${origin}${attempt.next}`);
-  response.cookies.delete({ name: OAUTH_COOKIE, path: "/api/auth/google" });
-  response.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions());
+  response.cookies.set(OAUTH_COOKIE, "", oauthCookieOptions(0));
+  response.cookies.set(cookie.session, session.token, sessionCookieOptions());
+  if (cookie.legacy !== cookie.session) {
+    response.cookies.set(cookie.legacy, "", expiredSessionCookie());
+  }
   return response;
 }

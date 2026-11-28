@@ -99,6 +99,12 @@ def check_limits_patch(value: object) -> dict[str, int]:
 # room for that and stop a script holding a session id from being a free upload endpoint.
 SESSION_MAX_EVENT_SEGMENTS: Final = 400
 SESSION_MAX_MEDIA_URLS: Final = 600
+# The same, in bytes. A 600 s session at the ceiling is about 55 MB of video and audio, and about 7 MB of
+# replay; a script holding a session id is otherwise a free file store. A media chunk is 5 s of recording
+# (about 0.4 MB), and its size is signed into the upload URL, so the limit holds for what S3 stores.
+SESSION_MAX_MEDIA_BYTES: Final = 100_000_000
+SESSION_MAX_EVENT_BYTES: Final = 64_000_000
+MEDIA_CHUNK_MAX_BYTES: Final = 4_000_000
 
 # --- Dashboard input --------------------------------------------------------------------------------
 

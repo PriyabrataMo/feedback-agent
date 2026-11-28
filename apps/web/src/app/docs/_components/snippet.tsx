@@ -29,7 +29,6 @@ async function Live({ kind }: { kind: Kind }) {
       <CodeBlock
         code={`script-src   ${origin}
 connect-src  ${api}
-             https://api.openai.com
              https://*.s3.ap-south-1.amazonaws.com
 style-src   'unsafe-inline'`}
       />
