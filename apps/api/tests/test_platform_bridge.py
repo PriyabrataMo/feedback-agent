@@ -181,3 +181,36 @@ async def test_the_resolver_remembers_an_answer_briefly(services: Services, worl
     assert (await keys.resolve("not a key")) is None
     assert await keys.origin_known(world.a.origin) is True
     assert await keys.origin_known("https://nobody.example") is False
+
+
+async def test_the_session_list_filters_by_status(client: httpx.AsyncClient, world: World) -> None:
+    project_id, key = await _project_with_key(client, world)
+    sdk = sdk_headers(key, origin=ORIGIN)
+    ids: dict[str, str] = {}
+    for name in ("recording", "ended", "abandoned", "cancelled"):
+        started = await client.post(
+            "/api/v1/sessions", json={"url": f"{ORIGIN}/{name}"}, headers=sdk
+        )
+        ids[name] = started.json()["sessionId"]
+    assert (
+        await client.post(f"/api/v1/sessions/{ids['ended']}/end", json={}, headers=sdk)
+    ).is_success
+    # Only a sweeper, or the widget cancelling, leaves these two; written as it would.
+    for name in ("abandoned", "cancelled"):
+        await world.raw["sessions"].update_one({"_id": ids[name]}, {"$set": {"status": name}})
+
+    org = f"/api/v1/orgs/{world.a.org_id}/sessions"
+    token = bearer(world.a.token)
+
+    async def listed(status: str | None) -> set[str]:
+        response = await client.get(org, params={"status": status} if status else {}, headers=token)
+        return {s["id"] for s in response.json()["sessions"] if s["projectId"] == project_id}
+
+    assert await listed(None) == set(ids.values())
+    assert await listed("active") == {ids["recording"]}
+    assert await listed("ended") == {ids["ended"]}
+    # A cancelled session reads as abandoned, in the filter and in the row.
+    assert await listed("abandoned") == {ids["abandoned"], ids["cancelled"]}
+    rows = (await client.get(org, params={"status": "abandoned"}, headers=token)).json()["sessions"]
+    assert {row["status"] for row in rows} == {"abandoned"}
+    assert_error(await client.get(org, params={"status": "bogus"}, headers=token), 422, "invalid")

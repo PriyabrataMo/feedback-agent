@@ -1,5 +1,6 @@
 "use client";
 
+import { useOptimistic, useTransition } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ExternalLink, X } from "lucide-react";
 import { PrefetchLink } from "@/components/app/prefetch-link";
@@ -38,16 +39,25 @@ export function SessionFilters({
   projects: { id: string; name: string }[];
 }) {
   const pathname = usePathname();
-  const params = useSearchParams();
+  const [pending, start] = useTransition();
+  // A project's sessions come from the server, so for a moment `useSearchParams` still holds the old
+  // filters. The controls show the choice at once, and drop back to the router's value once it has caught up.
+  const [shown, show] = useOptimistic(useSearchParams().toString());
+  const params = new URLSearchParams(shown);
   const q = params.get("q");
 
   // The filters are the URL, and the page reads it from here: changing it needs no trip to the server.
+  // The next URL starts from the address bar, not from `params`: a change still loading is already in it,
+  // and starting from the router's older value would undo it.
   function set(key: string, value: string) {
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(window.location.search);
     if (value) next.set(key, value);
     else next.delete(key);
     const qs = next.toString();
-    window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
+    start(() => {
+      show(qs);
+      window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
+    });
   }
 
   const select = (
@@ -89,6 +99,9 @@ export function SessionFilters({
           <X aria-hidden="true" />
           Clear “{q}”
         </Button>
+      )}
+      {pending && (
+        <p className="pb-2 text-sm text-muted-foreground">Updating…</p>
       )}
     </div>
   );
@@ -187,7 +200,8 @@ export function SessionsTable({
                     <ExternalLink aria-hidden="true" className="size-3.5" />
                     <span className="sr-only">(opens in a new tab)</span>
                   </a>
-                ) : s.status === "active" ? (
+                ) : s.status === "active" || s.ticketStatus === "skipped" ? (
+                  // Nothing to show: still recording, or the project has no tracker to send to.
                   <span className="text-muted-foreground">—</span>
                 ) : (
                   <TicketStatus status={s.ticketStatus} />
