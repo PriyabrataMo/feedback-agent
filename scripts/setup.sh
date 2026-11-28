@@ -12,8 +12,8 @@
 #   2. Dependencies. `bun install` at the repo root and `uv sync --locked` in apps/api. With --locked
 #      uv stops with an error instead of rewriting uv.lock when it is out of date.
 #   3. Env files. apps/api/.env and apps/web/.env.local are created from their .env.example ONLY when
-#      they do not exist (mode 600). In a new file SECRETS_KEY (API) and WAITLIST_IP_SALT (web) get a
-#      random value. A file that already exists is never modified: the script reports which keys the
+#      they do not exist (mode 600). In a new apps/api/.env SECRETS_KEY gets a random value. A file
+#      that already exists is never modified: the script reports which keys the
 #      template documents that the file does not mention, and which are still empty. It prints key
 #      names, never values.
 #   4. MongoDB. `scripts/dev-mongo.sh start`: a one-node replica set on 127.0.0.1:27017. Like
@@ -493,8 +493,6 @@ env_blank_names() {
 key_hint() {
   case "$1:$2" in
     api:OPENAI_API_KEY) printf 'the voice agent runs as a mock until it is set' ;;
-    web:MONGODB_URI) printf 'the waitlist form cannot save sign-ups until it is set' ;;
-    web:WAITLIST_IP_SALT) printf 'required when NODE_ENV=production' ;;
   esac
 }
 
@@ -543,11 +541,11 @@ fill_key() {
   }
 }
 
-# Create an env file from its template, with a generated value for one key. Runs in a subshell with
-# umask 077. Never replaces an existing file. Prints nothing but its own messages; the value stays
-# in a variable and in the environment of one awk process.
+# Create an env file from its template, with a generated value for one key when KEY is given. Runs in
+# a subshell with umask 077. Never replaces an existing file. Prints nothing but its own messages; the
+# value stays in a variable and in the environment of one awk process.
 create_env_file() {
-  local target="$1" example="$2" key="$3" kind="$4"
+  local target="$1" example="$2" key="${3:-}" kind="${4:-}"
   (
     umask 077
     dir="$(dirname "$target")"
@@ -555,18 +553,22 @@ create_env_file() {
       echo "directory $dir does not exist"
       exit 1
     }
-    FILL_VALUE="$(gen_secret "$kind")" || {
-      echo "openssl could not generate a value for $key"
-      exit 1
-    }
-    export FILL_VALUE
+    if [ -n "$key" ]; then
+      FILL_VALUE="$(gen_secret "$kind")" || {
+        echo "openssl could not generate a value for $key"
+        exit 1
+      }
+      export FILL_VALUE
+    fi
     tmp="$(mktemp "$dir/.env-new.XXXXXX")" || exit 1
     trap 'rm -f "$tmp"' EXIT
     cat "$example" >"$tmp" || exit 1
-    fill_key "$tmp" "$key" || {
-      echo "could not set $key in the new file"
-      exit 1
-    }
+    if [ -n "$key" ]; then
+      fill_key "$tmp" "$key" || {
+        echo "could not set $key in the new file"
+        exit 1
+      }
+    fi
     chmod 600 "$tmp"
     if [ -e "$target" ] || [ -L "$target" ]; then
       echo "$target appeared while this ran: left alone"
@@ -620,7 +622,7 @@ report_env() {
 
 # $1 api|web  $2 target  $3 template  $4 key generated in a new file  $5 how
 env_step() {
-  local which="$1" target="$2" example="$3" genkey="$4" kind="$5" t e mode msg rc
+  local which="$1" target="$2" example="$3" genkey="${4:-}" kind="${5:-}" t e mode msg rc
   t="$(rel "$target")"
   e="$(rel "$example")"
 
@@ -644,12 +646,12 @@ env_step() {
   fi
   case "$MODE" in
     check) todo "$t does not exist: setup creates it from $e" ;;
-    dry) would "create $t from $e (mode 600), with a generated $genkey" ;;
+    dry) would "create $t from $e (mode 600)${genkey:+, with a generated $genkey}" ;;
     run)
       rc=0
       msg="$(create_env_file "$target" "$example" "$genkey" "$kind" 2>&1)" || rc=$?
       if [ "$rc" = 0 ]; then
-        ok "created $t from $e (mode 600), with a generated $genkey"
+        ok "created $t from $e (mode 600)${genkey:+, with a generated $genkey}"
         report_env "$which" "$target" "$example" blank-only
       elif [ "$rc" = 3 ]; then
         warn "$msg"
@@ -663,7 +665,7 @@ env_step() {
 step_env() {
   section "Env files"
   env_step api "$API_ENV_FILE" "$API_ENV_EXAMPLE" SECRETS_KEY fernet
-  env_step web "$WEB_ENV_FILE" "$WEB_ENV_EXAMPLE" WAITLIST_IP_SALT hex
+  env_step web "$WEB_ENV_FILE" "$WEB_ENV_EXAMPLE"
   if [ "$MODE" != run ] && absent "$API_ENV_FILE"; then
     info "(a new apps/api/.env has no OPENAI_API_KEY: the voice agent runs as a mock until you add one)"
   fi

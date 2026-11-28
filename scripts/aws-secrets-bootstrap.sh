@@ -11,10 +11,13 @@ unset AWS_DEFAULT_PROFILE
 umask 077; TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
 # Every name exists in every secret; an empty value means "not set" (the deploy skips it).
-API_KEYS="MONGODB_URI SECRETS_KEY SECRETS_KEY_PREVIOUS OPENAI_API_KEY DEV_STORAGE_SECRET DEMO_LOGIN_EMAIL DEMO_LOGIN_PASSWORD_HASH GOOGLE_CLIENT_ID DASHBOARD_BASE_URL LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET GITHUB_APP_ID GITHUB_APP_SLUG GITHUB_APP_PRIVATE_KEY GITHUB_APP_CLIENT_ID GITHUB_APP_CLIENT_SECRET GITHUB_APP_WEBHOOK_SECRET WORKER_CONCURRENCY"
+API_KEYS="MONGODB_URI SECRETS_KEY SECRETS_KEY_PREVIOUS OPENAI_API_KEY DEV_STORAGE_SECRET DEMO_LOGIN_EMAIL DEMO_LOGIN_PASSWORD_HASH GOOGLE_CLIENT_ID DASHBOARD_BASE_URL LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET GITHUB_APP_ID GITHUB_APP_SLUG GITHUB_APP_PRIVATE_KEY GITHUB_APP_CLIENT_ID GITHUB_APP_CLIENT_SECRET GITHUB_APP_WEBHOOK_SECRET WORKER_CONCURRENCY EMAIL_PROVIDER EMAIL_FROM EMAIL_REPLY_TO WAITLIST_IP_SALT WAITLIST_DB WAITLIST_ALLOWED_ORIGINS"
 # LINEAR_API_KEY, LINEAR_TEAM_ID and TICKET_WEBHOOK_* are no longer added. Values already in a secret stay until
 # `python -m app.cli import-env-destination <org> <project>` has moved them to a project (docs/integrations.md).
-WEB_KEYS="MONGODB_URI WAITLIST_IP_SALT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET APP_URL"
+# The web holds no database credentials: the landing page's waitlist form posts to the API (docs/deploy.md, "Waitlist").
+# MONGODB_URI and WAITLIST_IP_SALT in an existing web secret are left alone (a value is never removed here): delete them
+# once the API serves the waitlist. WAITLIST_DB and WAITLIST_ALLOWED_ORIGINS stay empty to take the deploy's per-env default.
+WEB_KEYS="GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET APP_URL"
 
 sm() { aws secretsmanager "$@"; }
 exists() { sm describe-secret --secret-id "$1" >/dev/null 2>&1; }
@@ -41,8 +44,10 @@ for env in dev preprod prod; do
     RANDOM_HEX=$(openssl rand -hex 32) FERNET=$(openssl rand -base64 32 | tr '+/' '-_') \
     jq --arg kind "$kind" '
       reduce (env.KEYS | split(" "))[] as $k (.; .[$k] //= "")
-      | if $kind == "web" and .WAITLIST_IP_SALT == "" then .WAITLIST_IP_SALT = env.RANDOM_HEX else . end
+      | if $kind == "api" and .WAITLIST_IP_SALT == "" then .WAITLIST_IP_SALT = env.RANDOM_HEX else . end
       | if $kind == "api" and .DEV_STORAGE_SECRET == "" then .DEV_STORAGE_SECRET = env.RANDOM_HEX else . end
+      | if $kind == "api" and .EMAIL_PROVIDER == "" then .EMAIL_PROVIDER = "ses" else . end
+      | if $kind == "api" and .EMAIL_FROM == "" then .EMAIL_FROM = "Showbug <noreply@showbugai.com>" else . end
       | if $kind == "api" and .SECRETS_KEY == "" then .SECRETS_KEY = env.FERNET else . end' "$TMP/cur.json" > "$TMP/new.json"
     save "$id"
   done

@@ -42,7 +42,7 @@ WEB_ENV_DEFAULT = ROOT / "apps" / "web" / ".env.local"
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
-WEB_DB_DEFAULT = "showbug"  # the waitlist's database (apps/web/src/lib/mongo.ts)
+WEB_DB_DEFAULT = "showbug"  # the production waitlist's database (app/state.py WAITLIST_DATABASE)
 DEV_STORAGE_DEFAULTS = (
     "dev-only-secret",
     "change-me",
@@ -252,6 +252,53 @@ def check_api(report: Report, prod: bool, settings: object | None, env: Env) -> 
     db_name_findings(db, prod, found)
     report.emit(scope, "MONGODB_DB", found, "not the waitlist database")
 
+    # --- Waitlist (POST /api/v1/waitlist). Without a database and a salt the route answers 503, so
+    # every sign-up on the landing page is lost.
+    wl_db = setting(settings, "waitlist_db", env.get("WAITLIST_DB"))
+    found = Findings()
+    if not wl_db:
+        if prod_like or prod:
+            found.fail("not set: the waitlist route answers 503 until it is (the deploy sets it)")
+        ok = "not set: development uses showbug_waitlist_dev"
+    else:
+        ok = "set, not the tenant database"
+        if str(wl_db).strip().lower() == db.lower():
+            found.fail("is the same database as MONGODB_DB: the waitlist needs one of its own")
+    report.emit(scope, "WAITLIST_DB", found, ok)
+
+    salt = setting(settings, "waitlist_ip_salt", env.get("WAITLIST_IP_SALT"))
+    found = Findings()
+    if not salt:
+        if prod_like or prod:
+            found.fail("not set: the waitlist route answers 503 until it is")
+        ok = "not set: development falls back to a fixed salt"
+    else:
+        ok = "set"
+        if padded(str(salt)):
+            found.warn("has surrounding whitespace or quotes")
+        if (prod_like or prod) and len(str(salt).strip()) < 16:
+            found.warn(
+                "is shorter than 16 characters: use a long random value (openssl rand -hex 32)"
+            )
+    report.emit(scope, "WAITLIST_IP_SALT", found, ok)
+
+    origins = setting(
+        settings,
+        "waitlist_allowed_origins",
+        tuple(
+            p.strip() for p in (env.get("WAITLIST_ALLOWED_ORIGINS") or "").split(",") if p.strip()
+        ),
+    )
+    found = Findings()
+    if not origins:
+        if prod_like or prod:
+            found.warn(
+                "not set: no web page may call the waitlist route from a browser (the deploy sets it)"
+            )
+    elif any(not is_http_url(str(origin)) for origin in origins):
+        found.warn("has an entry that is not an http(s) origin: it matches nothing")
+    report.emit(scope, "WAITLIST_ALLOWED_ORIGINS", found, "set")
+
     # --- Encryption keys
     key = setting(settings, "secrets_key", env.get("SECRETS_KEY"))
     found = Findings()
@@ -435,71 +482,37 @@ def check_api(report: Report, prod: bool, settings: object | None, env: Env) -> 
 
 
 # ---------------------------------------------------------------------------------------------
-# Web checks (apps/web: the waitlist form; the demo and dashboard routes 404 on Vercel)
+# Web checks (apps/web holds no database credentials: the waitlist form posts to the API)
 
 
-def check_web(
-    report: Report, prod: bool, web: Env, api_uri: str | None, api_db: str | None
-) -> None:
+def check_web(report: Report, prod: bool, web: Env) -> None:
     scope = "web"
 
-    uri = web.get("MONGODB_URI")
-    found = Findings()
-    if not uri:
-        note = "not set: every waitlist signup would fail"
-        (found.fail if prod else found.warn)(note)
-    else:
-        mongo_uri_findings(uri, prod, found)
-        if prod and api_uri and uri.strip() == api_uri.strip():
+    # The Mongo URL left the web app when the waitlist moved to the API (docs/deploy.md, "Waitlist").
+    for name in ("MONGODB_URI", "MONGODB_DB", "WAITLIST_IP_SALT"):
+        if web.get(name) or web.declared_empty(name):
+            found = Findings()
             found.warn(
-                "is the same connection string as the API's: give the web app its own least-privilege user (infra/mongo)"
+                "is set but nothing in the web app reads it now: remove it (the API stores the waitlist)"
             )
-    report.emit(
-        scope, "MONGODB_URI", found, "set, well formed" + (", not localhost" if prod else "")
-    )
+            report.emit(scope, name, found, "")
 
-    db = web.get("MONGODB_DB")
-    found = Findings()
-    if web.declared_empty("MONGODB_DB"):
-        found.fail(
-            'is set but empty: the code only falls back to "showbug" when it is unset. Remove the line'
-        )
-    elif db and db != WEB_DB_DEFAULT:
-        found.warn(
-            'is not "showbug": infra/mongo/create-users.js only lets the waitlist user into "showbug"'
-        )
-    if db and api_db and db == api_db:
-        found.fail("is the same database as the API's")
-    report.emit(scope, "MONGODB_DB", found, 'unset (uses "showbug") or "showbug"')
-
-    salt = web.get("WAITLIST_IP_SALT")
-    found = Findings()
-    if not salt:
-        if prod:
-            found.fail("not set: the waitlist route throws when NODE_ENV is production")
-        ok = "not set: development falls back to a fixed salt"
-    else:
-        ok = "set"
-        if salt.strip() == "replace-with-a-long-random-value":
-            found.fail("is still the placeholder from the old .env.example")
-        elif len(salt.strip()) < 16:
-            found.warn(
-                "is shorter than 16 characters: use a long random value (openssl rand -hex 32)"
-            )
-        if padded(salt):
-            found.warn("has surrounding whitespace or quotes")
-    report.emit(scope, "WAITLIST_IP_SALT", found, ok)
-
-    api_url = web.get("NEXT_PUBLIC_API_URL")
-    if api_url:
+    urls = {name: web.get(name) for name in ("PUBLIC_API_URL", "NEXT_PUBLIC_API_URL")}
+    if prod or any(urls.values()):
         found = Findings()
-        if not is_http_url(api_url):
-            found.warn("is not an http(s) URL")
+        for name, value in urls.items():
+            if value and not is_http_url(value):
+                found.warn(f"{name} is not an http(s) URL")
+        if prod and not any(urls.values()):
+            found.fail(
+                "not set (nor PUBLIC_API_URL): a production build fails without it, and the "
+                "waitlist form posts to it"
+            )
         report.emit(
             scope,
             "NEXT_PUBLIC_API_URL",
             found,
-            "an http(s) URL (only the local demo and dashboard use it)",
+            "an http(s) URL (the waitlist form, the demo and the dashboard use it)",
         )
 
 
@@ -656,11 +669,8 @@ def main() -> int:
         if settings is None
         else (getattr(settings, "mongodb_uri", None) or None)
     )
-    api_db = (
-        getattr(settings, "mongodb_db", None) if settings is not None else api_env.get("MONGODB_DB")
-    )
     if web_env is not None:
-        check_web(report, prod, web_env, api_uri, api_db)
+        check_web(report, prod, web_env)
     elif not (args.web_env_file and web_values is None):
         report.add(
             WARN,
@@ -674,9 +684,6 @@ def main() -> int:
             connect_check(report, "api", str(api_uri), needs_replica_set=True)
         else:
             report.add(WARN, "api", "connect", "skipped: no MONGODB_URI")
-        web_uri = web_env.get("MONGODB_URI") if web_env is not None else None
-        if web_uri:
-            connect_check(report, "web", web_uri, needs_replica_set=False)
 
     color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     paint = {PASS: "32", WARN: "33", FAIL: "31"}
