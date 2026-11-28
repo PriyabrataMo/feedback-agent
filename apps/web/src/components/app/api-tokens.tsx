@@ -26,6 +26,7 @@ import { ConfirmButton, selectClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
+import { Form } from "./until-hydrated";
 
 const EXPIRY_DAYS = [7, 30, 90, 180, 365];
 const DEFAULT_DAYS = 30;
@@ -210,7 +211,7 @@ export function NewTokenForm({
           onDone={() => setCreated(null)}
         />
       )}
-      <form onSubmit={submit} className="space-y-5">
+      <Form onSubmit={submit} className="space-y-5">
         <div className="flex flex-wrap items-start gap-4">
           <div className="max-w-md min-w-64 flex-1 space-y-1.5">
             <Label htmlFor="token-name">Name</Label>
@@ -329,7 +330,7 @@ export function NewTokenForm({
           <Plus aria-hidden="true" />
           {pending ? "Creating…" : "Create token"}
         </Button>
-      </form>
+      </Form>
     </div>
   );
 }

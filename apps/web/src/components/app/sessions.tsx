@@ -9,44 +9,48 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import type { Session } from "@/lib/platform";
+import { RANGES, STATUSES } from "@/lib/sessions-filter";
 import { SessionStatus, TicketStatus, duration } from "./bits";
 import { selectClass } from "./confirm";
 import { LocalTime } from "./local-time";
-import { time, useSort } from "./sort";
+import { SortHead } from "./sort";
+import { useHydrated } from "./until-hydrated";
 
+const STATUS_LABEL = {
+  active: "Recording",
+  ended: "Ended",
+  abandoned: "Abandoned",
+} as const;
 const STATUS = [
   ["", "Any status"],
-  ["active", "Recording"],
-  ["ended", "Ended"],
-  ["abandoned", "Abandoned"],
+  ...STATUSES.map((value) => [value, STATUS_LABEL[value]] as const),
 ] as const;
 
+const RANGE_LABEL = {
+  "1": "Last 24 hours",
+  "7": "Last 7 days",
+  "30": "Last 30 days",
+} as const;
 const RANGE = [
   ["", "Any time"],
-  ["1", "Last 24 hours"],
-  ["7", "Last 7 days"],
-  ["30", "Last 30 days"],
+  ...RANGES.map((value) => [value, RANGE_LABEL[value]] as const),
 ] as const;
 
-/** Project, status and date filters. Each change rewrites the query string. */
-export function SessionFilters({
-  projects,
-}: {
-  projects: { id: string; name: string }[];
-}) {
+/**
+ * The list's filters and order are the URL. Every list change needs the API, so for a moment `useSearchParams`
+ * still holds the old ones: `params` is what the controls show (the choice at once, then the router's value once
+ * it has caught up), and `pending` says a change is on its way.
+ */
+export function useSessionParams() {
   const pathname = usePathname();
   const [pending, start] = useTransition();
-  // A project's sessions come from the server, so for a moment `useSearchParams` still holds the old
-  // filters. The controls show the choice at once, and drop back to the router's value once it has caught up.
   const [shown, show] = useOptimistic(useSearchParams().toString());
-  const params = new URLSearchParams(shown);
-  const q = params.get("q");
 
-  // The filters are the URL, and the page reads it from here: changing it needs no trip to the server.
   // The next URL starts from the address bar, not from `params`: a change still loading is already in it,
   // and starting from the router's older value would undo it.
   function set(key: string, value: string) {
@@ -59,6 +63,20 @@ export function SessionFilters({
       window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
     });
   }
+  return { params: new URLSearchParams(shown), set, pending };
+}
+
+/** Project, status and date filters. Each change rewrites the query string. */
+export function SessionFilters({
+  projects,
+  nav: { params, set, pending },
+}: {
+  projects: { id: string; name: string }[];
+  nav: ReturnType<typeof useSessionParams>;
+}) {
+  // Chosen before React attaches, a value would be dropped: the controls wait for it.
+  const ready = useHydrated();
+  const q = params.get("q");
 
   const select = (
     id: string,
@@ -74,6 +92,7 @@ export function SessionFilters({
         id={id}
         className={`${selectClass} min-w-44`}
         value={params.get(key) ?? ""}
+        disabled={!ready}
         onChange={(event) => set(key, event.target.value)}
       >
         {options.map(([value, text]) => (
@@ -95,7 +114,11 @@ export function SessionFilters({
       {select("filter-status", "Status", "status", STATUS)}
       {select("filter-range", "Created", "range", RANGE)}
       {q && (
-        <Button variant="outline" onClick={() => set("q", "")}>
+        <Button
+          variant="outline"
+          disabled={!ready}
+          onClick={() => set("q", "")}
+        >
           <X aria-hidden="true" />
           Clear “{q}”
         </Button>
@@ -116,30 +139,24 @@ const path = (url: string) => {
   }
 };
 
+/**
+ * The rows are in the order the API sent them, which is the only order a list that is read a page at a time can
+ * have: Created, newest first or oldest first, is the one column that sorts.
+ */
 export function SessionsTable({
   orgId,
   sessions,
   projectNames,
+  order,
+  onOrder,
 }: {
   orgId: string;
   sessions: Session[];
   projectNames: Record<string, string>;
+  order: "asc" | "desc";
+  onOrder: (order: "asc" | "desc") => void;
 }) {
-  const span = (s: Session) =>
-    s.endedAt ? time(s.endedAt) - time(s.startedAt) : -1;
-  const { sorted, head } = useSort(
-    sessions,
-    {
-      status: (s) => s.status,
-      summary: (s) => s.summary || s.url,
-      project: (s) => projectNames[s.projectId] ?? s.projectId,
-      reporter: (s) => s.endUser?.userId ?? "",
-      duration: span,
-      created: (s) => time(s.startedAt),
-      ticket: (s) => s.ticketStatus ?? "",
-    },
-    { key: "created", desc: true },
-  );
+  const ready = useHydrated();
   const base = `/dashboard/${orgId}/sessions`;
 
   return (
@@ -147,17 +164,22 @@ export function SessionsTable({
       <Table>
         <TableHeader>
           <TableRow>
-            {head("status", "Status", "w-32")}
-            {head("summary", "Report")}
-            {head("project", "Project")}
-            {head("reporter", "Reporter")}
-            {head("duration", "Duration")}
-            {head("created", "Created")}
-            {head("ticket", "Ticket")}
+            <TableHead className="w-32">Status</TableHead>
+            <TableHead>Report</TableHead>
+            <TableHead>Project</TableHead>
+            <TableHead>Reporter</TableHead>
+            <TableHead>Duration</TableHead>
+            <SortHead
+              label="Created"
+              direction={order === "asc" ? "ascending" : "descending"}
+              onSort={() => onOrder(order === "asc" ? "desc" : "asc")}
+              disabled={!ready}
+            />
+            <TableHead>Ticket</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sorted.map((s) => (
+          {sessions.map((s) => (
             <TableRow key={s.id}>
               <TableCell>
                 <SessionStatus status={s.status} />

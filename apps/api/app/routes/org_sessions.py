@@ -6,7 +6,8 @@ of another organisation is a 404, the same as one that does not exist.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -15,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from .. import api_docs as docs
 from .. import pagination
 from ..api_models import SessionDetail, Sessions, TicketRetry
+from ..db import Contains, Unavailable
 from ..http import parse_json
 from ..integrations.manage import retry_session
 from ..sessions import Session
@@ -154,6 +156,26 @@ def _parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["in
     return start, end
 
 
+# "How many match" counts this far, then says "at least". It keeps the count cheap however large the list is.
+COUNT_CAP = 1000
+# A count that takes longer (a rare search over a huge range scans all of it) is left out: the rows matter more.
+COUNT_SECONDS = 3
+# What a search looks at in each session: its page, its summary, who reported it and its own id.
+SEARCH_FIELDS = ("url", "summary", "end_user.userId", "_id")
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+async def _within(seconds: float, read: Awaitable[int]) -> int | None:
+    """`read`'s answer, or None if it takes longer than `seconds` or the database refuses it."""
+    try:
+        return await asyncio.wait_for(read, seconds)
+    except (TimeoutError, Unavailable):
+        return None
+
+
 @router.get(
     "",
     **docs.op(
@@ -161,8 +183,10 @@ def _parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["in
         "List recorded sessions",
         tag=docs.SESSIONS,
         ok=Sessions,
-        description="Newest first, across the organisation's projects or one project. Each session "
-        "carries its transcript, summary, reproduction steps and ticket status.",
+        description="Newest first (`order=asc` for oldest first), across the organisation's projects or "
+        "one project, narrowed by status, start time and a text search. Page with `limit` and `cursor`. "
+        "The first page also says how many sessions match, counted up to 1,000. Each session carries its "
+        "transcript, summary, reproduction steps and ticket status.",
     ),
 )
 async def list_sessions(
@@ -175,6 +199,29 @@ async def list_sessions(
         Literal["active", "ended", "abandoned"] | None,
         Query(description="Only sessions in this state."),
     ] = None,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Only sessions whose page address, summary, reporter id or session id contains "
+            "this text, ignoring case.",
+        ),
+    ] = None,
+    started_from: Annotated[
+        datetime | None,
+        Query(
+            alias="from",
+            description="Only sessions started at or after this time (ISO 8601; no offset means UTC).",
+        ),
+    ] = None,
+    started_to: Annotated[
+        datetime | None,
+        Query(alias="to", description="Only sessions started before this time (ISO 8601)."),
+    ] = None,
+    order: Annotated[
+        Literal["asc", "desc"],
+        Query(description="`desc` is newest first (the default), `asc` oldest first."),
+    ] = "desc",
 ) -> dict[str, Any]:
     if project is not None:
         if project not in project_ids:
@@ -184,17 +231,38 @@ async def list_sessions(
     if status is not None:
         # A cancelled session reads as abandoned (tenancy/recordings.py).
         filter_["status"] = {"$in": ["abandoned", "cancelled"]} if status == "abandoned" else status
-    rows = (
-        await services.mongo.org(access.scope)
-        .coll("sessions")
-        .find(
-            {**filter_, **pagination.after_filter("started_at", page)},
-            limit=page.limit + 1,
-            sort=[("started_at", -1), ("_id", -1)],
+    if started_from is not None or started_to is not None:
+        filter_["started_at"] = {
+            **({"$gte": _utc(started_from)} if started_from is not None else {}),
+            **({"$lt": _utc(started_to)} if started_to is not None else {}),
+        }
+    text = "".join(c for c in q or "" if c.isprintable()).strip()
+    contains = Contains(text, SEARCH_FIELDS) if text else None
+    newest = order == "desc"
+    way = -1 if newest else 1
+    sessions = services.mongo.org(access.scope).coll("sessions")
+    # The count belongs to the query, not to a page of it: only the first page asks, alongside the rows.
+    counting = (
+        asyncio.create_task(
+            _within(COUNT_SECONDS, sessions.count(filter_, limit=COUNT_CAP, contains=contains))
         )
+        if page.after is None
+        else None
     )
+    rows = await sessions.find(
+        {**filter_, **pagination.after_filter("started_at", page, newest_first=newest)},
+        limit=page.limit + 1,
+        sort=[("started_at", way), ("_id", way)],
+        contains=contains,
+    )
+    total = await counting if counting is not None else None
     rows, cursor = pagination.window(rows, page, "started_at")
-    return {"sessions": [session_of(row).to_api() for row in rows], "nextCursor": cursor}
+    return {
+        "sessions": [session_of(row).to_api() for row in rows],
+        "nextCursor": cursor,
+        "total": total,
+        "totalCapped": None if total is None else total >= COUNT_CAP,
+    }
 
 
 @router.get(

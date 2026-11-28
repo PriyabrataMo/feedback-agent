@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { HydrationBoundary, dehydrate, hashKey } from "@tanstack/react-query";
 import { makeQueryClient } from "@/lib/query/client";
-import type { Query } from "@/lib/query/queries";
+import { pageUrl, type Paged, type Query } from "@/lib/query/queries";
 import { call, readToken } from "./session";
 
 /** One QueryClient per request, so a layout and a page that want the same answer ask the API once. */
@@ -32,11 +32,21 @@ export async function Hydrate({
   const mine = new Set<string>();
   for (const q of queries) {
     mine.add(hashKey(q.key));
-    void client.prefetchQuery({
-      queryKey: q.key,
-      staleTime: q.staleTime,
-      queryFn: () => call(q.path, { token }),
-    });
+    // A paged read is prefetched as one, so the browser finds the same shape under the key: its first page.
+    void (q.paged
+      ? client.prefetchInfiniteQuery({
+          queryKey: q.key,
+          staleTime: q.staleTime,
+          initialPageParam: "",
+          queryFn: ({ pageParam }) =>
+            call<Paged>(pageUrl(q.path, pageParam), { token }),
+          getNextPageParam: (last: Paged) => last.nextCursor ?? undefined,
+        })
+      : client.prefetchQuery({
+          queryKey: q.key,
+          staleTime: q.staleTime,
+          queryFn: () => call(q.path, { token }),
+        }));
   }
   return (
     <HydrationBoundary

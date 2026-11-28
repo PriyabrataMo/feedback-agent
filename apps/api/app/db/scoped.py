@@ -71,6 +71,14 @@ class WriteResult:
     upserted_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Contains:
+    """A list's search box: rows where any of `fields` contains `text`, ignoring case (guards.contains_clause)."""
+
+    text: str
+    fields: tuple[str, ...]
+
+
 def check_id(value: object, what: str) -> str:
     """Scope ids come from verified principals, but an id that is not a plain safe string is still refused."""
     if not isinstance(value, str) or not ID_RE.fullmatch(value):
@@ -150,11 +158,20 @@ class ScopedCollection(BaseCollection):
 
     # --- reads -----------------------------------------------------------------------------------
 
-    def _query(self, filter_: Mapping[str, Any] | None) -> Doc:
+    def _query(self, filter_: Mapping[str, Any] | None, contains: Contains | None = None) -> Doc:
         checked = guards.check_filter(
             filter_, forbidden_fields=self._forbidden, secret_fields=self.spec.secret_fields
         )
-        return {**checked, **self._scope_filter}
+        query = {**checked, **self._scope_filter}
+        if contains is None:
+            return query
+        clause = guards.contains_clause(
+            contains.text,
+            contains.fields,
+            forbidden_fields=self._forbidden,
+            secret_fields=self.spec.secret_fields,
+        )
+        return {"$and": [query, clause]}
 
     def _sort(self, sort: Sequence[tuple[str, int]] | None) -> list[tuple[str, int]] | None:
         return guards.check_sort(sort, secret_fields=self.spec.secret_fields)
@@ -190,9 +207,10 @@ class ScopedCollection(BaseCollection):
         sort: Sequence[tuple[str, int]] | None = None,
         skip: int = 0,
         reveal: Sequence[str] = (),
+        contains: Contains | None = None,
     ) -> list[Doc]:
         """A bounded read: `limit` is required, so no caller can pull a whole collection."""
-        query = self._query(filter)
+        query = self._query(filter, contains)
         proj = guards.build_projection(
             projection, secret_fields=self.spec.secret_fields, reveal=reveal
         )
@@ -213,9 +231,13 @@ class ScopedCollection(BaseCollection):
             return await cursor.to_list(length=n)
 
     async def count(
-        self, filter: Mapping[str, Any] | None = None, *, limit: int | None = None
+        self,
+        filter: Mapping[str, Any] | None = None,
+        *,
+        limit: int | None = None,
+        contains: Contains | None = None,
     ) -> int:
-        query = self._query(filter)
+        query = self._query(filter, contains)
         extra: dict[str, Any] = {}
         if limit is not None:
             extra["limit"] = guards.check_limit(limit)

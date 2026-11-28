@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { clearQueries } from "@/lib/query/client";
 import { changes } from "@/lib/query/changes";
 import { ConfirmButton, run } from "./confirm";
+import { Form } from "./until-hydrated";
 
 export function RenameOrg({
   orgId,
@@ -20,7 +21,7 @@ export function RenameOrg({
 }) {
   const [pending, start] = useTransition();
   return (
-    <form
+    <Form
       className="flex flex-wrap items-end gap-2"
       action={(form) =>
         start(async () => {
@@ -50,7 +51,7 @@ export function RenameOrg({
           {pending ? "Saving…" : "Save"}
         </Button>
       )}
-    </form>
+    </Form>
   );
 }
 

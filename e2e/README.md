@@ -9,6 +9,8 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `projects.spec.ts`         | Create a project, the snippet and its copy button, edit allowed origins, create and revoke a key                                                         |
 | `members.spec.ts`          | Invite (the status moves to Sent, then Accepted), change a role, remove, resend and revoke an invite, role limits                                        |
 | `sessions-filters.spec.ts` | The Sessions list: every filter, search, sort, Clear, Back and Forward, links with filters, and a regression test for a filter that waits on the API     |
+| `sessions-scale.spec.ts`   | The list at scale: 50 at a time, Load more and the total, oldest first, search and filters past the loaded rows, search keeping the filters              |
+| `hydration.spec.ts`        | Forms and choices rendered on the server stay disabled until the page is interactive: sign-in, settings, the landing form                                |
 | `session-detail.spec.ts`   | Replay, transcript click-to-seek, timeline, the ticket panel, empty states, another organisation's session                                               |
 | `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
 | `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |

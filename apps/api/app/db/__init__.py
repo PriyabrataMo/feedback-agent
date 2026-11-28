@@ -16,6 +16,7 @@ from .errors import (
 )
 from .migrations import MIGRATIONS
 from .scoped import (
+    Contains,
     Doc,
     IdentityCollection,
     IdentityDb,
@@ -35,6 +36,7 @@ __all__ = [
     "MIGRATIONS",
     "PURPOSES",
     "SPECS",
+    "Contains",
     "DbError",
     "Doc",
     "DuplicateKey",

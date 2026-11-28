@@ -6,6 +6,44 @@ import { TableHead } from "@/components/ui/table";
 
 type Value = string | number;
 
+/** A column header that sorts. The arrow shows the active direction, and is faint on the others. */
+export function SortHead({
+  label,
+  direction,
+  onSort,
+  className,
+  disabled,
+}: {
+  label: string;
+  direction: "ascending" | "descending" | "none";
+  onSort: () => void;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const Icon =
+    direction === "none"
+      ? ArrowUpDown
+      : direction === "descending"
+        ? ArrowDown
+        : ArrowUp;
+  return (
+    <TableHead className={className} aria-sort={direction}>
+      <button
+        type="button"
+        onClick={onSort}
+        disabled={disabled}
+        className="-mx-1.5 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+      >
+        {label}
+        <Icon
+          aria-hidden="true"
+          className={direction === "none" ? "size-3.5 opacity-50" : "size-3.5"}
+        />
+      </button>
+    </TableHead>
+  );
+}
+
 /** Client-side sorting for a table: rows in, sorted rows and a header-cell factory out. */
 export function useSort<T, K extends string>(
   rows: T[],
@@ -27,27 +65,16 @@ export function useSort<T, K extends string>(
 
   function head(column: K, label: string, className?: string) {
     const active = column === key;
-    const Icon = !active ? ArrowUpDown : desc ? ArrowDown : ArrowUp;
     return (
-      <TableHead
+      <SortHead
+        label={label}
         className={className}
-        aria-sort={active ? (desc ? "descending" : "ascending") : "none"}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setDesc(active ? !desc : false);
-            setKey(column);
-          }}
-          className="-mx-1.5 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {label}
-          <Icon
-            aria-hidden="true"
-            className={active ? "size-3.5" : "size-3.5 opacity-50"}
-          />
-        </button>
-      </TableHead>
+        direction={active ? (desc ? "descending" : "ascending") : "none"}
+        onSort={() => {
+          setDesc(active ? !desc : false);
+          setKey(column);
+        }}
+      />
     );
   }
 

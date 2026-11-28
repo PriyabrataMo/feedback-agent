@@ -1,7 +1,18 @@
+import { randomBytes } from "node:crypto";
 import { MongoClient } from "mongodb";
 import { DB_NAME, MONGODB_URI } from "./env";
 
 export const hasDb = Boolean(MONGODB_URI);
+
+/** One session to seed: what the list shows and filters by. */
+export type Seeded = {
+  /** How long ago it started, in minutes. */
+  minutesAgo: number;
+  reporter?: string;
+  status?: "active" | "ended" | "abandoned";
+  url?: string;
+  summary?: string;
+};
 
 /**
  * Reaching into the stack's database, for what no public route can do: the server stamps a session's time
@@ -47,6 +58,43 @@ export class TestDb {
       .updateOne({ _id: sessionId as never }, { $set: set });
     if (matchedCount !== 1)
       throw new Error(`no session ${sessionId} in ${DB_NAME}`);
+  }
+
+  /**
+   * Many sessions at once, as the API stores them. The API limits how many one visitor may start, and a list
+   * that pages needs more than a page. Returns their ids, in the order given.
+   */
+  async seed(
+    orgId: string,
+    projectId: string,
+    rows: Seeded[],
+  ): Promise<string[]> {
+    const ids = rows.map(() => `ses_${randomBytes(8).toString("hex")}`);
+    const docs = rows.map((row, i) => {
+      const started = new Date(Date.now() - row.minutesAgo * 60_000);
+      const status = row.status ?? "ended";
+      return {
+        _id: ids[i]!,
+        org_id: orgId,
+        project_id: projectId,
+        prefix: `${orgId}/${projectId}/${ids[i]}`,
+        session_token_hash: randomBytes(32).toString("hex"),
+        status,
+        started_at: started,
+        deadline_at: new Date(started.getTime() + 180_000),
+        ended_at:
+          status === "active" ? null : new Date(started.getTime() + 60_000),
+        url: row.url ?? "https://shop.test/",
+        end_user: row.reporter ? { userId: row.reporter } : null,
+        summary: row.summary ?? null,
+        transcript: [],
+        ticket_status: status === "ended" ? "skipped" : null,
+      };
+    });
+    await this.db()
+      .collection("sessions")
+      .insertMany(docs as never);
+    return ids;
   }
 
   /** The waitlist has a database of its own: the sign-ups the landing page posts. */

@@ -5,6 +5,7 @@ refuses everything cannot satisfy these tests. The Hypothesis properties at the 
 hold for *any* input, judged by small oracles that do not share code with the guards.
 """
 
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -539,6 +540,67 @@ def test_an_upsert_must_name_a_string_id() -> None:
             guards.check_upsert_filter(refused)
 
 
+# --- search text --------------------------------------------------------------------------------
+
+
+def test_search_text_becomes_an_escaped_case_insensitive_match_on_each_field() -> None:
+    clause = guards.contains_clause("a.c (1)+", ["url", "end_user.userId"])
+    assert clause == {
+        "$or": [
+            {field: {"$regex": r"a\.c\ \(1\)\+", "$options": "i"}}
+            for field in ("url", "end_user.userId")
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "text", ["", "x" * (guards.MAX_CONTAINS_CHARS + 1), "a\x00b", "a\nb", "\x7f"]
+)
+def test_search_text_is_short_and_free_of_control_characters(text: str) -> None:
+    with pytest.raises(TenancyViolation, match="search text"):
+        guards.contains_clause(text, ["a"])
+
+
+def test_the_longest_search_text_and_a_unicode_one_pass() -> None:
+    guards.contains_clause("x" * guards.MAX_CONTAINS_CHARS, ["a"])
+    assert guards.contains_clause("日本語 ü", ["a"])["$or"][0]["a"]["$options"] == "i"
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        ([], "between 1 and"),
+        (["a"] * 9, "between 1 and"),
+        ([""], "cannot search"),
+        (["$where"], "cannot search"),
+        (["org_id"], "cannot search"),  # the scope's own field
+        (["project_id.x"], "cannot search"),
+        (
+            ["token_hash"],
+            "cannot search",
+        ),  # a secret is matched by exact string only, never searched
+        (["sink"], "cannot search"),  # a parent of a secret
+        (["sink.secret_enc.x"], "cannot search"),
+    ],
+)
+def test_search_names_between_one_and_eight_plain_fields(fields: list[str], match: str) -> None:
+    with pytest.raises(TenancyViolation, match=match):
+        guards.contains_clause("x", fields, forbidden_fields=SCOPE, secret_fields=SECRET)
+    guards.contains_clause(
+        "x",
+        ["url", "summary", "end_user.userId", "_id"],
+        forbidden_fields=SCOPE,
+        secret_fields=SECRET,
+    )
+
+
+def test_a_regex_is_still_refused_in_a_filter() -> None:
+    # Search is the only way text becomes a pattern, and it escapes it. A caller cannot bring its own.
+    bad({"a": {"$regex": "x"}}, "operator \\$regex is not allowed")
+    bad({"a": {"$regex": "x", "$options": "i"}}, "operator \\$regex is not allowed")
+    bad({"$text": {"$search": "x"}}, "not allowed at the top")
+
+
 # --- properties: what must hold for any input ----------------------------------------------------
 
 SCALARS = st.one_of(
@@ -804,3 +866,16 @@ def test_property_a_pipeline_has_only_allowed_stages_and_no_forbidden_operator(
         ((name, body),) = stage.items()
         assert name in guards.PIPELINE_STAGES
         assert not set(map(str, keys_anywhere(body))) & FORBIDDEN_ANYWHERE
+
+
+# What the escaped pattern may hold: any character but the special ones, or a backslash and a symbol (which
+# PCRE reads as that symbol, never as a class like \d). Nothing here shares code with the guard.
+LITERAL = re.compile(r"(?:[^\\^$.*+?()\[\]{}|]|\\[^A-Za-z0-9])*")
+
+
+@PROPERTY
+@given(st.text(alphabet=st.characters(blacklist_categories=("Cc", "Cs")), min_size=1, max_size=100))
+def test_property_search_text_only_ever_matches_itself(text: str) -> None:
+    pattern = guards.contains_clause(text, ["a"])["$or"][0]["a"]["$regex"]
+    assert LITERAL.fullmatch(pattern)  # no operator, no class, no group, no alternation
+    assert re.fullmatch(pattern, text)  # and it does match the text

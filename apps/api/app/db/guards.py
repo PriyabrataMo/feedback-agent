@@ -7,12 +7,16 @@ where scanning query text for dangerous words is not, and it needs no I/O, so th
 are unit-tested without a database (tests/test_db_guards.py).
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from .errors import TenancyViolation
 
 MAX_LIMIT: Final = 1000
+MAX_CONTAINS_CHARS: Final = 100
+_MAX_CONTAINS_FIELDS: Final = 8
+_CONTROL_CHARS: Final = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_DEPTH: Final = 8
 _MAX_NODES: Final = 2000
 _MAX_PIPELINE_STAGES: Final = 20
@@ -221,6 +225,36 @@ def _walk_condition(value: Any, depth: int, budget: list[int]) -> None:
             _walk_condition(operand, depth + 1, budget)
         else:
             _scan_forbidden(operand)
+
+
+def contains_clause(
+    text: str,
+    fields: Sequence[str],
+    *,
+    forbidden_fields: frozenset[str] = frozenset(),
+    secret_fields: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """
+    "Contains `text`, ignoring case" on any of `fields`: a list's search box. This is the only way a caller's
+    text becomes a regular expression, and it is escaped here, so it can only ever match itself: no pattern
+    to abuse, no backtracking. `$regex` itself stays refused in `check_filter`.
+    """
+    if not 1 <= len(text) <= MAX_CONTAINS_CHARS or _CONTROL_CHARS.search(text):
+        raise TenancyViolation(
+            f"search text must be 1 to {MAX_CONTAINS_CHARS} characters with no control characters"
+        )
+    if not fields or len(fields) > _MAX_CONTAINS_FIELDS:
+        raise TenancyViolation(f"search needs between 1 and {_MAX_CONTAINS_FIELDS} fields")
+    for field in fields:
+        if (
+            not field
+            or field.startswith("$")
+            or _root(field) in forbidden_fields
+            or any(_overlaps(field, name) for name in secret_fields)
+        ):
+            raise TenancyViolation(f"cannot search {field!r}")
+    pattern = re.escape(text)
+    return {"$or": [{field: {"$regex": pattern, "$options": "i"}} for field in fields]}
 
 
 def check_update(

@@ -31,6 +31,7 @@ import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
+import { Form } from "./until-hydrated";
 
 const parseOrigins = (value: string) =>
   value
@@ -190,7 +191,7 @@ export function ProjectSettings({
   }
 
   return (
-    <form action={save} className="space-y-5">
+    <Form action={save} className="space-y-5">
       <fieldset disabled={!canEdit || pending} className="space-y-5">
         <div className="space-y-1.5">
           <Label htmlFor="settings-name">Name</Label>
@@ -255,7 +256,7 @@ export function ProjectSettings({
           Only admins and owners can change project settings.
         </p>
       )}
-    </form>
+    </Form>
   );
 }
 
@@ -387,7 +388,7 @@ export function KeysPanel({
         </Table>
       </div>
       {canEdit && (
-        <form
+        <Form
           className="flex flex-wrap items-end gap-2 border-t border-border px-5 py-4"
           action={() =>
             start(async () => {
@@ -414,7 +415,7 @@ export function KeysPanel({
             <Plus aria-hidden="true" />
             {pending ? "Creating…" : "Create key"}
           </Button>
-        </form>
+        </Form>
       )}
     </div>
   );
