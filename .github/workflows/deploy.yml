@@ -56,7 +56,8 @@ jobs:
 
   deploy-dev:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # verify-tag is skipped on branch pushes, and a bare if would inherit that skip: check the direct need instead.
+    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       id-token: write
       contents: read
@@ -67,7 +68,8 @@ jobs:
   # Runs only when dev deployed and passed its smoke check.
   deploy-preprod:
     needs: deploy-dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # verify-tag is skipped on branch pushes, and a bare if would inherit that skip: check the direct need instead.
+    if: ${{ !cancelled() && needs.deploy-dev.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       id-token: write
       contents: read
@@ -82,7 +84,8 @@ jobs:
   # prod is deployed by this run. (A personal or App token here would start that flow too: a second prod deploy.)
   release:
     needs: deploy-preprod
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # verify-tag is skipped on branch pushes, and a bare if would inherit that skip: check the direct need instead.
+    if: ${{ !cancelled() && needs.deploy-preprod.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Two runs at once would pick the same version and race to push the tag. The second waits.
