@@ -48,7 +48,10 @@ Body = Annotated[dict[str, Any], Depends(_body)]
 
 
 async def _actor(request: Request, services: ServicesDep) -> Actor:
-    return await authenticate(services, request.headers.get("authorization"))
+    # The org in the URL, if any, is looked up together with the user (see `authenticate`).
+    return await authenticate(
+        services, request.headers.get("authorization"), request.path_params.get("org_id")
+    )
 
 
 ActorDep = Annotated[Actor, Depends(_actor)]

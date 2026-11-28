@@ -5,6 +5,7 @@ A dashboard project's sessions live in MongoDB and are read through the org's sc
 of another organisation is a 404, the same as one that does not exist.
 """
 
+import asyncio
 import json
 from typing import Annotated, Any, Literal
 
@@ -44,8 +45,9 @@ async def detail_of(request: Request, session: Session) -> dict:
         session.project_id,
         settings=request.app.state.settings,
     )
-    media = await storage.list(f"{session.prefix}/media")
-    events = await storage.list(f"{session.prefix}/events")
+    media, events = await asyncio.gather(
+        storage.list(f"{session.prefix}/media"), storage.list(f"{session.prefix}/events")
+    )
     return {**session.to_api(), "mediaChunks": len(media), "replaySegments": len(events)}
 
 

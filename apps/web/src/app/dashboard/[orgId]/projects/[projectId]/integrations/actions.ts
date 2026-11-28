@@ -1,6 +1,5 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { messageFor } from "@/lib/platform";
 import { PlatformError, authed, seg } from "@/lib/server/session";
 import type {
@@ -35,9 +34,7 @@ const MESSAGES: Record<string, string> = {
 
 async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
-    const data = await work();
-    refresh();
-    return { ok: true, data };
+    return { ok: true, data: await work() };
   } catch (error) {
     if (error instanceof PlatformError) {
       return {

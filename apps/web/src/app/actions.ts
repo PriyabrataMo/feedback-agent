@@ -1,6 +1,5 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   messageFor,
@@ -32,9 +31,7 @@ export type Result<T = null> =
 
 async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
-    const data = await work();
-    refresh();
-    return { ok: true, data };
+    return { ok: true, data: await work() };
   } catch (error) {
     // A redirect (an ended session) is not a PlatformError and passes straight through.
     if (error instanceof PlatformError) {

@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { retryDelivery } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
 import { EmptyState, Lozenge } from "@/components/app/bits";
 import { LocalTime } from "@/components/app/local-time";
 import { Button } from "@/components/ui/button";
+import { changes } from "@/lib/query/changes";
 import {
   Table,
   TableBody,
@@ -32,7 +31,6 @@ const STATUS: Record<
 };
 
 function Retry({ ids, delivery }: { ids: Ids; delivery: Delivery }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   return (
     <Button
@@ -41,14 +39,13 @@ function Retry({ ids, delivery }: { ids: Ids; delivery: Delivery }) {
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const result = await retryDelivery(
+          const result = await changes.retryDelivery(
             ids.orgId,
             ids.projectId,
             delivery.id,
           );
           if (result.ok) {
             toast.success("Queued again");
-            router.refresh();
           } else toast.error(result.error);
         })
       }

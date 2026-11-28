@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { QueryProvider } from "@/components/app/query-provider";
 
 export const metadata: Metadata = {
   title: { default: "Dashboard", template: "%s · Showbug" },
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 export default function DashboardLayout({
   children,
 }: LayoutProps<"/dashboard">) {
-  return children;
+  return <QueryProvider>{children}</QueryProvider>;
 }

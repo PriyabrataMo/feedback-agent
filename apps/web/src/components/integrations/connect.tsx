@@ -1,14 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import {
-  connectGitHubToken,
-  connectLinearKey,
-  createWebhook,
-  startConnect,
-} from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
+import { startConnect } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { changes, reloadIntegrations } from "@/lib/query/changes";
 import { FormError } from "@/components/app/bits";
 import { CopyButton } from "@/components/app/copy";
 import type { Providers } from "./types";
@@ -99,7 +94,6 @@ function SecretField({
     value: string,
   ) => Promise<{ ok: boolean; error?: string }>;
 }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +116,6 @@ function SecretField({
                 return setError(result.error ?? "Something went wrong");
               setOpen(false);
               toast.success("Connected");
-              router.refresh();
             })
           }
           className="space-y-4"
@@ -181,7 +174,6 @@ export function SecretOnce({
 }
 
 function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -189,7 +181,7 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
   const close = () => {
     setOpen(false);
     setSecret(null);
-    router.refresh();
+    void reloadIntegrations(ids.orgId, ids.projectId);
   };
   return (
     <Dialog
@@ -214,7 +206,7 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
               start(async () => {
                 setError(null);
                 const picked = form.getAll("events").map(String);
-                const result = await createWebhook(
+                const result = await changes.createWebhook(
                   ids.orgId,
                   ids.projectId,
                   String(form.get("url") ?? ""),
@@ -293,7 +285,7 @@ export function ConnectCards({
           description="Create a personal API key in Linear under Settings → Security & access. It is encrypted and never shown again."
           label="API key"
           placeholder="lin_api_…"
-          save={connectLinearKey}
+          save={changes.connectLinearKey}
         />
       </ProviderCard>
       <ProviderCard
@@ -312,7 +304,7 @@ export function ConnectCards({
           description="A fine-grained personal access token with Issues: read and write on the repository. It is encrypted and never shown again."
           label="Token"
           placeholder="github_pat_…"
-          save={connectGitHubToken}
+          save={changes.connectGitHubToken}
         />
       </ProviderCard>
       <ProviderCard

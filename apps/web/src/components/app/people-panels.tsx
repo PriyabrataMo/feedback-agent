@@ -1,12 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import {
-  changeRole,
-  createInvite,
-  removeMember,
-  revokeInvite,
-} from "@/app/actions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +21,7 @@ import {
   type Member,
   type Role,
 } from "@/lib/platform";
+import { changes } from "@/lib/query/changes";
 import { FormError } from "./bits";
 import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
@@ -164,7 +159,8 @@ export function MembersTable({
                       onChange={(role) =>
                         start(async () => {
                           await run(
-                            () => changeRole(orgId, member.userId, role),
+                            () =>
+                              changes.changeRole(orgId, member.userId, role),
                             "Role updated",
                           );
                         })
@@ -185,7 +181,7 @@ export function MembersTable({
                       body="They lose access to this organisation's projects and sessions immediately. You can invite them again later."
                       confirm="Remove member"
                       done="Member removed"
-                      action={() => removeMember(orgId, member.userId)}
+                      action={() => changes.removeMember(orgId, member.userId)}
                     />
                   )}
                 </TableCell>
@@ -216,7 +212,7 @@ export function InvitePanel({
   function submit() {
     setError(null);
     start(async () => {
-      const result = await createInvite(orgId, email.trim(), role);
+      const result = await changes.createInvite(orgId, email.trim(), role);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -310,7 +306,7 @@ export function InvitePanel({
                       body={`The link sent to ${invite.email} stops working.`}
                       confirm="Revoke invite"
                       done="Invite revoked"
-                      action={() => revokeInvite(orgId, invite.id)}
+                      action={() => changes.revokeInvite(orgId, invite.id)}
                     />
                   </TableCell>
                 </TableRow>

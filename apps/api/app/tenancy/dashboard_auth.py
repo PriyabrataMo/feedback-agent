@@ -10,7 +10,9 @@ Only after both does an OrgScope exist. A user who is not a member gets the same
 not exist, so org ids cannot be probed; a member whose role is too low gets 403.
 """
 
-from dataclasses import dataclass
+import asyncio
+from collections.abc import Awaitable
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Final, Literal
 
@@ -35,12 +37,22 @@ def rank(role: object) -> int:
 
 
 @dataclass(frozen=True, slots=True)
+class OrgRows:
+    """The membership and org rows read next to authentication, so `org_access` need not wait for them."""
+
+    org_id: str
+    membership: dict[str, Any] | None
+    org: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
 class Actor:
     user_id: str
     email: str
     name: str | None
     picture_url: str | None
     token_id: str  # the hash the token is stored under; what sign-out deletes
+    rows: OrgRows | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,22 +72,47 @@ def _bearer(authorization: str | None) -> str:
     return value.strip()
 
 
-async def authenticate(services: Services, authorization: str | None) -> Actor:
+async def _org_rows(services: Services, org_id: object, user_id: str) -> OrgRows | None:
+    """The caller's membership and the org row, in one round trip. None when the URL names no org."""
+    if not is_id(org_id):
+        return None
+    system = services.mongo.system("membership_check")
+    membership, org = await asyncio.gather(
+        system.coll("memberships").find_one({"org_id": org_id, "user_id": user_id}),
+        system.coll("orgs").find_one({"_id": org_id}),
+    )
+    return OrgRows(org_id, membership, org)
+
+
+async def authenticate(
+    services: Services, authorization: str | None, org_id: object = None
+) -> Actor:
+    """
+    Who is calling. Each lookup waits a network round trip, so the ones that do not depend on each other
+    go together: once the token is known, the user, the membership in `org_id` (when the URL names an
+    org) and the org row are read at the same time, not one after another.
+    """
     token_id = tokens.hash_token(_bearer(authorization))
     identity = services.mongo.identity()
+    tokens_coll = identity.coll("auth_tokens")
     now = services.clock.now()
-    row = await identity.coll("auth_tokens").find_one({"_id": token_id})
+    row = await tokens_coll.find_one({"_id": token_id})
     if row is None or row["expires_at"] <= now:
         raise Unauthenticated()
-    user = await identity.coll("users").find_one({"_id": row["user_id"]})
+    last_used = row.get("last_used_at")
+    touch = last_used is None or now - last_used > _TOUCH_EVERY
+    reads: list[Awaitable[Any]] = [
+        identity.coll("users").find_one({"_id": row["user_id"]}),
+        _org_rows(services, org_id, row["user_id"]),
+    ]
+    if touch:  # stamped alongside: a refused user's token still shows when it was last presented
+        reads.append(tokens_coll.update_one({"_id": token_id}, {"$set": {"last_used_at": now}}))
+    user, rows, *_ = await asyncio.gather(*reads)
     if user is None or user.get("status") != "active":
         raise Unauthenticated()
-    last_used = row.get("last_used_at")
-    if last_used is None or now - last_used > _TOUCH_EVERY:
-        await identity.coll("auth_tokens").update_one(
-            {"_id": token_id}, {"$set": {"last_used_at": now}}
-        )
-    return Actor(user["_id"], user["email"], user.get("name"), user.get("picture_url"), token_id)
+    return Actor(
+        user["_id"], user["email"], user.get("name"), user.get("picture_url"), token_id, rows=rows
+    )
 
 
 async def org_access(
@@ -83,17 +120,17 @@ async def org_access(
 ) -> OrgAccess:
     if not is_id(org_id):
         raise NotFound()
-    system = services.mongo.system("membership_check")
-    membership = await system.coll("memberships").find_one(
-        {"org_id": org_id, "user_id": actor.user_id}
-    )
-    if membership is None:
+    # `authenticate` read these when the URL named this org; otherwise read them together here.
+    rows = actor.rows if actor.rows is not None and actor.rows.org_id == org_id else None
+    rows = rows or await _org_rows(services, org_id, actor.user_id)
+    if rows is None or rows.membership is None:
         raise NotFound()
-    org = await system.coll("orgs").find_one({"_id": org_id})
+    org = rows.org
     if org is None or org.get("status") == "deleting":
         raise NotFound()
     if org.get("status") != "active":
         raise Forbidden("org_suspended")
+    membership = rows.membership
     role: Role = membership["role"]
     if rank(role) < rank(at_least):
         raise Forbidden()

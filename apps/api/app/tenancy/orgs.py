@@ -9,6 +9,7 @@ owner: the last one cannot be demoted or removed.
 Every change here writes an audit event in the same transaction.
 """
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any, Final
 
@@ -140,9 +141,10 @@ async def list_members(services: Services, access: OrgAccess) -> list[dict[str, 
         .find({}, limit=MAX_MEMBERS, sort=[("created_at", 1)])
     )
     users = services.mongo.identity().coll("users")
+    # One round trip for all the people, not one each.
+    found = await asyncio.gather(*(users.find_one({"_id": row["user_id"]}) for row in rows))
     members: list[dict[str, Any]] = []
-    for row in rows:
-        user = await users.find_one({"_id": row["user_id"]})
+    for row, user in zip(rows, found, strict=True):
         members.append(
             {
                 "userId": row["user_id"],
