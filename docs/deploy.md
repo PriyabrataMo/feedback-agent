@@ -54,7 +54,7 @@ Secrets Manager, one JSON object each: `showbug/<env>/api` and `showbug/<env>/we
 
 | `…/api` | Required | |
 |---|---|---|
-| `MONGODB_URI` | yes | user `showbug_<env>`, on-box MongoDB; the deploy creates the user from it |
+| `MONGODB_URI` | yes | external cluster (Atlas); the deploy sets the database name per env (`showbug_dev`, `showbug_preprod`, `showbug_app`) |
 | `SECRETS_KEY` | yes | Fernet key that seals project secrets; rotate with `SECRETS_KEY_PREVIOUS`, never just replace |
 | `OPENAI_API_KEY` | yes | voice agent and ticket summaries |
 | `DEV_STORAGE_SECRET` | yes | random |
@@ -95,15 +95,9 @@ curl -s https://<api>/api/v1/auth/methods                                 # whic
 
 ## Backups and a restore drill
 
-On the box (through SSM), to the bucket:
+Use the cluster's own backups (Atlas: cloud backups on M10+). For a manual copy, `scripts/backup-mongo.sh` from any machine that can reach the cluster.
 
-```sh
-docker exec -e ROOT_PW="$(cat /etc/showbug/mongo/root.pw)" mongo sh -c \
-  'mongodump --quiet -u root -p "$ROOT_PW" --authenticationDatabase admin --db showbug_app --archive --gzip' \
-  | aws s3 cp - s3://<bucket>/backups/showbug_app-$(date -u +%Y%m%dT%H%M%SZ).archive.gz
-```
-
-Nothing schedules this yet. `scripts/backup-mongo.sh` and `scripts/restore-mongo.sh` do the same from a machine that can reach the database, with a dry run and a confirmation before any restore; `infra/mongo/compare-restore.js` compares a restored copy with its source. Restore into a scratch database first, never over a live one.
+`scripts/backup-mongo.sh` and `scripts/restore-mongo.sh` run with a dry run and a confirmation before any restore; `infra/mongo/compare-restore.js` compares a restored copy with its source. Restore into a scratch database first, never over a live one.
 
 ## Rollback
 

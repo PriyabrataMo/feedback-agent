@@ -1,8 +1,8 @@
 #!/bin/bash
 # Creates the Secrets Manager secrets the three environments read, and adds key NAMES that are missing.
 #   AWS_PROFILE=personal3 scripts/aws-secrets-bootstrap.sh
-# Safe to run again: an existing secret is never replaced and a non-empty value is never changed, except
-# a MONGODB_URI for the on-box MongoDB that has no user yet (it gets one of its own). Prints names only.
+# Safe to run again: an existing secret is never replaced and a non-empty value is never changed. MONGODB_URI
+# is yours to fill (an external cluster such as Atlas). Prints names only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${AWS_PROFILE:?set AWS_PROFILE (the personal account profile)}"
@@ -32,16 +32,13 @@ for env in dev preprod prod; do
   for kind in api web; do
     id="showbug/$env/$kind"
     if exists "$id"; then load "$id" > "$TMP/cur.json"
-    elif [ "$env" != dev ]; then load "showbug/dev/$kind" | jq '.MONGODB_URI = ""' > "$TMP/cur.json"  # a copy of dev, but its own database user
+    elif [ "$env" != dev ]; then load "showbug/dev/$kind" > "$TMP/cur.json"  # a copy of dev
     elif [ "$kind" = api ] && exists showbug/prod/api; then load showbug/prod/api > "$TMP/cur.json"  # today's values
     else echo '{}' > "$TMP/cur.json"; fi
-    user="showbug_$env"; [ "$kind" = web ] && user="showbug_${env}_web"
     KEYS=$([ "$kind" = api ] && echo "$API_KEYS" || echo "$WEB_KEYS") \
-    NEW_URI="mongodb://$user:$(openssl rand -hex 24)@mongo:27017/?replicaSet=rs0&authSource=admin" \
     RANDOM_HEX=$(openssl rand -hex 32) FERNET=$(openssl rand -base64 32 | tr '+/' '-_') \
     jq --arg kind "$kind" '
       reduce (env.KEYS | split(" "))[] as $k (.; .[$k] //= "")
-      | if .MONGODB_URI == "" or (.MONGODB_URI | startswith("mongodb://mongo:")) then .MONGODB_URI = env.NEW_URI else . end
       | if $kind == "web" and .WAITLIST_IP_SALT == "" then .WAITLIST_IP_SALT = env.RANDOM_HEX else . end
       | if $kind == "api" and .DEV_STORAGE_SECRET == "" then .DEV_STORAGE_SECRET = env.RANDOM_HEX else . end
       | if $kind == "api" and .SECRETS_KEY == "" then .SECRETS_KEY = env.FERNET else . end' "$TMP/cur.json" > "$TMP/new.json"

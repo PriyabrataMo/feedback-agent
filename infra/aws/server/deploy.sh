@@ -13,9 +13,9 @@ case "$ENV" in
   *) echo "unknown environment: $ENV" >&2; exit 2 ;;
 esac
 SRC="$(cd "$(dirname "$0")/.." && pwd)"   # the unpacked bundle: api/ and server/
-ETC="/etc/showbug/$ENV" NET="showbug-$ENV" MONGO_ETC=/etc/showbug/mongo
+ETC="/etc/showbug/$ENV" NET="showbug-$ENV"
 umask 077
-install -d -m 700 "$ETC" "$MONGO_ETC" /etc/showbug/caddy
+install -d -m 700 "$ETC" /etc/showbug/caddy
 docker network inspect showbug >/dev/null 2>&1 || docker network create showbug >/dev/null
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
 
@@ -48,50 +48,10 @@ VARS
 default "$ETC/web.env" APP_URL "https://$WEB_HOST"
 default "$ETC/web.env" PUBLIC_API_URL "https://$API_HOST"
 
-# --- MongoDB: one container, a one-node replica set with authentication, one user per environment ----
-mongo_js() { docker exec -e ROOT_PW -e U -e P -e DBS mongo mongosh --quiet --eval "$1"; }
-mongo_user() {  # env file, databases: the user in that file's MONGODB_URI may use those databases only
-  local creds; creds=$(sed -n 's#^MONGODB_URI=mongodb://\([^@/]*\)@mongo:.*#\1#p' "$1")
-  # The user name carries the environment, so one environment's secret cannot take over another's user.
-  case "$creds" in showbug_"$ENV":*|showbug_"$ENV"_web:*) ;; *)
-    echo "MONGODB_URI in $1 must use showbug_$ENV or showbug_${ENV}_web: run scripts/aws-secrets-bootstrap.sh" >&2; exit 1 ;;
-  esac
-  U="${creds%%:*}" P="${creds#*:}" DBS="$2" mongo_js '
-    const a = db.getSiblingDB("admin"); a.auth("root", process.env.ROOT_PW);
-    const roles = process.env.DBS.split(",").flatMap(d => [{role: "readWrite", db: d}, {role: "dbAdmin", db: d}]);
-    const u = process.env.U, pwd = process.env.P;
-    if (a.getUser(u)) a.updateUser(u, {pwd, roles}); else a.createUser({user: u, pwd, roles});' >/dev/null
-  echo "mongo user ${creds%%:*}: $2"
-}
-# Skipped when the secret points at a database that is not on this machine.
-if grep -q '^MONGODB_URI=mongodb://[^/]*mongo:' "$ETC/api.env"; then
-  [ -f "$MONGO_ETC/root.pw" ] || openssl rand -hex 24 > "$MONGO_ETC/root.pw"
-  if [ ! -f "$MONGO_ETC/keyfile" ]; then
-    openssl rand -base64 756 > "$MONGO_ETC/keyfile"; chmod 400 "$MONGO_ETC/keyfile"; chown 999:999 "$MONGO_ETC/keyfile"
-  fi
-  export ROOT_PW; ROOT_PW=$(cat "$MONGO_ETC/root.pw")
-  if [ "$(docker inspect mongo --format '{{index .Config.Labels "auth"}}' 2>/dev/null)" != on ]; then
-    docker rm -f mongo >/dev/null 2>&1 || true
-    install -d /var/lib/showbug/mongo
-    docker run -d --name mongo --hostname mongo --restart always --network showbug --label auth=on --memory 600m \
-      -v /var/lib/showbug/mongo:/data/db -v "$MONGO_ETC/keyfile:/etc/mongo-keyfile:ro" mongo:8 \
-      --replSet rs0 --bind_ip_all --wiredTigerCacheSizeGB 0.25 --keyFile /etc/mongo-keyfile >/dev/null
-  fi
-  docker network connect "$NET" mongo 2>/dev/null || true
-  # First run: initiate the set and create root through the localhost exception. Later runs: just sign in.
-  for _ in $(seq 1 40); do
-    mongo_js '
-      const a = db.getSiblingDB("admin");
-      try { a.auth("root", process.env.ROOT_PW) } catch (e) {
-        try { rs.initiate({_id: "rs0", members: [{_id: 0, host: "mongo:27017"}]}) } catch (e2) {}
-        a.createUser({user: "root", pwd: process.env.ROOT_PW, roles: ["root"]}); a.auth("root", process.env.ROOT_PW);
-      }
-      quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1 && break
-    sleep 2
-  done
-  mongo_user "$ETC/api.env" "$DB"
-  mongo_user "$ETC/web.env" "$WAITLIST_DB"
-fi
+# --- MongoDB: an external cluster (e.g. Atlas). Each env's secrets carry its MONGODB_URI. -------------
+for f in "$ETC/api.env" "$ETC/web.env"; do
+  grep -q '^MONGODB_URI=mongodb' "$f" || { echo "MONGODB_URI missing in showbug/$ENV secrets" >&2; exit 1; }
+done
 
 # --- API: build, migrate (it refuses to start while migrations are behind), replace the container -----
 docker build -q -t "showbug-api:$ENV" "$SRC/api" >/dev/null
