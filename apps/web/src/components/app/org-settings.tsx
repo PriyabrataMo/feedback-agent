@@ -1,10 +1,12 @@
 "use client";
 
 import { useTransition } from "react";
-import { leaveOrg, renameOrg } from "@/app/actions";
+import { leaveOrg } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { dropOrg } from "@/lib/query/client";
+import { changes } from "@/lib/query/changes";
 import { ConfirmButton, run } from "./confirm";
 
 export function RenameOrg({
@@ -23,7 +25,8 @@ export function RenameOrg({
       action={(form) =>
         start(async () => {
           await run(
-            () => renameOrg(orgId, String(form.get("name") ?? "").trim()),
+            () =>
+              changes.renameOrg(orgId, String(form.get("name") ?? "").trim()),
             "Organisation renamed",
           );
         })
@@ -68,7 +71,11 @@ export function LeaveOrg({
       title={`Leave ${name}?`}
       body="You lose access to its projects and sessions. Someone will have to invite you again to come back."
       confirm="Leave"
-      action={() => leaveOrg(orgId, userId)}
+      action={async () => {
+        const result = await leaveOrg(orgId, userId);
+        if (result?.ok) dropOrg(orgId);
+        return result;
+      }}
     />
   );
 }

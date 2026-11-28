@@ -1,8 +1,8 @@
 "use client";
 
 import { useTransition } from "react";
-import { retryTicket } from "@/app/actions";
 import { Button } from "@/components/ui/button";
+import { changes } from "@/lib/query/changes";
 import { run } from "./confirm";
 
 export function RetryTicket({
@@ -20,7 +20,10 @@ export function RetryTicket({
       disabled={pending}
       onClick={() =>
         start(async () => {
-          await run(() => retryTicket(orgId, sessionId), "Ticket queued");
+          await run(
+            () => changes.retryTicket(orgId, sessionId),
+            "Ticket queued",
+          );
         })
       }
     >

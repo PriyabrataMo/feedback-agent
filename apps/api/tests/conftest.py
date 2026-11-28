@@ -18,7 +18,13 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from app_kit import MemoryStorage, RecordingWorker, ScriptedRealtime, services_for
+from app_kit import (
+    MemoryStorage,
+    RecordingEmail,
+    RecordingWorker,
+    ScriptedRealtime,
+    services_for,
+)
 from mongo_harness import RunningMongo, acquire
 from mongo_spy import CommandSpy
 from pymongo import AsyncMongoClient
@@ -182,6 +188,11 @@ def worker() -> RecordingWorker:
     return RecordingWorker()
 
 
+@pytest.fixture
+def email() -> RecordingEmail:
+    return RecordingEmail()
+
+
 @pytest_asyncio.fixture
 async def services(
     world: World,
@@ -190,14 +201,22 @@ async def services(
     storage: MemoryStorage,
     realtime: ScriptedRealtime,
     worker: RecordingWorker,
+    email: RecordingEmail,
     tmp_path: Path,
 ) -> AsyncIterator[Services]:
     """
     `Services` around `world`, built by `open_services` with the fakes from the fixtures above: the same
-    objects, so a test can drive `clock`, read `storage` and script `realtime` while the app uses them.
+    objects, so a test can drive `clock`, read `storage`, script `realtime` and read the `email` that was
+    sent while the app uses them.
     """
     async with services_for(
-        world.mongo, tmp_path, storage=storage, realtime=realtime, worker=worker, clock=clock
+        world.mongo,
+        tmp_path,
+        storage=storage,
+        realtime=realtime,
+        worker=worker,
+        clock=clock,
+        email=email,
     ) as built:
         spy.reset()  # building the services ran the (no-op) migration; tests count commands from here
         yield built

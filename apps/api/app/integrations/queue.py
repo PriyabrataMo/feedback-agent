@@ -77,8 +77,12 @@ def new_delivery(
 
 
 class Queue:
-    def __init__(self, mongo: Mongo):
-        self._rows = mongo.system("delivery_queue").coll("deliveries")
+    """The claim, lease and release logic for deliveries; the mail worker reuses it for `email_jobs`."""
+
+    def __init__(
+        self, mongo: Mongo, purpose: str = "delivery_queue", collection: str = "deliveries"
+    ):
+        self._rows = mongo.system(purpose).coll(collection)
 
     async def claim(self, owner: str, now: datetime) -> dict[str, Any] | None:
         return await self._rows.find_one_and_update(

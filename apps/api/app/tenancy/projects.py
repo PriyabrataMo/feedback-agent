@@ -7,6 +7,7 @@ and is only useful from an allowed origin. Revoking a key stops it at once; a pr
 a key can be rotated without downtime.
 """
 
+from collections.abc import Callable
 from typing import Any, Final
 
 from ..db import DuplicateKey, Tx
@@ -17,8 +18,8 @@ from .dashboard_auth import Actor, OrgAccess
 from .errors import Conflict, Invalid, NotFound
 from .ids import is_id, new_id, slugify, with_suffix
 from .limits import check_limits_patch, effective_limits
-from .origins import check_allowed_origins
-from .scope import ProjectScope, narrow
+from .origins import check_allowed_origins, normalize_origin
+from .scope import ProjectScope
 
 MAX_PROJECTS: Final = 50
 MAX_ACTIVE_KEYS: Final = 10
@@ -117,6 +118,7 @@ async def create_project(
                 tx,
                 scope,
                 actor_id=actor.user_id,
+                via=actor.via,
                 action="project.created",
                 at=now,
                 meta={"name": title},
@@ -142,10 +144,14 @@ async def _project(services: Services, access: OrgAccess, project_id: object) ->
     return row
 
 
+def _scope(access: OrgAccess, row: dict[str, Any]) -> ProjectScope:
+    """The scope of a project row `_project` just read from this org: proven, so no second read."""
+    return ProjectScope(access.scope.org_id, row["_id"])
+
+
 async def get_project(services: Services, access: OrgAccess, project_id: object) -> dict[str, Any]:
     row = await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
-    return {**project_view(row), "keys": await _keys(services, scope)}
+    return {**project_view(row), "keys": await _keys(services, _scope(access, row))}
 
 
 async def update_project(
@@ -154,7 +160,7 @@ async def update_project(
     if not isinstance(patch, dict):
         raise Invalid()
     row = await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, row)
     changes: dict[str, Any] = {}
     if "name" in patch:
         changes["name"] = check_name(patch["name"])
@@ -186,6 +192,7 @@ async def update_project(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="project.updated",
             at=now,
             meta={"fields": sorted(patch)},
@@ -196,6 +203,90 @@ async def update_project(
     if updated is None:
         raise NotFound()
     return {**project_view(updated), "keys": await _keys(services, scope)}
+
+
+# --- allowed origins --------------------------------------------------------------------------------
+
+
+async def list_origins(services: Services, access: OrgAccess, project_id: object) -> list[str]:
+    row = await _project(services, access, project_id)
+    return list(row.get("allowed_origins") or [])
+
+
+async def _edit_origins(
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    project_id: object,
+    change: Callable[[list[str]], list[str]],
+    meta: dict[str, str],
+) -> list[str]:
+    """
+    Change the list inside one transaction, so two callers adding different origins at once both land:
+    the second is re-run on top of the first. (`PATCH allowedOrigins` replaces the whole list instead.)
+    `change` must be pure: the transaction may run it more than once.
+    """
+    scope = _scope(access, await _project(services, access, project_id))
+    now = services.clock.now()
+
+    async def body(tx: Tx) -> list[str]:
+        projects = tx.org(access.scope).coll("projects")
+        row = await projects.find_one({"_id": project_id})
+        if row is None:
+            raise NotFound()
+        current = list(row.get("allowed_origins") or [])
+        updated = change(current)
+        if updated == current:
+            return current
+        await projects.update_one(
+            {"_id": project_id}, {"$set": {"allowed_origins": updated, "updated_at": now}}
+        )
+        await audit.record(
+            tx,
+            scope,
+            actor_id=actor.user_id,
+            via=actor.via,
+            action="project.updated",
+            at=now,
+            meta={"fields": ["allowedOrigins"], **meta},
+        )
+        return updated
+
+    return await services.mongo.transaction(body)
+
+
+async def add_origin(
+    services: Services, actor: Actor, access: OrgAccess, project_id: object, origin: object
+) -> list[str]:
+    """Adding an origin the project already has changes nothing."""
+    normal = normalize_origin(origin)
+    if normal is None:
+        raise Invalid("invalid_origins")
+    return await _edit_origins(
+        services,
+        actor,
+        access,
+        project_id,
+        lambda current: check_allowed_origins([*current, normal]),
+        {"added": normal},
+    )
+
+
+async def remove_origin(
+    services: Services, actor: Actor, access: OrgAccess, project_id: object, origin: object
+) -> list[str]:
+    """Removing one the project does not have changes nothing. Pages on that origin stop being accepted."""
+    normal = normalize_origin(origin)
+    if normal is None:
+        raise Invalid("invalid_origins")
+    return await _edit_origins(
+        services,
+        actor,
+        access,
+        project_id,
+        lambda current: [item for item in current if item != normal],
+        {"removed": normal},
+    )
 
 
 # --- keys -------------------------------------------------------------------------------------------
@@ -213,15 +304,14 @@ async def _keys(services: Services, scope: ProjectScope) -> list[dict[str, Any]]
 async def list_keys(
     services: Services, access: OrgAccess, project_id: object
 ) -> list[dict[str, Any]]:
-    await _project(services, access, project_id)
-    return await _keys(services, await narrow(services.mongo, access.scope, project_id))
+    row = await _project(services, access, project_id)
+    return await _keys(services, _scope(access, row))
 
 
 async def create_key(
     services: Services, actor: Actor, access: OrgAccess, project_id: object, label: object = None
 ) -> dict[str, Any]:
-    await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, await _project(services, access, project_id))
     name = _label(label)
     keys = services.mongo.project(scope).coll("project_keys")
     if await keys.count({"status": "active"}) >= MAX_ACTIVE_KEYS:
@@ -235,6 +325,7 @@ async def create_key(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="key.created",
             at=now,
             target={"key_id": key["_id"]},
@@ -247,8 +338,7 @@ async def create_key(
 async def revoke_key(
     services: Services, actor: Actor, access: OrgAccess, project_id: object, key_id: object
 ) -> dict[str, Any]:
-    await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, await _project(services, access, project_id))
     if not is_id(key_id):
         raise NotFound()
     now = services.clock.now()
@@ -267,6 +357,7 @@ async def revoke_key(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="key.revoked",
             at=now,
             target={"key_id": key_id},

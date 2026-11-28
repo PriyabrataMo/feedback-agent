@@ -31,7 +31,7 @@ from tenancy_kit import (
 )
 
 from app.db import DuplicateKey, SchemaViolation, TenancyViolation, WriteResult
-from app.db.scoped import MAX_TIME_MS
+from app.db.scoped import _ORG_ORDER, MAX_TIME_MS
 
 type Doc = dict[str, Any]
 
@@ -778,6 +778,9 @@ async def test_a_purge_needs_the_deleting_mark_and_removes_everything_the_org_ow
     alpha_before = await a_org.count_all()
     assert alpha_before == {
         "usage_counters": 1,
+        "email_jobs": 0,
+        "idempotency_keys": 0,
+        "api_tokens": 0,
         "deliveries": 0,
         "oauth_states": 0,
         "destinations": 0,
@@ -1103,13 +1106,14 @@ async def test_every_read_has_a_server_side_time_limit(world: World, spy: Comman
     )  # two findAndModify
     await identity.coll("users").find_one({"_id": a.user_id})  # find
     await identity.coll("users").find({"_id": a.user_id}, limit=1)  # find
-    await org.count_all()  # eight aggregates, one per collection the org owns
+    await org.count_all()  # one aggregate per collection the org owns, and one for its own row
     assert await org.mark_deleting()
     await org.purge_all()  # one find, then deletes
 
     events = spy.on(world.mongo.db_name)
     reads = [e for e in events if e.command in {"find", "aggregate", "findAndModify"}]
-    assert len(reads) == 21, "the spy must see every read, or the check below proves nothing"
+    expected = 10 + len(_ORG_ORDER) + 1  # the ten reads above, then count_all's
+    assert len(reads) == expected, "the spy must see every read, or the check below proves nothing"
     assert {e.max_time_ms for e in reads} == {MAX_TIME_MS}
     # The control: the spy does tell a limited command from an unlimited one. MongoDB offers no
     # server-side limit for writes, so none is sent (docs/tenancy.md lists this as a known gap).

@@ -11,11 +11,12 @@ from .db import Unavailable
 from .http import ApiError, cors_headers, origin_known
 from .integrations.queue import Queue
 from .integrations.worker import DeliveryWorker
+from .openapi import install_openapi
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import dashboard, integrations, org_sessions, sdk, storage
+from .routes import dashboard, integrations, mcp, org_sessions, sdk, storage, tokens, waitlist
 from .sessions import SessionStore
 from .state import open_services
 from .storage import LocalStorage
@@ -63,7 +64,11 @@ def create_app(
             if ticket_client is None:
                 await ticket_http.aclose()
 
-    app = FastAPI(title="Showbug API", lifespan=lifespan)
+    # The machine API documents itself at /api/v1/openapi.json (app/openapi.py); the generated /docs and
+    # /openapi.json would describe the widget's data plane too, so they are off.
+    app = FastAPI(
+        title="Showbug API", lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
+    )
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
     app.state.settings = settings
@@ -104,8 +109,13 @@ def create_app(
     @app.middleware("http")
     async def preflight(request: Request, call_next):
         # The public key isn't available on a preflight, so allow any origin some project allows;
-        # the real gate (key + origin) runs on the actual request.
-        if request.method == "OPTIONS" and request.url.path.startswith("/api/v1/"):
+        # the real gate (key + origin) runs on the actual request. The waitlist form is no project's: its
+        # route answers its own preflight, for the landing origins only (routes/waitlist.py).
+        if (
+            request.method == "OPTIONS"
+            and request.url.path.startswith("/api/v1/")
+            and request.url.path != waitlist.PATH
+        ):
             origin = request.headers.get("origin")
             known = await origin_known(app.state, origin)
             return Response(status_code=204, headers=cors_headers(origin if known else None))
@@ -138,4 +148,8 @@ def create_app(
         app.include_router(org_sessions.router)
         app.include_router(integrations.router)
         app.include_router(integrations.public)
+        app.include_router(tokens.router)
+        app.include_router(mcp.router)
+        app.include_router(waitlist.router)
+        install_openapi(app)
     return app

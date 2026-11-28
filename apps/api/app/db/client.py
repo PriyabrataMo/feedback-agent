@@ -25,7 +25,7 @@ from pymongo.errors import AutoReconnect, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from .errors import DbError, Unavailable
+from .errors import DbError, TenancyViolation, Unavailable
 from .migrate import apply_pending, is_current
 from .migrate import status as migration_states
 from .migrations import MIGRATIONS
@@ -41,6 +41,7 @@ from .scoped import (
     translate_errors,
 )
 from .system_access import SystemDb, purpose_named
+from .waitlist import Waitlist
 
 APP_NAME: Final = "showbug-api"
 _UNKNOWN_COMMIT: Final = "UnknownTransactionCommitResult"
@@ -126,6 +127,15 @@ class Mongo(_Views):
         """Raise Unavailable unless MongoDB answers. For the readiness probe."""
         with translate_errors("server"):
             await self._db.command("ping")
+
+    def waitlist(self, db_name: str) -> Waitlist:
+        """
+        The landing page's sign-up list, in the database of its own that `db_name` names (the same client,
+        another database). It is never the tenant database: tenant data and a public form's must not share one.
+        """
+        if not db_name.strip() or db_name.strip().lower() == self.db_name.lower():
+            raise TenancyViolation("the waitlist needs a database of its own")
+        return Waitlist(self._client[db_name.strip()])
 
     async def migrate(self) -> list[str]:
         """Bring the schema up to date. Safe to call from every instance at once."""

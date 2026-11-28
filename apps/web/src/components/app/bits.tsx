@@ -185,6 +185,53 @@ export function PageSkeleton() {
   );
 }
 
+const bar = "animate-pulse rounded-md bg-muted";
+
+/** The sessions list while it loads: title, the three filters and a table. */
+export function SessionsSkeleton() {
+  return (
+    <div className="space-y-5" aria-busy="true" aria-label="Loading">
+      <div className={`h-8 w-40 ${bar}`} />
+      <div className={`h-5 w-96 max-w-full ${bar}`} />
+      <div className="flex gap-3">
+        <div className={`h-14 w-44 ${bar}`} />
+        <div className={`h-14 w-44 ${bar}`} />
+        <div className={`h-14 w-44 ${bar}`} />
+      </div>
+      <ListSkeleton rows={6} />
+    </div>
+  );
+}
+
+/** One session while it loads: title, ticket and details beside the replay. */
+export function SessionSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading">
+      <div className={`h-8 w-72 ${bar}`} />
+      <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] 2xl:col-start-2 2xl:row-start-1 2xl:grid-cols-1">
+          <div className={`h-32 rounded-lg ${bar}`} />
+          <div className={`h-64 rounded-lg ${bar}`} />
+        </div>
+        <div
+          className={`h-[28rem] rounded-lg 2xl:col-start-1 2xl:row-start-1 ${bar}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The placeholder for a table or list that loads inside an already-visible page. */
+export function ListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div className="space-y-2" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="h-12 animate-pulse rounded-md bg-muted" />
+      ))}
+    </div>
+  );
+}
+
 export function FormError({ message }: { message?: string | null }) {
   if (!message) return null;
   return (

@@ -206,14 +206,45 @@ def test_a_region_is_required_in_production_only(tmp_path: Path) -> None:
     ]
 
 
-def test_the_waitlist_database_is_the_one_the_landing_page_writes_to() -> None:
-    # The refusal above only protects the waitlist while WAITLIST_DATABASE is the name it really uses.
-    source = Path(__file__).resolve().parents[3] / "apps/web/src/lib/mongo.ts"
-    if not source.exists():
-        pytest.skip("apps/web is not part of this checkout")
-    assert f'process.env.MONGODB_DB ?? "{WAITLIST_DATABASE}"' in source.read_text(), (
-        "the landing page writes to a different database now: update app.state.WAITLIST_DATABASE"
+def test_the_waitlist_database_is_the_one_production_writes_to() -> None:
+    # The refusal above only protects the waitlist while WAITLIST_DATABASE is the name production really
+    # uses, and the deploy script is what gives each environment its waitlist database.
+    deploy = Path(__file__).resolve().parents[3] / "infra/aws/server/deploy.sh"
+    if not deploy.exists():
+        pytest.skip("infra is not part of this checkout")
+    prod = next(
+        line for line in deploy.read_text().splitlines() if line.lstrip().startswith("prod)")
     )
+    assert f"WAITLIST_DB={WAITLIST_DATABASE} " in prod, (
+        "production's waitlist is a different database now: update app.state.WAITLIST_DATABASE"
+    )
+
+
+@pytest.mark.parametrize(
+    ("tenant", "waitlist"),
+    [
+        ("showbug_dev", "showbug_dev"),
+        ("Showbug_Dev", " showbug_dev "),
+        ("showbug_app", "SHOWBUG_APP"),
+    ],
+)
+def test_the_tenant_database_may_not_be_the_one_the_waitlist_uses(
+    tmp_path: Path, tenant: str, waitlist: str
+) -> None:
+    settings = make_settings(tmp_path, mongodb_db=tenant, waitlist_db=waitlist)
+    assert settings_problems(settings) == [
+        f"MONGODB_DB must not be WAITLIST_DB ({waitlist.strip().lower()!r}): it is the waitlist's"
+    ]
+
+
+def test_a_waitlist_database_of_its_own_is_fine_and_a_missing_one_does_not_stop_the_app(
+    tmp_path: Path,
+) -> None:
+    # The waitlist is a side feature of the API: without WAITLIST_DB its route answers 503, nothing else changes.
+    own = make_settings(tmp_path, mongodb_db="showbug_dev", waitlist_db="showbug_waitlist_dev")
+    assert settings_problems(own) == []
+    assert settings_problems(make_settings(tmp_path, waitlist_db=None)) == []
+    assert settings_problems(production(tmp_path, waitlist_db=None)) == []
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,444 @@
+"""
+The shapes of the management API, written down once for the OpenAPI document (app/openapi.py).
+
+These models only *describe*. The routes still build plain dicts (the views in app/tenancy) and the
+validation that decides which error code a bad value gets stays where it was; no request or response
+passes through a model at runtime. tests/test_openapi.py closes the gap the other way: every answer a route
+gives in the tests is parsed with its model here, so a view that drifts from its description fails a test.
+"""
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .sessions import Session
+
+Role = Literal["viewer", "member", "admin", "owner"]
+Cursor = Field(
+    description="Pass as `cursor` to get the next page; null when this is the last page.",
+    examples=[None],
+)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- errors -----------------------------------------------------------------------------------------
+
+
+class ErrorBody(Model):
+    code: str = Field(description="A stable snake_case word to branch on.", examples=["not_found"])
+    message: str = Field(
+        description="A fixed sentence for people and logs; never echoes your input.",
+        examples=["Not found, or you do not have access to it."],
+    )
+
+
+class Error(Model):
+    """Every failure of the management API, whatever raised it."""
+
+    error: ErrorBody
+
+
+# --- who you are, organisations, members --------------------------------------------------------------
+
+
+class User(Model):
+    id: str = Field(examples=["usr_0123456789abcdef"])
+    email: str
+    name: str | None
+    pictureUrl: str | None
+
+
+class OrgSummary(Model):
+    id: str = Field(examples=["org_0123456789abcdef"])
+    name: str
+    slug: str
+    status: Literal["active", "suspended"]
+    role: Role = Field(description="The caller's role (an API token's is capped at `admin`).")
+
+
+class Org(OrgSummary):
+    createdAt: datetime
+
+
+class TokenInfo(Model):
+    id: str
+    name: str
+    scopes: list[str]
+    expiresAt: datetime
+
+
+class Me(Model):
+    """Who the credential is. With an API token, `orgs` holds only the token's org and `token` describes it."""
+
+    user: User
+    orgs: list[OrgSummary]
+    token: TokenInfo | None = None
+
+
+class Member(Model):
+    userId: str
+    role: Role
+    email: str | None
+    name: str | None
+    pictureUrl: str | None
+    joinedAt: datetime
+
+
+class Members(Model):
+    members: list[Member]
+
+
+class RoleChanged(Model):
+    userId: str
+    role: Role
+
+
+class Invite(Model):
+    id: str = Field(examples=["inv_0123456789abcdef"])
+    email: str
+    role: Role
+    status: Literal["pending", "accepted", "revoked"]
+    emailStatus: Literal["queued", "sent", "failed"] | None = Field(
+        description="Whether the invitation email went out; null for an invite made before email existed."
+    )
+    createdAt: datetime
+    expiresAt: datetime
+
+
+class CreatedInvite(Invite):
+    token: str = Field(
+        description="The invite secret. Shown once; a replay of the create omits it."
+    )
+    url: str = Field(description="The link to send the invitee. Shown once; a replay omits it.")
+
+
+class Invites(Model):
+    invites: list[Invite]
+
+
+class Actor(Model):
+    type: str = Field(examples=["user"])
+    id: str
+
+
+class AuditEvent(Model):
+    id: str
+    actor: Actor
+    via: Actor | None = Field(
+        description="Set when an API token made the change: `{type: api_token, id: tok_...}`."
+    )
+    action: str = Field(examples=["project.created"])
+    target: dict[str, Any] | None
+    meta: dict[str, Any] | None
+    projectId: str | None
+    at: datetime
+
+
+class AuditEvents(Model):
+    events: list[AuditEvent]
+    nextCursor: str | None = Cursor
+
+
+# --- API tokens ---------------------------------------------------------------------------------------
+
+
+class ApiToken(Model):
+    id: str = Field(examples=["tok_0123456789abcdef"])
+    name: str
+    scopes: list[str] = Field(examples=[["projects:read", "sessions:read"]])
+    hint: str = Field(description="The last four characters of the secret, to tell tokens apart.")
+    status: Literal["active", "revoked", "expired"]
+    createdAt: datetime
+    expiresAt: datetime
+    lastUsedAt: datetime | None
+    revokedAt: datetime | None
+    createdBy: str = Field(description="The user the token acts for.")
+
+
+class CreatedApiToken(ApiToken):
+    token: str = Field(
+        description="The token itself, `sbp_` and 43 characters. Shown here once and never stored.",
+    )
+
+
+class ScopeInfo(Model):
+    name: str = Field(examples=["projects:write"])
+    description: str
+
+
+class ApiTokens(Model):
+    tokens: list[ApiToken]
+    scopes: list[ScopeInfo] = Field(description="Every scope a new token can be given.")
+
+
+# --- projects, origins, keys --------------------------------------------------------------------------
+
+
+class Limits(Model):
+    max_session_seconds: int = Field(examples=[180])
+    max_sessions_per_hour: int = Field(examples=[30])
+    max_sessions_per_month: int = Field(examples=[1000])
+    max_sessions_per_ip_hour: int = Field(examples=[10])
+
+
+class ProjectKey(Model):
+    id: str = Field(examples=["key_0123456789abcdef"])
+    publicKey: str = Field(
+        description="Goes in the page's script tag; not a secret.", examples=["pk_AbCd1234"]
+    )
+    label: str | None
+    status: Literal["active", "revoked"]
+    createdAt: datetime
+    revokedAt: datetime | None
+    lastUsedAt: datetime | None
+
+
+class ProjectKeys(Model):
+    keys: list[ProjectKey]
+
+
+class Project(Model):
+    id: str = Field(examples=["prj_0123456789abcdef"])
+    name: str
+    slug: str
+    status: Literal["active", "suspended"]
+    allowedOrigins: list[str] = Field(examples=[["https://app.example.com"]])
+    reviewRequired: bool
+    limits: Limits
+    createdAt: datetime
+    updatedAt: datetime | None
+
+
+class ProjectWithKeys(Project):
+    keys: list[ProjectKey]
+
+
+class Projects(Model):
+    projects: list[Project]
+
+
+class Origins(Model):
+    origins: list[str] = Field(examples=[["https://app.example.com", "https://www.example.com"]])
+
+
+# --- integrations -------------------------------------------------------------------------------------
+
+
+class DestinationHealth(Model):
+    failures: int
+    openUntil: datetime | None
+    lastError: str | None
+    lastErrorAt: datetime | None
+    lastOkAt: datetime | None
+
+
+class Destination(Model):
+    id: str = Field(examples=["dst_0123456789abcdef"])
+    kind: Literal["linear", "github", "webhook"]
+    status: Literal["setup", "active", "paused", "error"]
+    auth: Literal["oauth", "api_key", "app", "pat", "secret"]
+    account: dict[str, Any] = Field(description="Who it is connected as. Never a secret.")
+    config: dict[str, Any] = Field(
+        description="What was picked: team, repository, webhook URL, events."
+    )
+    health: DestinationHealth
+    previousSecretUntil: datetime | None
+    createdAt: datetime
+    updatedAt: datetime | None
+
+
+class Providers(Model):
+    linear: dict[str, bool]
+    github: dict[str, bool]
+    webhook: dict[str, list[str]]
+
+
+class Integrations(Model):
+    destinations: list[Destination]
+    providers: Providers = Field(description="Which connection methods this server offers.")
+
+
+class WebhookSecret(Model):
+    destination: Destination
+    secret: str = Field(
+        description="The signing secret. Shown once; a replay of the create omits it. "
+        "Verify deliveries with it (docs: tickets)."
+    )
+
+
+class Delivery(Model):
+    id: str = Field(examples=["dlv_0123456789abcdef"])
+    destinationId: str
+    kind: Literal["linear", "github", "webhook"]
+    sessionId: str
+    event: Literal["session.completed", "ticket.created"]
+    eventId: str
+    status: Literal["pending", "running", "succeeded", "dead", "cancelled"]
+    attempts: int
+    maxAttempts: int
+    nextAttemptAt: datetime | None
+    lastError: str | None
+    lastCode: int | None
+    lastLatencyMs: int | None
+    externalId: str | None
+    externalUrl: str | None
+    createdAt: datetime
+    updatedAt: datetime | None
+
+
+class Deliveries(Model):
+    deliveries: list[Delivery]
+    nextCursor: str | None = Cursor
+
+
+class TestResult(Model):
+    ok: bool
+    code: int | None
+    latencyMs: int
+    error: str | None
+
+
+class OAuthStart(Model):
+    url: str = Field(
+        description="Open this in a browser to authorise; the dashboard finishes the flow."
+    )
+
+
+class IntegrationOptions(Model):
+    """Live pickers from the provider. Linear: teams, labels, projects. GitHub: repos, labels."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+# --- sessions -----------------------------------------------------------------------------------------
+
+
+class SessionDetail(Session):
+    mediaChunks: int = Field(description="Stored video chunks.")
+    replaySegments: int = Field(description="Stored page-replay segments.")
+
+
+class Sessions(Model):
+    sessions: list[Session]
+    nextCursor: str | None = Cursor
+
+
+class TicketRetry(Model):
+    ticketStatus: str | None
+
+
+# --- request bodies -----------------------------------------------------------------------------------
+
+
+class CreateOrgBody(Model):
+    name: str = Field(min_length=1, max_length=120, examples=["Acme"])
+
+
+class RenameOrgBody(Model):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ChangeRoleBody(Model):
+    role: Role
+
+
+class CreateInviteBody(Model):
+    email: str = Field(examples=["dana@example.com"])
+    role: Role = Field(description="Only an owner can invite an owner, and an API token never can.")
+
+
+class CreateProjectBody(Model):
+    name: str = Field(min_length=1, max_length=120, examples=["Marketing site"])
+    allowedOrigins: list[str] = Field(
+        default=[],
+        max_length=50,
+        description="Pages allowed to use the project's keys: `scheme://host[:port]`, no path.",
+        examples=[["https://www.example.com"]],
+    )
+
+
+class UpdateProjectBody(Model):
+    """Send only what changes. At least one field is required."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    allowedOrigins: list[str] | None = Field(
+        default=None,
+        max_length=50,
+        description="Replaces the whole list; see the origins endpoints.",
+    )
+    reviewRequired: bool | None = None
+    status: Literal["active", "suspended"] | None = Field(
+        default=None, description="`suspended` stops the project's widgets accepting reports."
+    )
+    limits: dict[str, int] | None = Field(
+        default=None,
+        description="Any of max_session_seconds (30-600), max_sessions_per_hour (0-300), "
+        "max_sessions_per_month (0-10000), max_sessions_per_ip_hour (0-60).",
+    )
+
+
+class CreateKeyBody(Model):
+    label: str | None = Field(default=None, max_length=80, examples=["Production"])
+
+
+class AddOriginBody(Model):
+    origin: str = Field(examples=["https://app.example.com"])
+
+
+class CreateTokenBody(Model):
+    name: str = Field(min_length=1, max_length=80, examples=["CI deploy"])
+    scopes: list[str] = Field(min_length=1, examples=[["projects:read", "sessions:read"]])
+    expiresInDays: int = Field(default=30, ge=1, le=365)
+
+
+class ConnectLinearBody(Model):
+    apiKey: str = Field(max_length=200, description="A Linear personal API key.")
+
+
+class ConnectGithubBody(Model):
+    token: str = Field(max_length=300, description="A GitHub token that can create issues.")
+
+
+class CreateWebhookBody(Model):
+    url: str = Field(description="An https URL.", examples=["https://example.com/hooks/showbug"])
+    events: list[Literal["session.completed", "ticket.created"]] | None = Field(
+        default=None, description="Defaults to all events."
+    )
+
+
+class UpdateIntegrationBody(Model):
+    """Which fields apply depends on the integration's `kind`; others are rejected."""
+
+    status: Literal["active", "paused"] | None = None
+    teamId: str | None = Field(default=None, description="Linear.")
+    teamName: str | None = Field(default=None, description="Linear.")
+    labelIds: list[str] | None = Field(default=None, description="Linear.")
+    linearProjectId: str | None = Field(default=None, description="Linear.")
+    repo: str | None = Field(default=None, description="GitHub, `owner/name`.")
+    repoId: str | None = Field(default=None, description="GitHub.")
+    labels: list[str] | None = Field(default=None, description="GitHub labels, up to 10.")
+    url: str | None = Field(default=None, description="Webhook, https.")
+    events: list[Literal["session.completed", "ticket.created"]] | None = Field(
+        default=None, description="Webhook."
+    )
+
+
+REQUEST_MODELS: tuple[type[BaseModel], ...] = (
+    CreateOrgBody,
+    RenameOrgBody,
+    ChangeRoleBody,
+    CreateInviteBody,
+    CreateProjectBody,
+    UpdateProjectBody,
+    CreateKeyBody,
+    AddOriginBody,
+    CreateTokenBody,
+    ConnectLinearBody,
+    ConnectGithubBody,
+    CreateWebhookBody,
+    UpdateIntegrationBody,
+)

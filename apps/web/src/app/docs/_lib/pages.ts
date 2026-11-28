@@ -73,6 +73,35 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
     ],
   },
   {
+    title: "Automate",
+    pages: [
+      {
+        href: "/docs/api-tokens",
+        title: "API tokens",
+        description:
+          "Give a script, CI job or AI agent its own credential, and choose what it may do.",
+      },
+      {
+        href: "/docs/rest-api",
+        title: "REST API",
+        description:
+          "Base URL, authentication, errors, pagination and every endpoint, with curl examples.",
+      },
+      {
+        href: "/docs/cli",
+        title: "CLI",
+        description:
+          "Manage projects, keys, integrations and sessions from a terminal or a CI job.",
+      },
+      {
+        href: "/docs/mcp",
+        title: "MCP server",
+        description:
+          "Let Claude Code, Cursor and other AI agents manage your Showbug account.",
+      },
+    ],
+  },
+  {
     title: "Reference",
     pages: [
       {

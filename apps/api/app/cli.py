@@ -19,6 +19,10 @@ async def migrate() -> None:
         sys.exit("MONGODB_URI is not set")
     async with await Mongo.connect(settings.mongodb_uri, settings.mongodb_db) as mongo:
         print(f"{settings.mongodb_db}: migrations applied: {await mongo.migrate()}")
+        if settings.waitlist_db:
+            print(
+                f"{settings.waitlist_db}: {await mongo.waitlist(settings.waitlist_db).ensure_indexes()}"
+            )
 
 
 async def import_env_destination(org_id: str, project_id: str) -> None:

@@ -9,6 +9,7 @@ an invite or by the operator) is linked instead of duplicated.
 Signing in mints a dashboard token: random, shown once, stored only as a hash, dead after a week.
 """
 
+import asyncio
 import hmac
 import re
 import time
@@ -17,7 +18,7 @@ from typing import Any, Final, cast
 from ..db import DuplicateKey
 from ..state import Services
 from . import tokens
-from .dashboard_auth import SESSION_LIFETIME, Actor
+from .dashboard_auth import API_TOKEN_ROLE_CAP, SESSION_LIFETIME, Actor, rank
 from .errors import DomainError, Forbidden, Invalid, NotFound, RateLimited, Unauthenticated
 from .google import GoogleIdentity
 from .ids import new_id
@@ -198,25 +199,32 @@ async def sign_out(services: Services, actor: Actor) -> None:
 
 
 async def me(services: Services, actor: Actor) -> dict[str, Any]:
+    """Who the credential is. An API token is one org's, so only that org is listed, and the token is described."""
+    grant = actor.api_token
     system = services.mongo.system("my_memberships")
     memberships = await system.coll("memberships").find(
         {"user_id": actor.user_id}, limit=MAX_ORGS_SHOWN, sort=[("created_at", 1)]
     )
     orgs: list[dict[str, Any]] = []
-    for membership in memberships:
-        org = await system.coll("orgs").find_one({"_id": membership["org_id"]})
+    mine = [m for m in memberships if grant is None or m["org_id"] == grant.org_id]
+    # One round trip for all the org rows, not one each.
+    rows = await asyncio.gather(*(system.coll("orgs").find_one({"_id": m["org_id"]}) for m in mine))
+    for membership, org in zip(mine, rows, strict=True):
         if org is None or org.get("status") == "deleting":
             continue
+        role = membership["role"]
+        if grant is not None and rank(role) > rank(API_TOKEN_ROLE_CAP):
+            role = API_TOKEN_ROLE_CAP  # what the token can act as, the same as `org_access` allows
         orgs.append(
             {
                 "id": org["_id"],
                 "name": org["name"],
                 "slug": org["slug"],
                 "status": org["status"],
-                "role": membership["role"],
+                "role": role,
             }
         )
-    return {
+    answer: dict[str, Any] = {
         "user": {
             "id": actor.user_id,
             "email": actor.email,
@@ -225,3 +233,11 @@ async def me(services: Services, actor: Actor) -> dict[str, Any]:
         },
         "orgs": orgs,
     }
+    if grant is not None:
+        answer["token"] = {
+            "id": grant.id,
+            "name": grant.name,
+            "scopes": sorted(grant.scopes),
+            "expiresAt": grant.expires_at,
+        }
+    return answer

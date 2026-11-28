@@ -52,6 +52,13 @@ class Settings:
     # `scrypt$...` form app/tenancy/passwords.py writes.
     demo_login_email: str | None = None
     demo_login_password_hash: str | None = field(default=None, repr=False)
+    # Outbound email (docs/deploy.md, "Email"). "ses" sends through AWS SES with the machine's own
+    # credentials; "log" only writes the message to the log, for development. The sender must be an
+    # address on a verified SES identity.
+    email_provider: str = "log"
+    email_from: str = "Showbug <noreply@showbugai.com>"
+    email_reply_to: str | None = None
+    ses_region: str = "ap-south-1"
 
     # Integrations (docs/integrations.md). Each provider is offered only when its keys are set.
     linear_client_id: str | None = None
@@ -62,9 +69,23 @@ class Settings:
     github_app_client_id: str | None = None
     github_app_client_secret: str | None = field(default=None, repr=False)
     github_app_webhook_secret: str | None = field(default=None, repr=False)
+    # Connections kept open to MongoDB. A new one costs several round trips (TLS and sign-in), which is
+    # about a second to a distant Atlas cluster, so a burst of requests must not wait for them.
+    mongodb_min_pool: int = 10
     # Concurrent jobs per worker process, and whether the API process runs one (development only).
     worker_concurrency: int = 8
     delivery_worker_in_api: bool = True
+    # Requests per minute one API token may make (app/ratelimit.py).
+    api_token_rate_per_minute: int = 120
+
+    # The landing page's waitlist (docs/deploy.md, "Waitlist"): POST /api/v1/waitlist, in a database of its
+    # own, never next to tenant data. Until the database and the salt are both set the route answers 503;
+    # development falls back to local values, a deployment must say them.
+    waitlist_db: str | None = None
+    # Salt of the hash that stands in for a visitor's IP address. Keep it stable: it keys the rate limit.
+    waitlist_ip_salt: str | None = field(default=None, repr=False)
+    # Pages whose browsers may call the route, as written (app/routes/waitlist.py puts them in normal form).
+    waitlist_allowed_origins: tuple[str, ...] = ()
 
     @property
     def demo_login_enabled(self) -> bool:
@@ -79,6 +100,7 @@ class Settings:
     def from_env(cls) -> "Settings":
         load_dotenv(API_ROOT / ".env")
         environment = os.environ.get("APP_ENV", "development")
+        prod = _is_production(environment)
         return cls(
             data_dir=Path(os.environ.get("DATA_DIR", API_ROOT / ".data")),
             environment=environment,
@@ -107,6 +129,13 @@ class Settings:
             demo_login_email=(os.environ.get("DEMO_LOGIN_EMAIL") or "").strip() or None,
             demo_login_password_hash=(os.environ.get("DEMO_LOGIN_PASSWORD_HASH") or "").strip()
             or None,
+            # A production-grade deployment sends for real unless told otherwise.
+            email_provider=(
+                _opt("EMAIL_PROVIDER") or ("ses" if _is_production(environment) else "log")
+            ).lower(),
+            email_from=_opt("EMAIL_FROM") or cls.email_from,
+            email_reply_to=_opt("EMAIL_REPLY_TO"),
+            ses_region=_opt("SES_REGION") or cls.ses_region,
             linear_client_id=_opt("LINEAR_OAUTH_CLIENT_ID"),
             linear_client_secret=_opt("LINEAR_OAUTH_CLIENT_SECRET"),
             github_app_id=_opt("GITHUB_APP_ID"),
@@ -117,7 +146,15 @@ class Settings:
             github_app_client_id=_opt("GITHUB_APP_CLIENT_ID"),
             github_app_client_secret=_opt("GITHUB_APP_CLIENT_SECRET"),
             github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
+            mongodb_min_pool=max(0, int(os.environ.get("MONGODB_MIN_POOL") or 10)),
             worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
+            api_token_rate_per_minute=max(
+                1, int(os.environ.get("API_TOKEN_RATE_PER_MINUTE") or 120)
+            ),
+            waitlist_db=_opt("WAITLIST_DB") or (None if prod else "showbug_waitlist_dev"),
+            waitlist_ip_salt=_opt("WAITLIST_IP_SALT") or (None if prod else "dev-only-salt"),
+            waitlist_allowed_origins=_csv("WAITLIST_ALLOWED_ORIGINS")
+            or (() if prod else _LOCAL_WEB_ORIGINS),
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"
             and not _is_production(environment),
@@ -126,6 +163,14 @@ class Settings:
 
 def _opt(name: str) -> str | None:
     return (os.environ.get(name) or "").strip() or None
+
+
+def _csv(name: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in (os.environ.get(name) or "").split(",") if part.strip())
+
+
+# Where the web app runs on a developer's machine: the waitlist form may call a local API from there.
+_LOCAL_WEB_ORIGINS = ("http://localhost:3000", "http://localhost:3001")
 
 
 def _is_production(environment: str) -> bool:

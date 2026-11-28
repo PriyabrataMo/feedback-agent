@@ -111,7 +111,7 @@ tickets (session_id, sink, external_id, url, dedupe_group_id, embedding vector)
 | Layer | Pick | Why |
 |---|---|---|
 | SDK | TypeScript + esbuild/tsup | Small bundle |
-| API | FastAPI (Python, uv) in `apps/api` | Decided over Next route handlers/Hono: the whole backend in one language. The Next app only serves the dashboard, demo and landing/waitlist. |
+| API | FastAPI (Python, uv) in `apps/api` | Decided over Next route handlers/Hono: the whole backend in one language. The Next app only serves the dashboard, demo and landing page (its waitlist form posts to the API). |
 | DB | Postgres + pgvector (SQLite until then) | Metadata + dedupe in one |
 | Queue | In-process asyncio queue today (state lives in the DB, jobs are idempotent); SQS, or arq + Redis, later | Simple first |
 | Storage | S3 + KMS | Already planned |

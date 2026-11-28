@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Annotated, Protocol, cast
+from typing import Annotated, Final, Protocol, cast
 
 import httpx
 from fastapi import Depends, FastAPI, Request
@@ -23,6 +23,8 @@ from fastapi import Depends, FastAPI, Request
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Mongo
+from .mail.sender import EmailSender, LogSender, build_sender
+from .ratelimit import RateLimiter
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
@@ -31,8 +33,11 @@ from .tenancy.google import GoogleVerifier, JwksGoogleVerifier
 from .tenancy.passwords import PasswordHasher
 from .tenancy.secretbox import SecretBox
 
-# The landing page's waitlist lives here. Tenant data is never created next to a public form's.
+# The landing page's waitlist lives here in production (WAITLIST_DB; app/db/waitlist.py). Tenant data is
+# never created next to a public form's. infra/mongo/gen_roles.py reads this line.
 WAITLIST_DATABASE = "showbug"
+# Sign-ups one visitor may make a minute (app/routes/waitlist.py).
+WAITLIST_RATE_PER_MINUTE: Final = 5
 
 
 class ConfigError(RuntimeError):
@@ -93,6 +98,14 @@ class Services:
     clock: Clock = field(default_factory=SystemClock)
     # None when GOOGLE_CLIENT_ID is not set: Google sign-in then answers 503 `google_not_configured`.
     google: GoogleVerifier | None = None
+    # Outbound email (app/mail). `open_services` picks the provider from the settings.
+    email: EmailSender = field(default_factory=LogSender)
+    # One bucket per API token (app/ratelimit.py). `open_services` sizes it from the settings.
+    token_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(120))
+    # One bucket per visitor of the public waitlist form, keyed by a hash of the IP (app/routes/waitlist.py).
+    waitlist_limiter: RateLimiter = field(
+        default_factory=lambda: RateLimiter(WAITLIST_RATE_PER_MINUTE)
+    )
 
 
 type WorkerFactory = Callable[[Services], Worker]
@@ -139,6 +152,12 @@ def settings_problems(settings: Settings) -> list[str]:
         # Compared without regard to case because MongoDB refuses two database names that differ only
         # by case, so "Showbug" would fail at its first write with a far less helpful message.
         problems.append(f"MONGODB_DB must not be {WAITLIST_DATABASE!r}: the waitlist's database")
+    elif (
+        waitlist_db := (settings.waitlist_db or "").strip().lower()
+    ) == settings.mongodb_db.lower():
+        problems.append(
+            f"MONGODB_DB must not be WAITLIST_DB ({waitlist_db!r}): it is the waitlist's"
+        )
     backend = settings.storage_backend
     if backend not in ("local", "s3"):
         problems.append("STORAGE_BACKEND must be 'local' or 's3'")
@@ -149,6 +168,8 @@ def settings_problems(settings: Settings) -> list[str]:
             problems.append("S3_REGION is not set")
     elif settings.is_production:
         problems.append("STORAGE_BACKEND must be 's3' in production")
+    if settings.email_provider not in ("ses", "log"):
+        problems.append("EMAIL_PROVIDER must be 'ses' or 'log'")
     if settings.is_production:
         if _missing(settings.secrets_key):
             problems.append("SECRETS_KEY is not set")
@@ -184,6 +205,7 @@ async def open_services(
     worker: WorkerFactory | None = None,
     clock: Clock | None = None,
     google: GoogleVerifier | None = None,
+    email: EmailSender | None = None,
 ) -> AsyncIterator[Services]:
     """
     Check the settings, connect, and build `Services`; close what was opened on the way out.
@@ -191,8 +213,8 @@ async def open_services(
     Development and tests bring the schema up to date. Production never migrates by itself: it refuses
     to start on a database whose migrations are behind (`python -m app.cli migrate`).
 
-    A `mongo`, `storage` or `realtime` passed in is used as given and left open on exit; tests pass
-    theirs. `worker` is a factory, because a worker needs the other services: it receives them (with a
+    A `mongo`, `storage`, `realtime` or `email` sender passed in is used as given and left open on exit;
+    tests pass theirs. `worker` is a factory, because a worker needs the other services: it receives them (with a
     NullWorker in its place) and must keep only what it needs. The worker it returns is stopped on exit
     but never started here: the web app starts it, the CLI does not.
     """
@@ -202,7 +224,11 @@ async def open_services(
     async with AsyncExitStack() as stack:
         secrets = SecretBox.from_settings(settings)
         if mongo is None:
-            mongo = await Mongo.connect(cast(str, settings.mongodb_uri), settings.mongodb_db)
+            mongo = await Mongo.connect(
+                cast(str, settings.mongodb_uri),
+                settings.mongodb_db,
+                minPoolSize=settings.mongodb_min_pool,
+            )
             stack.push_async_callback(mongo.close)
         if settings.is_production:
             if not await mongo.schema_is_current():
@@ -237,6 +263,8 @@ async def open_services(
             worker=NullWorker(),
             clock=clock or SystemClock(),
             google=google,
+            email=email or build_sender(settings),
+            token_limiter=RateLimiter(settings.api_token_rate_per_minute),
         )
         if worker is not None:
             services = replace(services, worker=worker(services))

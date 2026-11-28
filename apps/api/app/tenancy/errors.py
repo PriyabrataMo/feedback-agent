@@ -67,7 +67,13 @@ class RateLimited(DomainError):
     default_status = 429
     default_code = "rate_limited"
 
-    def __init__(self, code: str | None = None, *, retry_after: int | None = None):
-        headers = {"Retry-After": str(max(1, retry_after))} if retry_after else None
-        super().__init__(code, headers=headers)
+    def __init__(
+        self,
+        code: str | None = None,
+        *,
+        retry_after: int | None = None,
+        headers: Mapping[str, str] | None = None,
+    ):
+        wait = {"Retry-After": str(max(1, retry_after))} if retry_after else {}
+        super().__init__(code, headers={**(headers or {}), **wait})
         self.retry_after = retry_after

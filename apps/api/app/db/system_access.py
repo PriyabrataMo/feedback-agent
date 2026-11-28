@@ -128,6 +128,12 @@ PURPOSES: Final[dict[str, Purpose]] = {
             orgs={FIND_ONE: keyed("_id")},
         ),
         _purpose(
+            "api_token_lookup",
+            "Resolve a presented API token, by the hash of its secret, to the org, creator and scopes it "
+            "was issued for before any scope exists, and stamp when it was last used.",
+            api_tokens={FIND_ONE: keyed("token_hash"), UPDATE_ONE: keyed("token_hash")},
+        ),
+        _purpose(
             "my_memberships",
             "List the orgs the signed-in user belongs to; keyed by the verified user id.",
             memberships={FIND: keyed("user_id")},
@@ -164,6 +170,12 @@ PURPOSES: Final[dict[str, Purpose]] = {
             "Integration worker: claim the next due delivery (or one whose lease expired), release "
             "leases on shutdown, and report queue depth. The job then runs under the row's own scope.",
             deliveries={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
+        ),
+        _purpose(
+            "email_queue",
+            "Mail worker: claim the next due email job (or one whose lease expired), release leases on "
+            "shutdown, and report queue depth. The job then runs under its own org's scope.",
+            email_jobs={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
         ),
         _purpose(
             "oauth_callback",

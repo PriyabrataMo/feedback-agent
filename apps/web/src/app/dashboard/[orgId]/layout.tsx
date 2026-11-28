@@ -1,61 +1,17 @@
 import { Suspense } from "react";
 import { Brand } from "@/components/app/brand";
-import {
-  Breadcrumbs,
-  MobileNav,
-  OrgSwitcher,
-  SearchBox,
-  SideNav,
-  UserMenu,
-} from "@/components/app/shell-nav";
-import { ThemeToggle } from "@/components/landing/theme-toggle";
+import { Sidebar, TopBar } from "@/components/app/shell-nav";
 import { Toaster } from "@/components/ui/sonner";
-import { getProjects, orgContext } from "@/lib/server/data";
+import { pageQueries } from "@/lib/query/queries";
+import { Hydrate } from "@/lib/server/prefetch";
 
 type Params = LayoutProps<"/dashboard/[orgId]">["params"];
 
-async function shell(params: Params) {
-  const { orgId } = await params;
-  const { me, org } = await orgContext(orgId);
-  const projects = (await getProjects(org.id)).map(({ id, name }) => ({
-    id,
-    name,
-  }));
-  return { me, org, projects };
-}
-
-async function Sidebar({ params }: { params: Params }) {
-  const { me, org, projects } = await shell(params);
-  return (
-    <>
-      <OrgSwitcher orgs={me.orgs} current={org} />
-      {org.status === "suspended" && (
-        <p
-          role="status"
-          className="rounded-md bg-lz-red px-3 py-2 text-sm font-medium text-lz-red-fg"
-        >
-          This organisation is suspended. Its widgets do not accept reports.
-        </p>
-      )}
-      <SideNav orgId={org.id} projects={projects} />
-    </>
-  );
-}
-
-async function TopBar({ params }: { params: Params }) {
-  const { me, org, projects } = await shell(params);
-  return (
-    <>
-      <MobileNav orgId={org.id} projects={projects} />
-      <Breadcrumbs org={org} projects={projects} />
-      <div className="ml-auto flex items-center gap-2">
-        <SearchBox orgId={org.id} />
-        <ThemeToggle className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]" />
-        <UserMenu user={me.user} />
-      </div>
-    </>
-  );
-}
+/** The frame reads who you are and the projects; both halves of it share one set of API calls. */
+const frame = (params: Params, children: (orgId: string) => React.ReactNode) =>
+  params.then(({ orgId }) => (
+    <Hydrate queries={pageQueries.shell(orgId)}>{children(orgId)}</Hydrate>
+  ));
 
 function Skeleton({ rows }: { rows: number }) {
   return (
@@ -84,7 +40,9 @@ export default function OrgLayout({
           <Brand href="/dashboard" className="text-base" />
         </div>
         <Suspense fallback={<Skeleton rows={5} />}>
-          <Sidebar params={params} />
+          {frame(params, (orgId) => (
+            <Sidebar orgId={orgId} />
+          ))}
         </Suspense>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -94,7 +52,9 @@ export default function OrgLayout({
               <div className="h-5 w-48 animate-pulse rounded bg-muted" />
             }
           >
-            <TopBar params={params} />
+            {frame(params, (orgId) => (
+              <TopBar orgId={orgId} />
+            ))}
           </Suspense>
         </header>
         <main id="main" className="min-w-0 flex-1">

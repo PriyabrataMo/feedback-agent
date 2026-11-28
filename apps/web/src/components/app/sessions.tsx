@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ExternalLink, X } from "lucide-react";
+import { PrefetchLink } from "@/components/app/prefetch-link";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -37,17 +37,17 @@ export function SessionFilters({
 }: {
   projects: { id: string; name: string }[];
 }) {
-  const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const q = params.get("q");
 
+  // The filters are the URL, and the page reads it from here: changing it needs no trip to the server.
   function set(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     const qs = next.toString();
-    router.push(qs ? `${pathname}?${qs}` : pathname);
+    window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
   }
 
   const select = (
@@ -150,12 +150,12 @@ export function SessionsTable({
                 <SessionStatus status={s.status} />
               </TableCell>
               <TableCell className="max-w-md">
-                <Link
+                <PrefetchLink
                   href={`${base}/${s.id}`}
                   className="block truncate font-semibold text-primary hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   {s.summary || "Recorded session"}
-                </Link>
+                </PrefetchLink>
                 <span
                   className="block truncate text-sm text-muted-foreground"
                   title={s.url}

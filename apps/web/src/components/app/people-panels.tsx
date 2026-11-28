@@ -1,12 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import {
-  changeRole,
-  createInvite,
-  removeMember,
-  revokeInvite,
-} from "@/app/actions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,10 +17,12 @@ import {
 import {
   ROLES,
   atLeast,
+  type CreatedInvite,
   type Invite,
   type Member,
   type Role,
 } from "@/lib/platform";
+import { changes } from "@/lib/query/changes";
 import { FormError } from "./bits";
 import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
@@ -164,7 +160,8 @@ export function MembersTable({
                       onChange={(role) =>
                         start(async () => {
                           await run(
-                            () => changeRole(orgId, member.userId, role),
+                            () =>
+                              changes.changeRole(orgId, member.userId, role),
                             "Role updated",
                           );
                         })
@@ -185,7 +182,7 @@ export function MembersTable({
                       body="They lose access to this organisation's projects and sessions immediately. You can invite them again later."
                       confirm="Remove member"
                       done="Member removed"
-                      action={() => removeMember(orgId, member.userId)}
+                      action={() => changes.removeMember(orgId, member.userId)}
                     />
                   )}
                 </TableCell>
@@ -195,6 +192,54 @@ export function MembersTable({
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+/** What the email is doing, in a word. An accepted invite needs no more email. */
+function inviteState(invite: Invite) {
+  if (invite.status === "accepted")
+    return { label: "Accepted", variant: "default" } as const;
+  switch (invite.emailStatus) {
+    case "sent":
+      return { label: "Sent", variant: "secondary" } as const;
+    case "failed":
+      return { label: "Failed", variant: "destructive" } as const;
+    case "queued":
+      return { label: "Sending…", variant: "outline" } as const;
+    default:
+      return { label: "Link only", variant: "outline" } as const;
+  }
+}
+
+function ResendButton({
+  orgId,
+  invite,
+  onSent,
+}: {
+  orgId: string;
+  invite: Invite;
+  onSent: (invite: CreatedInvite) => void;
+}) {
+  const [pending, start] = useTransition();
+  const retry = invite.emailStatus === "failed";
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={pending}
+      aria-label={`${retry ? "Retry" : "Resend"} the invite to ${invite.email}`}
+      onClick={() =>
+        start(async () => {
+          const result = await run(
+            () => changes.resendInvite(orgId, invite.id),
+            `Invitation sent to ${invite.email}`,
+          );
+          if (result?.ok) onSent(result.data);
+        })
+      }
+    >
+      {pending ? "Sending…" : retry ? "Retry" : "Resend"}
+    </Button>
   );
 }
 
@@ -213,19 +258,24 @@ export function InvitePanel({
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ email: string; url: string } | null>(null);
 
+  // The link is the fallback for an email that does not arrive. Built from where this dashboard is
+  // open, so it works wherever it is hosted.
+  function showLink(invite: CreatedInvite) {
+    setLink({
+      email: invite.email,
+      url: `${window.location.origin}/invite/${invite.token}`,
+    });
+  }
+
   function submit() {
     setError(null);
     start(async () => {
-      const result = await createInvite(orgId, email.trim(), role);
+      const result = await changes.createInvite(orgId, email.trim(), role);
       if (!result.ok) {
         setError(result.error);
         return;
       }
-      // Built from where this dashboard is open, so the link works wherever it is hosted.
-      setLink({
-        email: result.data.email,
-        url: `${window.location.origin}/invite/${result.data.token}`,
-      });
+      showLink(result.data);
       setEmail("");
     });
   }
@@ -256,7 +306,7 @@ export function InvitePanel({
           />
         </div>
         <Button type="submit" disabled={pending}>
-          {pending ? "Creating…" : "Create invite link"}
+          {pending ? "Sending…" : "Send invite"}
         </Button>
       </form>
       <FormError message={error} />
@@ -267,8 +317,12 @@ export function InvitePanel({
           className="space-y-2 rounded-md border-l-4 border-l-primary bg-accent p-4"
         >
           <p className="text-[0.9375rem]">
-            Send this link to <strong>{link.email}</strong>. It works once, for
-            that address only, and expires in 7 days. It is shown only now.
+            Invitation sent to <strong>{link.email}</strong>. It works once, for
+            that address only, and expires in 7 days.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Not arrived? Copy the link and send it yourself. It is shown only
+            now.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="sb-code min-w-0 flex-1 truncate">{link.url}</code>
@@ -280,13 +334,14 @@ export function InvitePanel({
       {invites.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-border">
           <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-[0.9375rem] font-semibold">
-            Pending invites ({invites.length})
+            Invites ({invites.length})
           </h3>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Invited</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Expires</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -294,27 +349,51 @@ export function InvitePanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {invites.map((invite) => (
-                <TableRow key={invite.id}>
-                  <TableCell>{invite.email}</TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{ROLE_LABEL[invite.role]}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <LocalTime iso={invite.expiresAt} dateOnly />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <ConfirmButton
-                      label="Revoke"
-                      title="Revoke this invite?"
-                      body={`The link sent to ${invite.email} stops working.`}
-                      confirm="Revoke invite"
-                      done="Invite revoked"
-                      action={() => revokeInvite(orgId, invite.id)}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
+              {invites.map((invite) => {
+                const state = inviteState(invite);
+                const open = invite.status === "pending";
+                return (
+                  <TableRow key={invite.id}>
+                    <TableCell>{invite.email}</TableCell>
+                    <TableCell>
+                      <Badge variant="secondary">
+                        {ROLE_LABEL[invite.role]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={state.variant}>{state.label}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      {open ? (
+                        <LocalTime iso={invite.expiresAt} dateOnly />
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {open && (
+                        <span className="inline-flex items-center gap-1">
+                          <ResendButton
+                            orgId={orgId}
+                            invite={invite}
+                            onSent={showLink}
+                          />
+                          <ConfirmButton
+                            label="Revoke"
+                            title="Revoke this invite?"
+                            body={`The link sent to ${invite.email} stops working.`}
+                            confirm="Revoke invite"
+                            done="Invite revoked"
+                            action={() =>
+                              changes.revokeInvite(orgId, invite.id)
+                            }
+                          />
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>

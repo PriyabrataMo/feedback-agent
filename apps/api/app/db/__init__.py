@@ -28,6 +28,7 @@ from .scoped import (
 )
 from .specs import ID_PATTERN, ID_RE, SPECS, Kind
 from .system_access import PURPOSES, Purpose, SystemDb
+from .waitlist import Waitlist
 
 __all__ = [
     "ID_PATTERN",
@@ -54,5 +55,6 @@ __all__ = [
     "TenancyViolation",
     "Tx",
     "Unavailable",
+    "Waitlist",
     "WriteResult",
 ]

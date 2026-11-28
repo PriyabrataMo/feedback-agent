@@ -1,15 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import {
-  loadOptions,
-  removeDestination,
-  rotateSecret,
-  testDestination,
-  updateDestination,
-} from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
+import { loadOptions } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
 import { Lozenge } from "@/components/app/bits";
 import { ConfirmButton, selectClass } from "@/components/app/confirm";
 import { LocalTime } from "@/components/app/local-time";
@@ -23,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { changes, reloadIntegrations } from "@/lib/query/changes";
 import { SecretOnce } from "./connect";
 import { KIND_LABEL, type Destination, type Options } from "./types";
 
@@ -119,7 +113,6 @@ function TrackerSettings({
   dest: Destination;
   canEdit: boolean;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const linear = dest.kind === "linear";
   const [team, setTeam] = useState(dest.config.team_id ?? "");
@@ -149,16 +142,14 @@ function TrackerSettings({
           labels,
         };
     start(async () => {
-      const result = await updateDestination(
+      const result = await changes.updateDestination(
         ids.orgId,
         ids.projectId,
         dest.id,
         patch,
       );
-      if (result.ok) {
-        toast.success("Saved");
-        router.refresh();
-      } else toast.error(result.error);
+      if (result.ok) toast.success("Saved");
+      else toast.error(result.error);
     });
   }
 
@@ -248,7 +239,6 @@ function WebhookSettings({
   dest: Destination;
   canEdit: boolean;
 }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   const [secret, setSecret] = useState<string | null>(null);
   return (
@@ -257,7 +247,7 @@ function WebhookSettings({
         className="flex flex-wrap items-end gap-2"
         action={(form) =>
           start(async () => {
-            const result = await updateDestination(
+            const result = await changes.updateDestination(
               ids.orgId,
               ids.projectId,
               dest.id,
@@ -265,10 +255,8 @@ function WebhookSettings({
                 url: String(form.get("url") ?? ""),
               },
             );
-            if (result.ok) {
-              toast.success("Saved");
-              router.refresh();
-            } else toast.error(result.error);
+            if (result.ok) toast.success("Saved");
+            else toast.error(result.error);
           })
         }
       >
@@ -296,7 +284,7 @@ function WebhookSettings({
             disabled={pending}
             onClick={() =>
               start(async () => {
-                const result = await rotateSecret(
+                const result = await changes.rotateSecret(
                   ids.orgId,
                   ids.projectId,
                   dest.id,
@@ -325,7 +313,7 @@ function WebhookSettings({
         onOpenChange={(open) => {
           if (!open) {
             setSecret(null);
-            router.refresh();
+            void reloadIntegrations(ids.orgId, ids.projectId);
           }
         }}
       >
@@ -342,7 +330,7 @@ function WebhookSettings({
               secret={secret}
               onDone={() => {
                 setSecret(null);
-                router.refresh();
+                void reloadIntegrations(ids.orgId, ids.projectId);
               }}
             />
           )}
@@ -361,7 +349,7 @@ function TestButton({ ids, dest }: { ids: Ids; dest: Destination }) {
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const result = await testDestination(
+          const result = await changes.testDestination(
             ids.orgId,
             ids.projectId,
             dest.id,
@@ -385,7 +373,6 @@ function TestButton({ ids, dest }: { ids: Ids; dest: Destination }) {
 }
 
 function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
-  const router = useRouter();
   const [pending, start] = useTransition();
   if (dest.status !== "active" && dest.status !== "paused") return null;
   const next = dest.status === "active" ? "paused" : "active";
@@ -396,7 +383,7 @@ function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const result = await updateDestination(
+          const result = await changes.updateDestination(
             ids.orgId,
             ids.projectId,
             dest.id,
@@ -404,8 +391,7 @@ function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
               status: next,
             },
           );
-          if (result.ok) router.refresh();
-          else toast.error(result.error);
+          if (!result.ok) toast.error(result.error);
         })
       }
     >
@@ -463,7 +449,7 @@ export function DestinationCard({
               confirm="Remove"
               done="Removed"
               action={() =>
-                removeDestination(ids.orgId, ids.projectId, dest.id)
+                changes.removeDestination(ids.orgId, ids.projectId, dest.id)
               }
             />
           )}

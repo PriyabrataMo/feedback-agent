@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
 import { WaitlistForm } from "@/components/landing/waitlist-form";
+import { publicApiUrl } from "@/lib/server/data";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const workflow = [
@@ -817,7 +818,7 @@ export default function Home() {
               </ul>
             </div>
             <div className="rounded-2xl border border-sb-line bg-sb-paper p-5 text-sb-ink shadow-[0_24px_70px_-48px_rgba(17,22,43,0.55)] sm:p-7">
-              <WaitlistForm />
+              <WaitlistForm apiUrl={publicApiUrl()} />
             </div>
           </div>
         </section>

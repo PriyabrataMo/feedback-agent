@@ -9,6 +9,7 @@ what it was asked to do:
                       header must be the one that was signed.
     ScriptedRealtime  a voice provider that answers like the mock one, or fails when told to.
     RecordingWorker   counts wake-ups instead of making tickets.
+    RecordingEmail    keeps the emails it was asked to send, or fails when told to.
     ManualClock       (tenancy_kit) time that only moves when the test moves it.
 
 conftest.py wires them into the `services` fixture. `make_app` and `api_client` turn that into something
@@ -35,6 +36,7 @@ from tenancy_kit import NOW, ManualClock
 
 from app.config import Settings
 from app.db import Mongo
+from app.mail.sender import Email, EmailSender
 from app.realtime import ClientSession, RealtimeProvider
 from app.state import Clock, Services, Worker, install, open_services
 from app.storage import StorageProvider
@@ -164,6 +166,27 @@ class RecordingWorker:
         self.wakes += 1
 
 
+# --- email ------------------------------------------------------------------------------------------
+
+
+class RecordingEmail:
+    """Implements `app.mail.sender.EmailSender`. A message that was refused is not in `sent`."""
+
+    def __init__(self) -> None:
+        self.sent: list[Email] = []
+        self._failures: list[BaseException] = []
+
+    def fail_next(self, error: BaseException, *, times: int = 1) -> None:
+        """Make the next `times` sends raise `error`: an EmailError, or anything else to play a bug."""
+        self._failures.extend([error] * times)
+
+    async def send(self, email: Email) -> str:
+        if self._failures:
+            raise self._failures.pop(0)
+        self.sent.append(email)
+        return f"msg-{len(self.sent)}"
+
+
 # --- services, app, client --------------------------------------------------------------------------
 
 
@@ -189,6 +212,7 @@ async def services_for(
     worker: Worker | None = None,
     clock: Clock | None = None,
     google: Any = None,
+    email: EmailSender | None = None,
     **settings: Any,
 ) -> AsyncIterator[Services]:
     """
@@ -203,6 +227,7 @@ async def services_for(
         worker=(lambda _: worker) if worker is not None else None,
         clock=clock or ManualClock(),
         google=google,
+        email=email,
     ) as services:
         yield services
 
@@ -213,6 +238,33 @@ def make_app(services: Services, *routers: APIRouter) -> FastAPI:
     install(app, services)
     for router in routers:
         app.include_router(router)
+    return app
+
+
+def make_platform_app(services: Services) -> FastAPI:
+    """
+    The management API as `create_app` assembles it in platform mode: every control-plane router, the OpenAPI
+    document and `/mcp`, plus what those routes read from `app.state`. Integrations calls go to a fake
+    provider that always answers 500, so a test that does not mean to reach one finds out.
+    """
+    from app.openapi import install_openapi
+    from app.routes import dashboard, integrations, mcp, org_sessions, tokens
+
+    app = make_app(
+        services,
+        dashboard.router,
+        tokens.router,
+        org_sessions.router,
+        integrations.router,
+        integrations.public,
+        mcp.router,
+    )
+    app.state.settings = services.settings
+    app.state.local_storage = services.storage
+    app.state.ticket_http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(500))
+    )
+    install_openapi(app)
     return app
 
 
@@ -251,7 +303,21 @@ def sdk_headers(
 
 
 def assert_error(response: httpx.Response, status: int, code: str) -> None:
-    """Every failure is `{"error": <code>}` with `Cache-Control: no-store` and nothing else (docs/sdk-api.md)."""
+    """
+    Every failure of the management API is `{"error": {"code", "message"}}` with `Cache-Control: no-store`
+    and nothing else: a program branches on `code`, and `message` is a fixed sentence that never echoes input.
+    """
+    assert response.status_code == status, response.text
+    body = response.json()
+    assert set(body) == {"error"}, body
+    assert set(body["error"]) == {"code", "message"}, body
+    assert body["error"]["code"] == code, body
+    assert isinstance(body["error"]["message"], str) and body["error"]["message"], body
+    assert response.headers.get("cache-control") == "no-store"
+
+
+def assert_flat_error(response: httpx.Response, status: int, code: str) -> None:
+    """The widget's data plane answers `{"error": <code>}` (docs/sdk-api.md), `no-store`, nothing else."""
     assert response.status_code == status, response.text
     assert response.json() == {"error": code}
     assert response.headers.get("cache-control") == "no-store"
