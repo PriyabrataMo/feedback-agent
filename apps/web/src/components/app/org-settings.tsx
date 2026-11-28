@@ -9,6 +9,7 @@ import { clearQueries } from "@/lib/query/client";
 import { changes } from "@/lib/query/changes";
 import { ConfirmButton } from "./confirm";
 import { Field } from "./field";
+import { Form } from "./until-hydrated";
 
 export function RenameOrg({
   orgId,
@@ -22,7 +23,7 @@ export function RenameOrg({
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (
-    <form
+    <Form
       className="flex flex-wrap items-start gap-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -52,11 +53,11 @@ export function RenameOrg({
         )}
       </Field>
       {canEdit && (
-        <Button type="submit" disabled={pending} className="mt-5">
+        <Button type="submit" disabled={pending} className="mt-6">
           {pending ? "Saving…" : "Save"}
         </Button>
       )}
-    </form>
+    </Form>
   );
 }
 
@@ -71,7 +72,7 @@ export function LeaveOrg({
 }) {
   return (
     <ConfirmButton
-      variant="outline"
+      variant="destructive-outline"
       size="default"
       label="Leave organisation"
       title={`Leave ${name}?`}

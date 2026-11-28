@@ -482,10 +482,10 @@ async def test_the_migration_adds_the_list_indexes_and_keeps_the_one_the_old_bui
 async def test_a_build_from_before_the_migration_runs_fine_against_a_database_that_has_it(
     world: World,
 ):
-    old = MIGRATIONS[:-1]
-    assert MIGRATIONS[-1].name == "sessions_list"
-    assert (
-        await is_current(world.raw, old) is True
-    )  # it starts: a migration it never heard of is ignored
-    assert await apply_pending(world.raw, old) == []  # and applies nothing, drops nothing
+    assert any(m.name == "sessions_list" for m in MIGRATIONS)
+    # A build that has never heard of this migration (or of any after it).
+    old = [m for m in MIGRATIONS if m.version < "0006"]
+    # It starts: a migration it does not know is ignored. And it applies nothing and drops nothing.
+    assert await is_current(world.raw, old) is True
+    assert await apply_pending(world.raw, old) == []
     assert "org_started_id" in await world.raw["sessions"].index_information()

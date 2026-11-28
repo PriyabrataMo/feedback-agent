@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from tenancy_kit import World
+from tenancy_kit import ManualClock, World
 from test_integrations import _destination, _ended_session, public
 
 from app.integrations import manage
@@ -27,7 +27,7 @@ async def _log(services: Services, world: World, access) -> list[dict]:
 
 
 async def test_a_test_event_is_in_the_log_marked_as_a_test(
-    services: Services, world: World
+    services: Services, world: World, clock: ManualClock
 ) -> None:
     actor, access = await _admin(services, world)
     hook = await _destination(
@@ -45,6 +45,7 @@ async def test_a_test_event_is_in_the_log_marked_as_a_test(
     assert row["destinationId"] == hook["_id"] and row["sessionTitle"] is None
 
     # A second test is a second row (the log's key is per session and event, a test has its own).
+    clock.advance(seconds=1)  # the log is newest first, by time
     await manage.test(
         services, actor, access, world.a.project_id, hook["_id"], _answering(500), resolve=public
     )
@@ -71,7 +72,7 @@ async def test_a_failed_test_is_never_retried_into_the_queue(
     session = SimpleNamespace(id="test", project_id=world.a.project_id)
     await manage.retry_session(services, access, session)
     assert (await _log(services, world, access))[0]["status"] == "dead"
-    assert await world.raw["deliveries"].count_documents({"status": "pending"}) == 0
+    assert await world.raw["deliveries"].count_documents({"status": "pending", "test": True}) == 0
 
 
 async def test_the_log_names_each_session_by_its_title(services: Services, world: World) -> None:

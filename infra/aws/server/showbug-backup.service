@@ -1,0 +1,16 @@
+# Runs scripts/backup-nightly.sh. showbug-backup.timer starts it every hour; it backs up only what is more than 23 hours old.
+# Installed by install-backup.sh. The settings are in /etc/showbug/backup.env: names and ARNs, no secret.
+[Unit]
+Description=Showbug database backup to S3
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/showbug/backup.env
+ExecStart=/opt/showbug/backup/backup-nightly.sh
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+# No PrivateTmp: the dump runs in a container started by the Docker daemon, which could not see a private /tmp.
+# The script keeps its files in its own work directory (/var/lib/showbug/backup, mode 700).

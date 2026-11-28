@@ -1,0 +1,4 @@
+#!/bin/bash
+# macOS has shasum, not sha256sum.
+if command -v shasum >/dev/null 2>&1; then exec shasum -a 256 "$@"; fi
+exec /usr/bin/sha256sum "$@"

@@ -38,7 +38,8 @@ def event_id(session_id: str, event: str, source: str = "") -> str:
 
 
 def wants(destination: Mapping[str, Any], event: str) -> bool:
-    if destination.get("status") != "active":
+    """Whether a destination is sent this event. A paused one is: its deliveries wait until it is resumed."""
+    if destination.get("status") not in ("active", "paused"):
         return False
     if destination["kind"] in TRACKERS:
         return event == "session.completed"

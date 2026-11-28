@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Form, useHydrated } from "./until-hydrated";
 import {
   ROLES,
   atLeast,
@@ -55,13 +56,15 @@ function RoleSelect({
   disabled?: boolean;
   onChange: (role: Role) => void;
 }) {
+  // Chosen before React attaches, a role would be dropped: the select waits for it.
+  const ready = useHydrated();
   return (
     <select
       id={id}
       aria-label={id ? undefined : label}
       className={selectClass}
       value={value}
-      disabled={disabled}
+      disabled={disabled || !ready}
       onChange={(event) => onChange(event.target.value as Role)}
     >
       {grantable(mine).map((role) => (
@@ -290,7 +293,7 @@ export function InvitePanel({
 
   return (
     <div className="space-y-5">
-      <form action={submit} className="flex flex-wrap items-start gap-2">
+      <Form action={submit} className="flex flex-wrap items-start gap-2">
         <Field id="invite-email" label="Email" error={emailError}>
           {(control) => (
             <Input
@@ -315,10 +318,10 @@ export function InvitePanel({
             />
           )}
         </Field>
-        <Button type="submit" disabled={pending} className="mt-5">
+        <Button type="submit" disabled={pending} className="mt-6">
           {pending ? "Sending…" : "Send invite"}
         </Button>
-      </form>
+      </Form>
       <FormError message={emailError || roleError ? null : error?.message} />
 
       {link && (
@@ -326,7 +329,7 @@ export function InvitePanel({
           role="status"
           className="space-y-2 rounded-md border-l-4 border-l-primary bg-accent p-4"
         >
-          <p className="text-[0.9375rem]">
+          <p className="text-body">
             Invitation sent to <strong>{link.email}</strong>. It works once, for
             that address only, and expires in 7 days.
           </p>
@@ -343,7 +346,7 @@ export function InvitePanel({
 
       {invites.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-border">
-          <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-[0.9375rem] font-semibold">
+          <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-body font-semibold">
             Invites ({invites.length})
           </h3>
           <Table>

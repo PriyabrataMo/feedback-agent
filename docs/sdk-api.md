@@ -33,8 +33,10 @@ key are what contain a script that fakes it.
   allows that origin; otherwise no CORS headers.
 - Successful answers reflect the `Origin`. Allowed methods: `GET, POST, PUT, OPTIONS`; headers:
   `Content-Type, X-Public-Key`; `Access-Control-Max-Age: 600`.
-- `403 origin_not_allowed` carries no CORS headers, so the browser shows a CORS error. `401 invalid_key`
-  carries them when the origin is known to some project, so the widget can say reporting is off.
+- `403 origin_not_allowed` and `401 invalid_key` carry them when the origin is known to some project (the only
+  origins a preflight lets through), so the widget can say why: this site is not allowed for the key, or reporting
+  is off. A site no project allows is stopped at the preflight: the page gets no answer to read, and the widget
+  says it could not reach Showbug.
 
 ## Endpoints
 
@@ -96,6 +98,8 @@ ticket. Accepted up to one hour after the session's deadline.
 | Status | Widget message |
 |---|---|
 | 401 | "Reporting is turned off on this site right now." |
+| 403 `origin_not_allowed` | "This site isn't allowed to send reports. The site owner can add it in Showbug." |
+| no answer | "We couldn't reach Showbug from this page. Check your connection. If you run this site, make sure it is allowed in Showbug." |
 | 429 `ip_limited` | "You've started several reports from this network recently. Please try again later." |
 | 429 `org_daily_limit` | "Reporting is unavailable for today on this site. Please try again tomorrow." |
 | 503 `capacity` | "Reporting is at capacity right now. Please try again later." |

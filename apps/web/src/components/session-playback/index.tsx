@@ -61,6 +61,8 @@ export function SessionPlayback({
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [frameWidth, setFrameWidth] = useState(0);
   const [videoError, setVideoError] = useState(false);
+  // The events are loaded ("ready") a moment before the Replayer exists; a line or a key needs the Replayer.
+  const [mounted, setMounted] = useState(false);
   const [view, setView] = useState<"replay" | "video">("replay");
   const [tab, setTab] = useState<TabId>(
     transcript.length > 0 ? "transcript" : "summary",
@@ -141,6 +143,7 @@ export function SessionPlayback({
           },
         );
         replayerRef.current = replayer;
+        setMounted(true);
         const meta = replayer.getMetaData();
         setTotalMs(meta.totalTime);
         const first = events.find((e) => e.type === 4);
@@ -194,6 +197,7 @@ export function SessionPlayback({
         /* already torn down */
       }
       replayerRef.current = null;
+      setMounted(false);
       root.replaceChildren();
       playingRef.current = false;
       setPlaying(false);
@@ -349,11 +353,13 @@ export function SessionPlayback({
   }, [fixVideoDuration, mediaUrl]);
 
   // ---- derived ----
-  const canSeek = load.state === "ready" || mediaUrl !== null;
   const heightPx = viewport.height * scale;
-  const hasReplay = load.state === "ready";
+  const ready = load.state === "ready";
+  const hasReplay = ready && mounted;
   // With no replay to show, the video is the player, and its own controls are the transport.
   const noReplay = load.state === "empty" || load.state === "error";
+  // A line moves the replay and the video together, so it waits for the replay (or for there to be none).
+  const canSeek = hasReplay || (noReplay && mediaUrl !== null);
   const shown = mediaUrl && (view === "video" || noReplay) ? "video" : "replay";
   const nativeControls = mediaUrl !== null && noReplay;
   const consoleCount = timeline.filter((t) =>
@@ -392,7 +398,7 @@ export function SessionPlayback({
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
       <div ref={playerRef} className="min-w-0 xl:sticky xl:top-[4.5rem]">
-        <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+        <div className="space-y-3 rounded-card border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {mediaUrl ? (
               <div
@@ -441,7 +447,7 @@ export function SessionPlayback({
                 "relative w-full overflow-hidden rounded-md border bg-muted",
                 shown !== "replay" && "hidden",
               )}
-              style={{ height: hasReplay ? heightPx : 240 }}
+              style={{ height: ready ? heightPx : 240 }}
               aria-busy={load.state === "loading"}
             >
               <div
@@ -453,14 +459,15 @@ export function SessionPlayback({
                   width: viewport.width,
                   height: viewport.height,
                 }}
-                hidden={!hasReplay}
+                hidden={!ready}
               />
               {!hasReplay && (
                 <div
                   className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground"
                   role={load.state === "error" ? "alert" : "status"}
                 >
-                  {load.state === "loading" && "Loading replay events…"}
+                  {(load.state === "loading" || (ready && !mounted)) &&
+                    "Loading replay events…"}
                   {load.state === "empty" &&
                     "No replay was recorded for this session (fewer than two DOM events or no page snapshot)."}
                   {load.state === "error" &&
@@ -557,7 +564,7 @@ export function SessionPlayback({
         </div>
       </div>
 
-      <div className="min-w-0 rounded-lg border border-border bg-card">
+      <div className="min-w-0 rounded-card border border-border bg-card">
         <TabList
           label="Report"
           tabs={tabs}

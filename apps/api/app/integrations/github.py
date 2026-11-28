@@ -6,6 +6,7 @@ Idempotency: every issue body carries a hidden marker, and every retry first lis
 recent issues (the REST list has no search-index lag) and adopts the one that carries its marker.
 """
 
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +23,7 @@ API = "https://api.github.com"
 OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
 _MAX_BODY = 60_000
 _HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 
 
 def marker(delivery_id: str) -> str:
@@ -55,7 +57,9 @@ def _error(response: httpx.Response, what: str) -> TicketError:
         return TicketError(
             f"GitHub {what}: HTTP {status}", retryable=True, retry_after=retry_after, status=status
         )
-    return TicketError(f"GitHub {what}: HTTP {status}", auth=status == 401, status=status)
+    return TicketError(
+        f"GitHub {what}: HTTP {status}", auth=status == 401, retry_after=retry_after, status=status
+    )
 
 
 async def _call(

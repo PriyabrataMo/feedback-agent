@@ -67,6 +67,23 @@
   --color-sb-rec: var(--sb-rec);
   --color-sb-focus: var(--sb-focus);
   --font-display: var(--font-display);
+
+  /* Type scale for the app (docs/dashboard): one size, one line height per job. Weights are set where used. */
+  --text-display: 1.5rem; /* page H1 */
+  --text-display--line-height: 2rem;
+  --text-title: 1.125rem; /* card and section titles */
+  --text-title--line-height: 1.625rem;
+  --text-body: 0.875rem; /* tables, forms, most text */
+  --text-body--line-height: 1.25rem;
+  --text-body-lg: 1rem; /* page descriptions, docs prose */
+  --text-body-lg--line-height: 1.5rem;
+  --text-label: 0.8125rem; /* field labels, table headers, dt */
+  --text-label--line-height: 1.125rem;
+  --text-caption: 0.75rem; /* lozenges, timestamps, help text */
+  --text-caption--line-height: 1rem;
+  --text-mono: 0.8125rem; /* ids, keys, code, timecodes */
+  --text-mono--line-height: 1.25rem;
+  --radius-card: 0.5rem; /* cards and dialogs; controls and lozenges stay 4px */
 }
 
 :root {
@@ -373,13 +390,24 @@ html:has(.sb-app) {
 }
 
 .sb-app {
-  font-size: 0.9375rem;
-  line-height: 1.5;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 .sb-code {
   font-family: var(--font-geist-mono);
-  font-size: 0.875rem;
-  line-height: 1.6;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   tab-size: 2;
+}
+
+/* One select, matching the input: same height and radius, and a chevron of our own instead of the OS arrow.
+   (A multiple select is a list box and keeps its look.) */
+.sb-select:not([multiple]) {
+  appearance: none;
+  padding-right: 2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238590a2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 1rem;
 }

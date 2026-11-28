@@ -61,7 +61,7 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        "relative rounded-lg border border-border bg-muted/60",
+        "relative rounded-card border border-border bg-muted/60",
         className,
       )}
     >

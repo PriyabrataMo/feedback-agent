@@ -21,11 +21,3 @@ export const summarising = (
 ) =>
   session.summaryStatus === "pending" &&
   now - Date.parse(session.endedAt ?? "") < 10 * 60_000;
-
-/** For sorting a list by how bad a report is: critical first when descending, no severity last. */
-export const SEVERITY_RANK: Record<string, number> = {
-  low: 1,
-  medium: 2,
-  high: 3,
-  critical: 4,
-};

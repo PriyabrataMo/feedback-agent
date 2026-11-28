@@ -198,7 +198,7 @@ export function SessionsTable({
   return (
     <>
       {/* Wide screens: a dense table. Its own box, not a scroll container, so the header can stick. */}
-      <div className="hidden overflow-clip rounded-lg border border-border bg-card sm:block">
+      <div className="hidden overflow-clip rounded-card border border-border bg-card sm:block">
         <table data-slot="table" className="w-full text-sm">
           <TableHeader className="[&_th]:sticky [&_th]:top-14 [&_th]:z-10 [&_th]:bg-muted">
             <TableRow>
@@ -298,7 +298,7 @@ export function SessionsTable({
         {sessions.map((s) => (
           <li
             key={s.id}
-            className="relative rounded-lg border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-ring"
+            className="relative rounded-card border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-ring"
           >
             <div className="flex items-start justify-between gap-3">
               <PrefetchLink

@@ -16,6 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Form } from "./until-hydrated";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -34,6 +35,7 @@ import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { Field } from "./field";
 import { LocalTime } from "./local-time";
+import { RelativeTime } from "./relative-time";
 import { time, useSort } from "./sort";
 
 type Failure = { code?: string; message: string };
@@ -223,7 +225,7 @@ export function ProjectSettings({
   }
 
   return (
-    <form onSubmit={save} className="space-y-5">
+    <Form onSubmit={save} className="space-y-5">
       <fieldset disabled={!canEdit || pending} className="space-y-5">
         <Field
           id="settings-name"
@@ -292,7 +294,7 @@ export function ProjectSettings({
           Only admins and owners can change project settings.
         </p>
       )}
-    </form>
+    </Form>
   );
 }
 
@@ -404,7 +406,7 @@ export function KeysPanel({
                   <LocalTime iso={key.createdAt} dateOnly />
                 </TableCell>
                 <TableCell>
-                  <LocalTime iso={key.lastUsedAt} />
+                  <RelativeTime iso={key.lastUsedAt} />
                 </TableCell>
                 <TableCell className="pr-5 text-right">
                   {canEdit && key.status === "active" && (
@@ -424,7 +426,7 @@ export function KeysPanel({
         </Table>
       </div>
       {canEdit && (
-        <form
+        <Form
           className="flex flex-wrap items-end gap-2 border-t border-border px-5 py-4"
           action={() =>
             start(async () => {
@@ -451,7 +453,7 @@ export function KeysPanel({
             <Plus aria-hidden="true" />
             {pending ? "Creating…" : "Create key"}
           </Button>
-        </form>
+        </Form>
       )}
     </div>
   );
@@ -490,7 +492,7 @@ export function InstallSnippets({
             aria-selected={tab === id}
             aria-controls="snippet-panel"
             onClick={() => setTab(id)}
-            className={`-mb-px border-b-2 px-1 pb-2 text-[0.9375rem] font-semibold outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`-mb-px border-b-2 px-1 pb-2 text-body font-semibold outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring ${
               tab === id
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:border-input/50 hover:text-foreground"

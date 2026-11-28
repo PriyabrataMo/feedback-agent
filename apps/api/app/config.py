@@ -1,3 +1,4 @@
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -5,6 +6,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 API_ROOT = Path(__file__).resolve().parent.parent  # apps/api
+# The range an organisation may keep its recordings for (docs/tenancy.md, "Retention").
+MIN_RETENTION_DAYS = 7
+MAX_RETENTION_DAYS = 365
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,9 @@ class Settings:
     github_app_client_id: str | None = None
     github_app_client_secret: str | None = field(default=None, repr=False)
     github_app_webhook_secret: str | None = field(default=None, repr=False)
+    # Development and tests only: where to reach a provider's host instead (a fake in the e2e run), as a JSON object
+    # of host to URL, e.g. {"api.linear.app": "http://127.0.0.1:8116"}. Never read in production.
+    provider_urls: dict[str, str] = field(default_factory=dict)
     # Connections kept open to MongoDB. A new one costs several round trips (TLS and sign-in), which is
     # about a second to a distant Atlas cluster, so a burst of requests must not wait for them.
     mongodb_min_pool: int = 10
@@ -83,6 +90,21 @@ class Settings:
     # length. Each environment counts its own database. 0 stops new sessions.
     org_daily_sessions: int = 200
     platform_daily_sessions: int = 500
+    # Days a recorded session is kept before the worker deletes it, for an organisation that has not chosen its
+    # own. The storage bucket's lifecycle rule (infra/aws/storage.cfn.yaml, RetentionDays) is the backstop and
+    # must be longer than the longest retention an organisation may pick, or it deletes recordings first.
+    retention_days: int = 90
+    # Whether finalising a recording deletes the chunks and segments it was made from. Off, the originals stay until
+    # retention removes the session, so the previous build (which reads them) still plays every recording after a
+    # rollback: the expand half of expand and contract. Turn it on once that build can no longer be rolled back to.
+    finalize_drops_sources: bool = False
+    # The kill switch for the worker's lifecycle jobs (app/tenancy/lifecycle.py): `LIFECYCLE=off` stops it asking for
+    # them, and a retention or purge job that was already queued refuses to run and is tried again later. They
+    # delete data, so they can be stopped without a deploy. Finalising a recording is not one of them.
+    lifecycle: bool = True
+    # Answer a dashboard's request for a finished recording with a short-lived link to the bucket instead of
+    # streaming it through this process. Needs the bucket's CORS rule for GET (storage.cfn.yaml, PlaybackOrigins).
+    playback_direct: bool = False
 
     # The landing page's waitlist (docs/deploy.md, "Waitlist"): POST /api/v1/waitlist, in a database of its
     # own, never next to tenant data. Until the database and the salt are both set the route answers 503;
@@ -152,6 +174,7 @@ class Settings:
             github_app_client_id=_opt("GITHUB_APP_CLIENT_ID"),
             github_app_client_secret=_opt("GITHUB_APP_CLIENT_SECRET"),
             github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
+            provider_urls={} if prod else _hosts("PROVIDER_URLS"),
             mongodb_min_pool=max(0, int(os.environ.get("MONGODB_MIN_POOL") or 10)),
             worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
             api_token_rate_per_minute=max(
@@ -159,6 +182,16 @@ class Settings:
             ),
             org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
             platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
+            retention_days=min(
+                max(int(os.environ.get("RETENTION_DAYS") or 90), MIN_RETENTION_DAYS),
+                MAX_RETENTION_DAYS,
+            ),
+            finalize_drops_sources=(os.environ.get("FINALIZE_DROP_SOURCES") or "").strip().lower()
+            in ("1", "on", "true", "yes"),
+            lifecycle=(os.environ.get("LIFECYCLE") or "").strip().lower()
+            not in ("off", "0", "false", "no"),
+            playback_direct=(os.environ.get("PLAYBACK_DIRECT") or "").strip().lower()
+            in ("1", "on", "true", "yes"),
             waitlist_db=_opt("WAITLIST_DB") or (None if prod else "showbug_waitlist_dev"),
             waitlist_ip_salt=_opt("WAITLIST_IP_SALT") or (None if prod else "dev-only-salt"),
             waitlist_allowed_origins=_csv("WAITLIST_ALLOWED_ORIGINS")
@@ -171,6 +204,18 @@ class Settings:
 
 def _opt(name: str) -> str | None:
     return (os.environ.get(name) or "").strip() or None
+
+
+def _hosts(name: str) -> dict[str, str]:
+    try:
+        found = json.loads(os.environ.get(name) or "{}")
+    except ValueError:
+        return {}
+    return (
+        {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(found, dict)
+        else {}
+    )
 
 
 def _csv(name: str) -> tuple[str, ...]:

@@ -4,6 +4,7 @@ import type {
   TokenScope,
 } from "@/app/dashboard/[orgId]/settings/tokens/actions";
 import type {
+  Connection,
   Delivery,
   Destination,
   Providers,
@@ -99,13 +100,16 @@ export const Q = {
    * The sessions list, a page at a time. Every part of the filter is in the key, so each combination is its own
    * cache entry; the key still sits under "sessions", so one invalidation covers them all.
    */
-  sessionList: (o: string, filter: SessionFilter) =>
-    query<SessionPage>(
-      ["org", o, "sessions", "list", filter],
-      `${org(o)}/sessions?${sessionsQuery(filter)}`,
-      STALE.list,
-      true,
-    ),
+  sessionList: (o: string, filter: SessionFilter): Query<SessionPage> => ({
+    key: ["org", o, "sessions", "list", filter],
+    // Read when the request is made, not when the page is built: "the last 7 days" is measured from that moment,
+    // and a time read while building the page would make it a page that cannot be prepared ahead.
+    get path() {
+      return `${org(o)}/sessions?${sessionsQuery(filter)}`;
+    },
+    staleTime: STALE.list,
+    paged: true,
+  }),
   session: (o: string, s: string) =>
     query<SessionDetail>(
       ["org", o, "session", s],
@@ -144,6 +148,13 @@ export const Q = {
       `${project(o, p)}/keys`,
       STALE.detail,
     ),
+  /** The organisation's connections to Linear and GitHub, and which connection methods this server offers. */
+  connections: (o: string) =>
+    query<{ connections: Connection[]; providers: Providers }>(
+      ["org", o, "connections"],
+      `${org(o)}/connections`,
+      STALE.detail,
+    ),
   integrations: (o: string, p: string) =>
     query<{ destinations: Destination[]; providers: Providers }>(
       ["org", o, "project", p, "integrations"],
@@ -176,7 +187,9 @@ export const pageQueries = {
     Q.project(o, p),
     Q.integrations(o, p),
     Q.deliveries(o, p),
+    Q.connections(o),
   ],
+  connections: (o: string) => [Q.me(), Q.projects(o), Q.connections(o)],
   tokens: (o: string) => [Q.me(), Q.tokens(o)],
 };
 
@@ -194,7 +207,9 @@ export function queriesForHref(href: string): Query<unknown>[] {
     case "settings":
       return sub === "tokens"
         ? pageQueries.tokens(orgId)
-        : pageQueries.settings(orgId);
+        : sub === "integrations"
+          ? pageQueries.connections(orgId)
+          : pageQueries.settings(orgId);
     case "projects":
       return id ? pageQueries.project(orgId, id) : [];
     default:
@@ -209,7 +224,9 @@ export function queriesForHref(href: string): Query<unknown>[] {
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
-  new RegExp(`^/orgs/${ID}/(projects|members|invites|audit|tokens)$`),
+  new RegExp(
+    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections)$`,
+  ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(
     `^/orgs/${ID}/projects/${ID}(/keys|/integrations|/integrations/deliveries)?$`,

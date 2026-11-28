@@ -320,6 +320,7 @@ const RETRY_ANSWER = `{
 const ORG_PATH = "/orgs/{org_id}";
 const PROJECT_PATH = `${ORG_PATH}/projects/{project_id}`;
 const INTEGRATIONS_PATH = `${PROJECT_PATH}/integrations`;
+const CONNECTIONS_PATH = `${ORG_PATH}/connections`;
 const SESSION_PATH = `${ORG_PATH}/sessions/{session_id}`;
 
 type Op = readonly [
@@ -525,44 +526,76 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
     title: "Integrations",
     ops: [
       [
+        "listConnections",
+        "GET",
+        CONNECTIONS_PATH,
+        "integrations:read",
+        "viewer",
+        "The organisation’s Linear and GitHub connections, each with the projects that send through it, and the connection methods on offer. Secrets are never returned.",
+      ],
+      [
+        "connectLinearApiKey",
+        "POST",
+        `${CONNECTIONS_PATH}/linear/api-key`,
+        "integrations:write",
+        "admin",
+        "Body: apiKey. Idempotency-Key. Checked with Linear, then stored encrypted. Send a project’s reports to a team with createIntegration. Answers 201.",
+      ],
+      [
+        "connectGithubToken",
+        "POST",
+        `${CONNECTIONS_PATH}/github/pat`,
+        "integrations:write",
+        "admin",
+        "Body: token. Idempotency-Key. Checked with GitHub, then stored encrypted. Send a project’s reports to a repository with createIntegration. Answers 201.",
+      ],
+      [
+        "startConnectionOAuth",
+        "POST",
+        `${CONNECTIONS_PATH}/{provider}/oauth`,
+        "integrations:write",
+        "admin",
+        "provider is linear or github. Body: projectId (optional, where to return to). Returns a URL that a person opens to approve; the dashboard finishes the flow.",
+      ],
+      [
+        "listConnectionOptions",
+        "GET",
+        `${CONNECTIONS_PATH}/{connection_id}/options`,
+        "integrations:read",
+        "admin",
+        "Live from the provider: Linear teams, labels and projects (?team=), or GitHub repositories and labels (?repo=).",
+      ],
+      [
+        "testConnection",
+        "POST",
+        `${CONNECTIONS_PATH}/{connection_id}/test`,
+        "integrations:write",
+        "admin",
+        "Checks the credentials and keeps the answer (health.lastTest). Refused credentials make the connection error; a passing test makes it active again. A failure is in the answer, not an HTTP error.",
+      ],
+      [
+        "disconnectConnection",
+        "DELETE",
+        `${CONNECTIONS_PATH}/{connection_id}`,
+        "integrations:write",
+        "admin",
+        "Removes the connection and every project’s integration that sends through it, and cancels what they had queued. Answers 204.",
+      ],
+      [
         "listIntegrations",
         "GET",
         INTEGRATIONS_PATH,
         "integrations:read",
         "viewer",
-        "The project’s integrations and the connection methods on offer. Secrets are never returned.",
+        "The project’s destinations, each Linear or GitHub one with the connection it sends through, and the connection methods on offer. Secrets are never returned.",
       ],
       [
-        "listIntegrationOptions",
-        "GET",
-        `${INTEGRATIONS_PATH}/{destination_id}/options`,
-        "integrations:read",
-        "admin",
-        "Live from the provider: Linear teams, labels and projects, or GitHub repositories and labels.",
-      ],
-      [
-        "startIntegrationOAuth",
+        "createIntegration",
         "POST",
-        `${INTEGRATIONS_PATH}/{provider}/oauth`,
+        INTEGRATIONS_PATH,
         "integrations:write",
         "admin",
-        "provider is linear or github. Returns a URL that a person opens to approve; the dashboard finishes the flow.",
-      ],
-      [
-        "connectLinearApiKey",
-        "POST",
-        `${INTEGRATIONS_PATH}/linear/api-key`,
-        "integrations:write",
-        "admin",
-        "Body: apiKey. Idempotency-Key. Choose the team afterwards with updateIntegration. Answers 201.",
-      ],
-      [
-        "connectGithubToken",
-        "POST",
-        `${INTEGRATIONS_PATH}/github/pat`,
-        "integrations:write",
-        "admin",
-        "Body: token. Idempotency-Key. Choose the repository afterwards with updateIntegration. Answers 201.",
+        "Body: kind (linear or github), connectionId, then teamId, teamName, labelIds, linearProjectId (Linear) or repo, repoId, labels (GitHub). Idempotency-Key. Active at once when the team or repository is given. Answers 201.",
       ],
       [
         "createWebhook",
@@ -578,7 +611,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${INTEGRATIONS_PATH}/{destination_id}`,
         "integrations:write",
         "admin",
-        "Send only what changes. The fields depend on the kind: team and labels (Linear), repository and labels (GitHub), url and events (webhook), and status (active or paused).",
+        "Send only what changes. The fields depend on the kind: team and labels (Linear), repository and labels (GitHub), url and events (webhook), and status (active or paused). A paused destination holds its reports until it is resumed.",
       ],
       [
         "testIntegration",
@@ -586,7 +619,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${INTEGRATIONS_PATH}/{destination_id}/test`,
         "integrations:write",
         "admin",
-        "A webhook gets a signed ping; Linear and GitHub are checked with the stored credentials. A failure is in the answer, not an HTTP error.",
+        "A webhook gets a signed ping; Linear and GitHub are checked with the connection’s credentials. The answer is kept on the integration (health.lastTest). A failure is in the answer, not an HTTP error.",
       ],
       [
         "rotateWebhookSecret",
@@ -602,7 +635,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${INTEGRATIONS_PATH}/{destination_id}`,
         "integrations:write",
         "admin",
-        "Deletes the stored credentials and cancels pending deliveries. Answers 204.",
+        "Cancels pending deliveries. The connection it sent through stays. Answers 204.",
       ],
     ],
   },
@@ -636,7 +669,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${ORG_PATH}/sessions`,
         "sessions:read",
         "viewer",
-        "Paginated, newest first. Filters: project, status (active, ended or abandoned).",
+        "Paginated, newest first (order=asc for oldest first). Filters: project, status (active, ended or abandoned), from and to (ISO 8601 times), q (text in the page, summary, reporter or session id). The first page also carries total, counted up to 1,000, and totalCapped.",
       ],
       [
         "getSession",
@@ -668,7 +701,7 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         `${SESSION_PATH}/ticket/retry`,
         "integrations:write",
         "admin",
-        "Queues the session’s dead deliveries again. Answers ticketStatus.",
+        "Queues the session’s dead deliveries again, and a first delivery to each active or paused integration it was never sent to. Answers ticketStatus and queued.",
       ],
     ],
   },

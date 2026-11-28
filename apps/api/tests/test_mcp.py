@@ -252,6 +252,7 @@ async def test_destructive_tools_say_so_and_carry_the_hint(client: httpx.AsyncCl
         "remove_allowed_origin",
         "revoke_project_key",
         "remove_integration",
+        "disconnect_connection",
         "rotate_webhook_secret",
     }
     for tool in tools:

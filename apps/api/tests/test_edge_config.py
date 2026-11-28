@@ -188,7 +188,7 @@ def test_deploy_never_asks_docker_for_logs():
 def test_the_proxy_is_built_and_checked_before_anything_else_is_done():
     build = index_of('docker build -q -t "$CADDY_IMAGE"')
     check = index_of("caddy validate --config /etc/caddy/Caddyfile")
-    api_build = index_of('docker build -q -t "showbug-api:$ENV"')
+    api_build = index_of('docker build -q -t "$API_NEW"')
     assert build < check < api_build
     # It is built only when the image is missing, and the tag is the hash of the Dockerfile.
     assert 'if ! docker image inspect "$CADDY_IMAGE"' in commands(DEPLOY)[build - 2]

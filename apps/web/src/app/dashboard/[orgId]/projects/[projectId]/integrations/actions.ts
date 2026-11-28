@@ -1,90 +1,22 @@
 "use server";
 
-import { messageFor } from "@/lib/platform";
-import { PlatformError, authed, seg } from "@/lib/server/session";
-import type {
-  Delivery,
-  Destination,
-  Options,
-} from "@/components/integrations/types";
+import { attempt, type Result } from "@/lib/server/integrations";
+import { authed, seg } from "@/lib/server/session";
+import type { Delivery, Destination } from "@/components/integrations/types";
 
-export type Result<T = null> =
-  { ok: true; data: T } | { ok: false; error: string; code?: string };
-
-const MESSAGES: Record<string, string> = {
-  linear_oauth_not_configured:
-    "Linear sign-in is not set up on this server. Paste an API key instead.",
-  github_app_not_configured:
-    "The GitHub App is not set up on this server. Use a fine-grained token instead.",
-  provider_refused: "The provider refused those credentials.",
-  provider_unavailable: "The provider did not answer. Try again in a minute.",
-  too_many_destinations:
-    "This project already has the most integrations it can hold.",
-  webhook_https_required: "The webhook URL must use https.",
-  webhook_private_address:
-    "That URL points at a private or local address, which is not allowed.",
-  webhook_unresolvable: "That host name does not resolve.",
-  webhook_bad_url: "That is not a valid URL.",
-  invalid_repo: "Pick a repository as owner/name.",
-  setup_incomplete: "Finish the setup before turning this on.",
-  invalid_events: "Pick at least one event.",
-  invalid_api_key: "Paste the API key.",
-  invalid_token: "Paste the token.",
-};
-
-async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
-  try {
-    return { ok: true, data: await work() };
-  } catch (error) {
-    if (error instanceof PlatformError) {
-      return {
-        ok: false,
-        error: MESSAGES[error.code] ?? messageFor(error.code),
-        code: error.code,
-      };
-    }
-    throw error;
-  }
-}
+export type { Result };
 
 const base = (orgId: string, projectId: string) =>
   `/orgs/${seg(orgId)}/projects/${seg(projectId)}/integrations`;
 
-export async function startConnect(
+/** A Linear or GitHub destination: one of the organisation's connections and where in it reports go. */
+export async function createDestination(
   orgId: string,
   projectId: string,
-  provider: "linear" | "github",
+  body: Record<string, unknown>,
 ) {
   return attempt(() =>
-    authed<{ url: string }>(`${base(orgId, projectId)}/${provider}/oauth`, {
-      method: "POST",
-    }),
-  );
-}
-
-export async function connectLinearKey(
-  orgId: string,
-  projectId: string,
-  apiKey: string,
-) {
-  return attempt(() =>
-    authed<Destination>(`${base(orgId, projectId)}/linear/api-key`, {
-      method: "POST",
-      body: { apiKey: apiKey.trim() },
-    }),
-  );
-}
-
-export async function connectGitHubToken(
-  orgId: string,
-  projectId: string,
-  token: string,
-) {
-  return attempt(() =>
-    authed<Destination>(`${base(orgId, projectId)}/github/pat`, {
-      method: "POST",
-      body: { token: token.trim() },
-    }),
+    authed<Destination>(base(orgId, projectId), { method: "POST", body }),
   );
 }
 
@@ -114,31 +46,6 @@ export async function updateDestination(
       body: patch,
     }),
   );
-}
-
-export async function loadOptions(
-  orgId: string,
-  projectId: string,
-  destinationId: string,
-  query: { team?: string; repo?: string } = {},
-): Promise<Result<Options>> {
-  const params = new URLSearchParams(
-    Object.entries(query).filter(([, v]) => v) as [string, string][],
-  );
-  try {
-    const data = await authed<Options>(
-      `${base(orgId, projectId)}/${seg(destinationId)}/options?${params}`,
-    );
-    return { ok: true, data };
-  } catch (error) {
-    if (error instanceof PlatformError) {
-      return {
-        ok: false,
-        error: MESSAGES[error.code] ?? messageFor(error.code),
-      };
-    }
-    throw error;
-  }
 }
 
 export async function testDestination(

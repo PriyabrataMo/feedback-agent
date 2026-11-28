@@ -168,6 +168,26 @@ async def test_a_revoked_key_a_suspended_project_and_a_suspended_org_stop_the_wi
         assert preflight.headers["access-control-allow-origin"] == ORIGIN
 
 
+async def test_a_site_some_project_allows_can_read_why_a_wrong_key_refused_it(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    """
+    The site is another project's, so its preflight passes and the widget can read the 403 and say so. A site
+    no project allows never gets that far from a browser, and is given nothing to read either way.
+    """
+    _, key = await _project_with_key(client, world)  # allows ORIGIN only
+    known = world.a.origin  # another project's
+    refused = await client.post("/api/v1/sessions", json={}, headers=sdk_headers(key, origin=known))
+    assert refused.status_code == 403 and refused.json() == {"error": "origin_not_allowed"}
+    assert refused.headers["access-control-allow-origin"] == known
+    stranger = await client.post(
+        "/api/v1/sessions", json={}, headers=sdk_headers(key, origin="https://nobody.example")
+    )
+    assert stranger.status_code == 403 and "access-control-allow-origin" not in stranger.headers
+    anonymous = await client.post("/api/v1/sessions", json={}, headers={"X-Public-Key": key})
+    assert anonymous.status_code == 403 and "access-control-allow-origin" not in anonymous.headers
+
+
 async def test_the_resolver_remembers_an_answer_briefly(services: Services, world: World) -> None:
     now = [0.0]
     keys = SdkKeys(services.mongo, monotonic=lambda: now[0])

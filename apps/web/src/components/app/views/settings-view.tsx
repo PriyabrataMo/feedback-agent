@@ -1,10 +1,18 @@
 "use client";
 
-import { Suspense } from "react";
-import { ListSkeleton, PageHeader, Section } from "@/components/app/bits";
+import { Suspense, useState } from "react";
+import { ScrollText } from "lucide-react";
+import {
+  EmptyState,
+  ListSkeleton,
+  PageHeader,
+  Section,
+} from "@/components/app/bits";
+import { CopyButton } from "@/components/app/copy";
 import { LinkButton } from "@/components/app/link-button";
 import { LocalTime } from "@/components/app/local-time";
 import { LeaveOrg, RenameOrg } from "@/components/app/org-settings";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -13,15 +21,56 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { describeAction } from "@/lib/audit-text";
 import { atLeast } from "@/lib/platform";
-import { useApi, useOrg } from "@/lib/query/hooks";
+import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
+
+const PAGE = 20;
+
+/** One target of an event, by name where the dashboard knows it, else its id with a button to copy it. */
+function Target({
+  field,
+  value,
+  names,
+}: {
+  field: string;
+  value: string;
+  names: { projects: Map<string, string>; people: Map<string, string> };
+}) {
+  const name =
+    field === "project_id"
+      ? names.projects.get(value)
+      : field === "user_id"
+        ? (names.people.get(value) ?? "Former member")
+        : field === "kind"
+          ? value
+          : undefined;
+  if (name) return <span title={value}>{name}</span>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <code className="sb-code" title={value}>
+        {value.length > 14 ? `${value.slice(0, 12)}…` : value}
+      </code>
+      <CopyButton
+        value={value}
+        label={`Copy ${field.replace(/_/g, " ")}`}
+        iconOnly
+      />
+    </span>
+  );
+}
 
 function AuditLog({ orgId }: { orgId: string }) {
   const { events } = useApi(Q.audit(orgId));
   const { members } = useApi(Q.members(orgId));
-  // The log stores ids; show the person where they are still a member.
-  const who = new Map(members.map((m) => [m.userId, m.name || m.email]));
+  const projects = useProjects(orgId);
+  const [shown, setShown] = useState(PAGE);
+  // The log stores ids; show the person and the project where they still exist.
+  const names = {
+    people: new Map(members.map((m) => [m.userId, m.name || m.email])),
+    projects: new Map(projects.map((p) => [p.id, p.name])),
+  };
 
   return (
     <Section
@@ -30,11 +79,15 @@ function AuditLog({ orgId }: { orgId: string }) {
       description="Who changed what in this organisation, newest first."
     >
       {events.length === 0 ? (
-        <p className="p-5 text-base text-muted-foreground">
-          Nothing recorded yet.
-        </p>
+        <div className="p-5">
+          <EmptyState
+            icon={<ScrollText />}
+            title="Nothing recorded yet."
+            body="Changes to this organisation show up here as they happen."
+          />
+        </div>
       ) : (
-        <div className="max-h-[28rem] overflow-auto">
+        <>
           <Table>
             <TableHeader>
               <TableRow>
@@ -45,29 +98,57 @@ function AuditLog({ orgId }: { orgId: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {events.map((event) => (
-                <TableRow key={event.id}>
+              {events.slice(0, shown).map((event) => (
+                <TableRow key={event.id} className="h-[35px]">
                   <TableCell className="pl-5">
                     <LocalTime iso={event.at} />
                   </TableCell>
                   <TableCell>
                     {event.actor
-                      ? (who.get(event.actor.id) ?? "Former member")
+                      ? (names.people.get(event.actor.id) ?? "Former member")
                       : "System"}
                   </TableCell>
                   <TableCell>
-                    <code className="sb-code">{event.action}</code>
+                    {describeAction(event.action)}{" "}
+                    <code className="sb-code text-muted-foreground">
+                      {event.action}
+                    </code>
                   </TableCell>
-                  <TableCell className="max-w-56 truncate pr-5 text-muted-foreground">
-                    {event.target
-                      ? Object.values(event.target).join(", ")
-                      : "—"}
+                  <TableCell className="pr-5">
+                    {event.target ? (
+                      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {Object.entries(event.target).map(([field, value]) => (
+                          <Target
+                            key={field}
+                            field={field}
+                            value={String(value)}
+                            names={names}
+                          />
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </div>
+          <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
+            <p className="text-sm text-muted-foreground" aria-live="polite">
+              {Math.min(shown, events.length)} of {events.length}
+            </p>
+            {shown < events.length && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShown(shown + PAGE)}
+              >
+                Show more
+              </Button>
+            )}
+          </div>
+        </>
       )}
     </Section>
   );
@@ -109,6 +190,18 @@ export function SettingsView({ orgId }: { orgId: string }) {
           </LinkButton>
         </Section>
       )}
+
+      <Section
+        title="Integrations"
+        description="Connect Linear and GitHub once for the organisation; each project chooses where its reports go."
+      >
+        <LinkButton
+          variant="outline"
+          href={`/dashboard/${org.id}/settings/integrations`}
+        >
+          {admin ? "Manage connections" : "View connections"}
+        </LinkButton>
+      </Section>
 
       {admin && (
         <Suspense fallback={<ListSkeleton />}>

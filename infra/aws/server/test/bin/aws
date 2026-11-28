@@ -1,0 +1,19 @@
+#!/bin/bash
+# The two calls deploy.sh makes. The secrets hold CANARY-* values, so a test can prove none of them is ever printed.
+case "$1 $2" in
+  "secretsmanager get-secret-value")
+    id=""
+    while [ $# -gt 0 ]; do if [ "$1" = --secret-id ]; then id="$2"; fi; shift; done
+    case "$id" in
+      */api) printf '%s\n' '{"MONGODB_URI":"mongodb+srv://app:CANARY-DB-PASSWORD@cluster.example.net/","OPENAI_API_KEY":"CANARY-OPENAI","SECRETS_KEY":"CANARY-SEALING","APP_ENV":"must-not-reach-the-container","UNSET_ONE":""}' ;;
+      */web) printf '%s\n' '{"GOOGLE_CLIENT_ID":"client-id","GOOGLE_CLIENT_SECRET":"CANARY-WEB-SECRET","MONGODB_URI":"CANARY-WEB-DB","NODE_ENV":"must-not-reach-the-container"}' ;;
+      *) echo "fake aws: no such secret: $id" >&2; exit 254 ;;
+    esac ;;
+  "s3 cp")
+    [ -z "${FAKE_S3_MISSING:-}" ] || { echo "fake aws: An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 1; }
+    url=""
+    for a in "$@"; do case "$a" in s3://*) url="$a" ;; esac; done
+    env="${url#*/deploy/}"; env="${env%%/*}"
+    printf 'IMAGE=showbug-web:%s\nCONTENT=%s\n' "$env" "${FAKE_WEB_CONTENT:-v0}" | gzip -c ;;
+  *) echo "fake aws: unsupported: $*" >&2; exit 254 ;;
+esac

@@ -42,12 +42,12 @@ export function Field({
         <p
           id={`${id}-error`}
           role="alert"
-          className="text-sm font-medium text-destructive"
+          className="text-caption font-medium text-destructive"
         >
           {error}
         </p>
       ) : hint ? (
-        <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+        <p id={`${id}-hint`} className="text-caption text-muted-foreground">
           {hint}
         </p>
       ) : null}

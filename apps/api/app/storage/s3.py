@@ -5,9 +5,10 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import IO, Any
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -19,6 +20,8 @@ _REFRESH_MARGIN_SEC = 15 * 60
 _ASSUME_ROLE_DURATION_SEC = (
     3600  # AWS minimum for role chaining is 900; 3600 is the default max for chained roles.
 )
+# A file goes up in 8 MB parts, two at a time: the worker has 300 MB, and the default is ten parts at once.
+_UPLOAD = TransferConfig(multipart_chunksize=8 * 1024 * 1024, max_concurrency=2)
 
 
 @dataclass(frozen=True, repr=False)
@@ -218,6 +221,22 @@ class S3Storage(StorageProvider):
                 Bucket=self.bucket, Key=full, Body=body, ContentType=content_type
             )
         )
+
+    async def put_file(
+        self, key: str, source: IO[bytes], content_type: str, *, content_encoding: str | None = None
+    ) -> None:
+        full = self._full(key)
+        extra = {"ContentType": content_type}
+        if content_encoding:
+            extra["ContentEncoding"] = content_encoding
+
+        def run() -> None:
+            source.seek(0)
+            self._client_provider().upload_fileobj(
+                source, self.bucket, full, ExtraArgs=extra, Config=_UPLOAD
+            )
+
+        await asyncio.to_thread(run)
 
     async def get_object(self, key: str) -> bytes | None:
         full = self._full(key)

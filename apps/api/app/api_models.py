@@ -228,25 +228,65 @@ class Origins(Model):
 # --- integrations -------------------------------------------------------------------------------------
 
 
+class TestOutcome(Model):
+    """How the last test of an integration or a connection went."""
+
+    at: datetime
+    ok: bool
+    code: int | None
+    latencyMs: int
+    error: str | None
+
+
 class DestinationHealth(Model):
     failures: int
     openUntil: datetime | None
     lastError: str | None
     lastErrorAt: datetime | None
     lastOkAt: datetime | None
+    lastTest: TestOutcome | None
 
 
-class Destination(Model):
-    id: str = Field(examples=["dst_0123456789abcdef"])
-    kind: Literal["linear", "github", "webhook"]
-    status: Literal["setup", "active", "paused", "error"]
-    auth: Literal["oauth", "api_key", "app", "pat", "secret"]
-    account: dict[str, Any] = Field(description="Who it is connected as. Never a secret.")
-    config: dict[str, Any] = Field(
-        description="What was picked: team, repository, webhook URL, events."
+class ConnectionHealth(Model):
+    lastError: str | None
+    lastErrorAt: datetime | None
+    lastOkAt: datetime | None
+    lastTest: TestOutcome | None
+
+
+class ConnectionUse(Model):
+    projectId: str
+    projectName: str
+    destinationId: str
+
+
+class Connection(Model):
+    """The org's one connection to a Linear workspace or a GitHub account or installation."""
+
+    id: str = Field(examples=["con_0123456789abcdef"])
+    kind: Literal["linear", "github"]
+    auth: Literal["oauth", "api_key", "app", "pat"]
+    status: Literal["active", "error"] = Field(
+        description="`error`: the provider refused the credentials, so everything sending through it stops."
     )
-    health: DestinationHealth
-    previousSecretUntil: datetime | None
+    account: dict[str, Any] = Field(description="Who it is connected as. Never a secret.")
+    health: ConnectionHealth
+    usedBy: list[ConnectionUse] | None = Field(
+        default=None, description="The projects whose destinations send through it."
+    )
+    createdAt: datetime
+    updatedAt: datetime | None
+
+
+class ConnectionSummary(Model):
+    """A connection as a destination shows it."""
+
+    id: str
+    kind: Literal["linear", "github"]
+    auth: Literal["oauth", "api_key", "app", "pat"]
+    status: Literal["active", "error"]
+    account: dict[str, Any]
+    health: ConnectionHealth
     createdAt: datetime
     updatedAt: datetime | None
 
@@ -255,6 +295,31 @@ class Providers(Model):
     linear: dict[str, bool]
     github: dict[str, bool]
     webhook: dict[str, list[str]]
+
+
+class Connections(Model):
+    connections: list[Connection]
+    providers: Providers = Field(description="Which connection methods this server offers.")
+
+
+class Destination(Model):
+    id: str = Field(examples=["dst_0123456789abcdef"])
+    kind: Literal["linear", "github", "webhook"]
+    status: Literal["setup", "active", "paused", "error"] = Field(
+        description="`paused` holds reports until it is resumed; `error` means its connection needs attention."
+    )
+    auth: Literal["oauth", "api_key", "app", "pat", "secret"]
+    account: dict[str, Any] = Field(description="Who it is connected as. Never a secret.")
+    connection: ConnectionSummary | None = Field(
+        description="The connection a Linear or GitHub destination sends through; null for a webhook."
+    )
+    config: dict[str, Any] = Field(
+        description="What was picked: team, repository, webhook URL, events."
+    )
+    health: DestinationHealth
+    previousSecretUntil: datetime | None
+    createdAt: datetime
+    updatedAt: datetime | None
 
 
 class Integrations(Model):
@@ -324,9 +389,18 @@ class IntegrationOptions(Model):
 # --- sessions -----------------------------------------------------------------------------------------
 
 
+class SessionTicket(Model):
+    kind: Literal["linear", "github"]
+    externalId: str | None = Field(examples=["ENG-123"])
+    url: str | None
+
+
 class SessionDetail(Session):
     mediaChunks: int = Field(description="Stored video chunks.")
     replaySegments: int = Field(description="Stored page-replay segments.")
+    tickets: list[SessionTicket] = Field(
+        description="The issues this session made, one for each tracker that created one."
+    )
 
 
 class Sessions(Model):
@@ -346,6 +420,9 @@ class Sessions(Model):
 
 class TicketRetry(Model):
     ticketStatus: str | None
+    queued: int = Field(
+        description="Deliveries queued now: failed ones again, and first ones for new destinations."
+    )
 
 
 # --- request bodies -----------------------------------------------------------------------------------
@@ -420,6 +497,27 @@ class ConnectGithubBody(Model):
     token: str = Field(max_length=300, description="A GitHub token that can create issues.")
 
 
+class StartConnectionBody(Model):
+    projectId: str | None = Field(
+        default=None,
+        description="The project to return to after authorising, if you started there.",
+    )
+
+
+class CreateIntegrationBody(Model):
+    """A Linear or GitHub destination: a connection and where in it reports go."""
+
+    kind: Literal["linear", "github"]
+    connectionId: str = Field(description="One of the org's connections of the same kind.")
+    teamId: str | None = Field(default=None, description="Linear.")
+    teamName: str | None = Field(default=None, description="Linear.")
+    labelIds: list[str] | None = Field(default=None, description="Linear.")
+    linearProjectId: str | None = Field(default=None, description="Linear.")
+    repo: str | None = Field(default=None, description="GitHub, `owner/name`.")
+    repoId: str | None = Field(default=None, description="GitHub.")
+    labels: list[str] | None = Field(default=None, description="GitHub labels, up to 10.")
+
+
 class CreateWebhookBody(Model):
     url: str = Field(description="An https URL.", examples=["https://example.com/hooks/showbug"])
     events: list[Literal["session.completed", "ticket.created"]] | None = Field(
@@ -456,6 +554,8 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     CreateTokenBody,
     ConnectLinearBody,
     ConnectGithubBody,
+    StartConnectionBody,
+    CreateIntegrationBody,
     CreateWebhookBody,
     UpdateIntegrationBody,
 )

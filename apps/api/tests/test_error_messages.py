@@ -75,7 +75,7 @@ def raised_codes() -> set[str]:
             name = _callee(node.func)
             if name in RAISED_BY and node.args:
                 codes |= _strings(node.args[0])
-            if name == "_text" and len(node.args) >= 3:
+            if name in ("_text", "required_text") and len(node.args) >= 3:
                 codes |= _strings(node.args[2])
             if (
                 name == "UnsafeUrl" and node.args

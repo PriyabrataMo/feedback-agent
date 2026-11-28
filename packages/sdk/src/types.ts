@@ -72,6 +72,8 @@ export type SessionOptions = {
   markOwn?: (url: string) => void;
   onStatus: (status: SessionStatus, detail?: string) => void;
   onTranscript: (segment: TranscriptSegment) => void;
+  /** The API has accepted the session: how long it may run, for the loader's clock. */
+  onStarted?: (info: { maxSeconds: number }) => void;
 };
 
 export type SessionHandle = {

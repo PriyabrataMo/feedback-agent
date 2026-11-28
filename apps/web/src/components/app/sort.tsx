@@ -32,7 +32,7 @@ export function SortHead({
         type="button"
         onClick={onSort}
         disabled={disabled}
-        className="group/sort -mx-1.5 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+        className="group/sort -mx-1.5 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 outline-none max-sm:min-h-11 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
       >
         {label}
         <Icon

@@ -20,7 +20,7 @@ export function DeleteSession({
       body="The screen recording, page replay, transcript, summary and ticket log are deleted for good. Tickets already created in Linear or GitHub stay where they are."
       confirm="Delete session"
       done="Session deleted"
-      variant="outline"
+      variant="destructive-outline"
       action={async () => {
         const result = await changes.deleteSession(orgId, sessionId);
         if (result.ok) router.push(`/dashboard/${orgId}/sessions`);

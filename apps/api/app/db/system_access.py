@@ -178,19 +178,29 @@ PURPOSES: Final[dict[str, Purpose]] = {
             email_jobs={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
         ),
         _purpose(
+            "job_queue",
+            "Worker: claim the next due job (finalise a recording, expire old sessions, purge a deleted "
+            "org) or one whose lease expired, release leases on shutdown, and report queue depth. The "
+            "job then runs under its own org's scope.",
+            jobs={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
+        ),
+        _purpose(
             "oauth_callback",
-            "Finish an OAuth or app-install flow: the state names its org and project, and is used once.",
+            "Finish an OAuth or app-install flow: the state names its org (and the project it started "
+            "from), and is used once.",
             oauth_states={FIND_ONE: keyed("_id"), FIND_ONE_AND_UPDATE: keyed("_id")},
         ),
         _purpose(
             "github_app_webhook",
-            "GitHub reports an installation was deleted or suspended: mark the destinations using it.",
-            destinations={UPDATE_MANY: keyed("config.installation_id")},
+            "GitHub reports an installation was deleted or suspended: mark the connections using it.",
+            connections={UPDATE_MANY: keyed("config.installation_id")},
         ),
         _purpose(
             "session_sweeper",
-            "Mark sessions that never ended as abandoned once their deadline plus grace has passed.",
+            "Mark sessions that never ended as abandoned once their deadline plus grace has passed, and "
+            "queue the job that finalises their recording.",
             sessions={FIND: ANY, UPDATE_MANY: ANY},
+            jobs={INSERT_ONE: ANY},
         ),
         _purpose(
             "session_budget",
@@ -200,8 +210,10 @@ PURPOSES: Final[dict[str, Purpose]] = {
         ),
         _purpose(
             "purge_discovery",
-            "Find organisations marked deleting so the purge job can remove their data.",
+            "Find the organisations the lifecycle jobs are for, the ones marked deleting (to purge their "
+            "data) and the active ones (to expire their old sessions), and queue each its job.",
             orgs={FIND: ANY},
+            jobs={INSERT_ONE: ANY},
         ),
         _purpose(
             "integrity_scan",

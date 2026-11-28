@@ -8,6 +8,8 @@ import {
   DATA_DIR,
   DB_NAME,
   DEMO,
+  GITHUB_PORT,
+  LINEAR_PORT,
   LOCAL,
   MONGODB_URI,
   MONGO_PORT,
@@ -40,6 +42,9 @@ const blank = Object.fromEntries(
 const api = {
   ...blank,
   APP_ENV: "development",
+  // The specs seed states the worker's lifecycle jobs would change (a session that never ended is abandoned,
+  // an old one expires), so the in-process worker does not schedule them here (apps/api/tests/test_lifecycle.py covers them).
+  LIFECYCLE: "off",
   MONGODB_URI: MONGODB_URI ?? "",
   MONGODB_DB: DB_NAME,
   WAITLIST_DB: `${DB_NAME}_waitlist`,
@@ -52,6 +57,11 @@ const api = {
   DASHBOARD_BASE_URL: BASE_URL,
   WAITLIST_ALLOWED_ORIGINS: BASE_URL,
   EMAIL_PROVIDER: "log",
+  // Linear and GitHub are the fakes of scripts/providers.ts (the API ignores this in production).
+  PROVIDER_URLS: JSON.stringify({
+    "api.linear.app": `http://127.0.0.1:${LINEAR_PORT}`,
+    "api.github.com": `http://127.0.0.1:${GITHUB_PORT}`,
+  }),
   E2E_API_PORT: String(API_PORT),
   E2E_MONGO_PORT: String(MONGO_PORT),
   E2E_MONGODB_DB: DB_NAME,
@@ -101,6 +111,15 @@ export default defineConfig({
           reuseExistingServer: !CI,
           stderr: "pipe",
           env: api,
+        },
+        {
+          name: "providers",
+          command: "bun scripts/providers.ts",
+          cwd: __dirname,
+          url: `http://127.0.0.1:${LINEAR_PORT}/health`,
+          timeout: 30_000,
+          reuseExistingServer: !CI,
+          stderr: "pipe",
         },
         {
           name: "web",

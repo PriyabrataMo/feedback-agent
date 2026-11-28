@@ -1,11 +1,44 @@
 export type DestinationKind = "linear" | "github" | "webhook";
+export type ConnectionKind = "linear" | "github";
+export type Auth = "oauth" | "api_key" | "app" | "pat" | "secret";
+
+/** How the last test of a connection or a destination went. */
+export type TestOutcome = {
+  at: string;
+  ok: boolean;
+  code: number | null;
+  latencyMs: number;
+  error: string | null;
+};
+
+/** An organisation's connection to a Linear workspace or a GitHub account: connected once, used by many projects. */
+export type Connection = {
+  id: string;
+  kind: ConnectionKind;
+  auth: Exclude<Auth, "secret">;
+  /** `error`: the provider refused the credentials, so everything sending through it has stopped. */
+  status: "active" | "error";
+  account: { id?: string; name?: string };
+  health: {
+    lastError: string | null;
+    lastErrorAt: string | null;
+    lastOkAt: string | null;
+    lastTest: TestOutcome | null;
+  };
+  /** The projects whose destinations send through it (only in the organisation's list). */
+  usedBy?: { projectId: string; projectName: string; destinationId: string }[];
+  createdAt: string;
+  updatedAt: string | null;
+};
 
 export type Destination = {
   id: string;
   kind: DestinationKind;
   status: "setup" | "active" | "paused" | "error";
-  auth: "oauth" | "api_key" | "app" | "pat" | "secret";
+  auth: Auth;
   account: { id?: string; name?: string };
+  /** What a Linear or GitHub destination sends through; null for a webhook. */
+  connection: Omit<Connection, "usedBy"> | null;
   config: {
     team_id?: string;
     team_name?: string;
@@ -24,6 +57,7 @@ export type Destination = {
     lastError: string | null;
     lastErrorAt: string | null;
     lastOkAt: string | null;
+    lastTest: TestOutcome | null;
   };
   previousSecretUntil: string | null;
   createdAt: string;
@@ -53,6 +87,11 @@ export type Delivery = {
   externalId: string | null;
   externalUrl: string | null;
   createdAt: string;
+  updatedAt: string | null;
+  /** A test event made from the dashboard, not a report. */
+  test: boolean;
+  /** What the session is called; null for a test or a session with no summary. */
+  sessionTitle: string | null;
 };
 
 export type Option = {
@@ -73,4 +112,18 @@ export const KIND_LABEL: Record<DestinationKind, string> = {
   linear: "Linear",
   github: "GitHub Issues",
   webhook: "Webhook",
+};
+
+/** The provider's own name, for a connection (GitHub Issues is what a destination does with it). */
+export const PROVIDER_LABEL: Record<ConnectionKind, string> = {
+  linear: "Linear",
+  github: "GitHub",
+};
+
+export const AUTH_LABEL: Record<Auth, string> = {
+  oauth: "OAuth",
+  api_key: "API key",
+  app: "GitHub App",
+  pat: "Token",
+  secret: "Signed",
 };

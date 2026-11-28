@@ -5,7 +5,7 @@
 # The member host equals the published port, so a plain `?replicaSet=rs0` URI works from the host.
 set -euo pipefail
 
-NAME=showbug-e2e-mongo
+NAME="${E2E_MONGO_NAME:-showbug-e2e-mongo}"
 PORT="${E2E_MONGO_PORT:-27115}"
 DB="${E2E_MONGODB_DB:-showbug_e2e}"
 

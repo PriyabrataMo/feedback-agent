@@ -418,11 +418,13 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
         [
             "usage_counters",
             "email_jobs",
+            "jobs",
             "idempotency_keys",
             "api_tokens",
             "deliveries",
             "oauth_states",
             "destinations",
+            "connections",
             "sessions",
             "project_keys",
             "invites",
@@ -441,4 +443,7 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
         "project_keys",
         "audit_events",
     )
+    assert deleted.index("destinations") < deleted.index(
+        "connections"
+    )  # a destination points at one
     assert deleted.index("projects") > max(deleted.index(name) for name in children_of_projects)

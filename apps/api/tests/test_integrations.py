@@ -10,7 +10,7 @@ import pytest
 from tenancy_kit import ManualClock, World
 
 from app.db import DuplicateKey
-from app.integrations import manage, queue, webhook
+from app.integrations import connections, manage, queue, webhook
 from app.integrations.destinations import seal, storable
 from app.integrations.queue import Queue, backoff, new_delivery
 from app.integrations.ssrf import UnsafeUrl, check_url, vetted_address
@@ -19,7 +19,7 @@ from app.state import Services
 from app.tenancy.dashboard_auth import Actor, org_access
 from app.tenancy.ids import new_id
 from app.tenancy.recordings import MongoSessions
-from app.tenancy.scope import ProjectScope
+from app.tenancy.scope import OrgScope, ProjectScope
 
 
 async def public(_host: str, _port: int) -> list[str]:
@@ -30,8 +30,39 @@ def _scope(world: World) -> ProjectScope:
     return ProjectScope(world.a.org_id, world.a.project_id)
 
 
-async def _destination(services: Services, world: World, kind: str, **config: Any) -> dict:
-    scope = _scope(world)
+async def _connection(services: Services, world: World, kind: str, **extra: Any) -> dict:
+    """An org-level connection to Linear or GitHub, sealed the way the API seals it."""
+    now = services.clock.now()
+    row: dict[str, Any] = {
+        "_id": new_id("con"),
+        "org_id": world.a.org_id,
+        "kind": kind,
+        "auth": {"linear": "api_key", "github": "pat"}[kind],
+        "status": "active",
+        "account": {"id": "acct-1", "name": "test"},
+        "config": {},
+        "health": {},
+        "created_at": now,
+        "updated_at": now,
+        **extra,
+    }
+    if row["auth"] != "app":
+        row["secret_enc"] = seal(services.secrets, row, "token", f"{kind}-secret-value")
+    stored = {k: v for k, v in row.items() if k != "org_id"}
+    await services.mongo.org(OrgScope(world.a.org_id)).coll("connections").insert_one(stored)
+    return row
+
+
+async def _destination(
+    services: Services,
+    world: World,
+    kind: str,
+    connection: dict | None = None,
+    project_id: str | None = None,
+    **config: Any,
+) -> dict:
+    """A project's destination. A Linear or GitHub one sends through `connection` (made if not given)."""
+    scope = ProjectScope(world.a.org_id, project_id or world.a.project_id)
     now = services.clock.now()
     row: dict[str, Any] = {
         "_id": new_id("dst"),
@@ -46,8 +77,12 @@ async def _destination(services: Services, world: World, kind: str, **config: An
         "created_at": now,
         "updated_at": now,
     }
-    purpose = "webhook" if kind == "webhook" else "token"
-    row["secret_enc"] = seal(services.secrets, row, purpose, f"{kind}-secret-value")
+    if kind == "webhook":
+        row["secret_enc"] = seal(services.secrets, row, "webhook", "webhook-secret-value")
+    else:
+        conn = connection or await _connection(services, world, kind)
+        row["connection_id"] = conn["_id"]
+        row["auth"] = conn["auth"]
     await services.mongo.project(scope).coll("destinations").insert_one(storable(row))
     return row
 
@@ -308,7 +343,7 @@ async def test_a_lost_github_response_is_found_by_its_marker_not_created_twice(
 
     # Success queued a ticket.created event for the webhook, in the same transaction.
     [event] = await _deliveries(world, session_id=session_id, destination_id=hook["_id"])
-    assert event["event"] == "ticket.created" and event["data"]["externalId"] == "acme/shop#1"
+    assert event["event"] == "ticket.created" and event["data"]["external_id"] == "acme/shop#1"
 
 
 # --- webhooks -------------------------------------------------------------------------------------
@@ -437,17 +472,17 @@ async def test_tokens_are_sealed_at_rest_and_never_returned(
     actor = Actor(world.a.user_id, world.a.email, None, None, "")
     access = await org_access(services, actor, world.a.org_id, "admin")
     client = httpx.AsyncClient(transport=httpx.MockTransport(linear))
-    shown = await manage.connect_linear_key(
-        services, actor, access, world.a.project_id, {"apiKey": "lin_api_supersecret"}, client
+    shown = await connections.connect_linear_key(
+        services, actor, access, {"apiKey": "lin_api_supersecret"}, client
     )
     assert shown["account"]["name"] == "Acme" and "supersecret" not in json.dumps(
         shown, default=str
     )
-    raw = await world.raw["destinations"].find_one({"_id": shown["id"]})
+    raw = await world.raw["connections"].find_one({"_id": shown["id"]})
     assert raw["secret_enc"].startswith("v") and "supersecret" not in json.dumps(raw, default=str)
-    listed = await manage.overview(services, access, world.a.project_id)
+    listed = await connections.overview(services, access)
     assert "secret_enc" not in json.dumps(listed, default=str)
-    assert await world.raw["audit_events"].find_one({"action": "integration.connected"}) is not None
+    assert await world.raw["audit_events"].find_one({"action": "connection.created"}) is not None
 
 
 # --- the dashboard routes, OAuth state and GitHub App events --------------------------------------
@@ -509,7 +544,7 @@ async def test_an_oauth_state_is_single_use_and_bound_to_the_user_who_started_it
     )
     actor = Actor(world.a.user_id, world.a.email, None, None, "")
     access = await org_access(services, actor, world.a.org_id, "admin")
-    started = await manage.start_oauth(services, actor, access, world.a.project_id, "linear")
+    started = await connections.start_oauth(services, actor, access, "linear", world.a.project_id)
     query = parse_qs(urlsplit(started["url"]).query)
     assert query["code_challenge_method"] == ["S256"] and query["actor"] == ["app"]
     state = query["state"][0]
@@ -531,32 +566,44 @@ async def test_an_oauth_state_is_single_use_and_bound_to_the_user_who_started_it
     other = Actor(stranger.user_id, "", None, None, "")
     body = {"provider": "linear", "state": state, "code": "the-code"}
     with pytest.raises(Invalid):
-        await manage.complete_oauth(services, other, body, http)  # and that burned the state
+        await connections.complete_oauth(services, other, body, http)  # and that burned the state
     with pytest.raises(Invalid):
-        await manage.complete_oauth(services, actor, body, http)
+        await connections.complete_oauth(services, actor, body, http)
 
-    fresh = await manage.start_oauth(services, actor, access, world.a.project_id, "linear")
+    fresh = await connections.start_oauth(services, actor, access, "linear", world.a.project_id)
     state = parse_qs(urlsplit(fresh["url"]).query)["state"][0]
-    done = await manage.complete_oauth(services, actor, {**body, "state": state}, http)
-    row = await world.raw["destinations"].find_one({"_id": done["destinationId"]})
-    assert row["auth"] == "oauth" and row["status"] == "setup" and row["refresh_enc"]
+    done = await connections.complete_oauth(services, actor, {**body, "state": state}, http)
+    assert done["projectId"] == world.a.project_id  # the page it started from
+    row = await world.raw["connections"].find_one({"_id": done["connectionId"]})
+    assert row["auth"] == "oauth" and row["status"] == "active" and row["refresh_enc"]
     assert "lin_oauth_tok" not in json.dumps(row, default=str)
     with pytest.raises(Invalid):
-        await manage.complete_oauth(services, actor, {**body, "state": state}, http)
+        await connections.complete_oauth(services, actor, {**body, "state": state}, http)
 
 
-async def test_an_uninstalled_github_app_takes_its_destinations_offline(
+async def test_an_uninstalled_github_app_takes_its_connection_and_destinations_offline(
     services: Services, world: World
 ) -> None:
-    dest = await _destination(services, world, "github", repo="acme/shop", installation_id="42")
+    conn = await _connection(
+        services, world, "github", auth="app", config={"installation_id": "42"}
+    )
+    dest = await _destination(services, world, "github", conn, repo="acme/shop")
     body = json.dumps({"action": "deleted", "installation": {"id": 42}}).encode()
-    assert manage.github_signature_ok(
+    assert connections.github_signature_ok(
         "s3cret", body, "sha256=" + __import__("hmac").new(b"s3cret", body, "sha256").hexdigest()
     )
-    assert not manage.github_signature_ok("s3cret", body, "sha256=00")
-    await manage.github_event(services, "installation", body)
-    row = await world.raw["destinations"].find_one({"_id": dest["_id"]})
+    assert not connections.github_signature_ok("s3cret", body, "sha256=00")
+    await connections.github_event(services, "installation", body)
+    row = await world.raw["connections"].find_one({"_id": conn["_id"]})
     assert row["status"] == "error" and "uninstalled" in row["health"]["last_error"]
+    actor = Actor(world.a.user_id, world.a.email, None, None, "")
+    access = await org_access(services, actor, world.a.org_id, "admin")
+    shown = (await manage.overview(services, access, world.a.project_id))["destinations"]
+    assert [(d["id"], d["status"]) for d in shown] == [(dest["_id"], "error")]
+
+    again = json.dumps({"action": "unsuspend", "installation": {"id": 42}}).encode()
+    await connections.github_event(services, "installation", again)
+    assert (await world.raw["connections"].find_one({"_id": conn["_id"]}))["status"] == "active"
 
 
 async def test_repeated_endpoint_failures_open_the_circuit_and_defer_the_queue(

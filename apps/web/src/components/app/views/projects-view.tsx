@@ -59,7 +59,7 @@ function ProjectCard({
 }) {
   const s = stats(project, sessions);
   return (
-    <article className="relative flex h-full flex-col rounded-lg border border-border bg-card transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
+    <article className="relative flex h-full flex-col rounded-card border border-border bg-card transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
       <div className="flex items-start gap-3 p-5 pb-4">
         <span
           aria-hidden="true"

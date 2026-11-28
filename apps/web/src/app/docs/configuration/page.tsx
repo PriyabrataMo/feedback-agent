@@ -43,6 +43,24 @@ export default function ConfigurationPage() {
               "Hides all page text, not just form fields: the replay shows asterisks and the video boxes every piece of text. It has no opt-out. See Privacy and masking. Set it to “false” to turn it off again.",
             ],
             [
+              <C key="a">data-label</C>,
+              "No",
+              <C key="d">Report a problem</C>,
+              "The words on the button (up to 40 characters).",
+            ],
+            [
+              <C key="a">data-color</C>,
+              "No",
+              "Black (white in a dark theme)",
+              "The button and panel accent, as a hex colour such as #0c66e4. The text on it is chosen to stay readable. Anything that is not a hex colour is ignored.",
+            ],
+            [
+              <C key="a">data-position</C>,
+              "No",
+              <C key="d">right</C>,
+              "Which bottom corner the button sits in: left or right.",
+            ],
+            [
               <C key="a">async</C>,
               "No",
               "Not set",
@@ -51,8 +69,8 @@ export default function ConfigurationPage() {
           ]}
         />
         <p>
-          The button’s position, colour and text are fixed for now. Custom
-          styling is not configurable yet.
+          The panel follows the visitor’s light or dark setting. Beyond the
+          label, colour and corner above, its styling is not configurable.
         </p>
         <p>
           With the React component from the Install page, add{" "}

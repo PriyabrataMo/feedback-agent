@@ -9,7 +9,7 @@ import { DOC_SECTIONS } from "../_lib/pages";
 export function DocNav() {
   const pathname = usePathname();
   return (
-    <nav aria-label="Docs" className="space-y-7 text-[15px]">
+    <nav aria-label="Docs" className="space-y-7 text-body">
       {DOC_SECTIONS.map((section) => (
         <div key={section.title}>
           <p className="mb-2 px-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">

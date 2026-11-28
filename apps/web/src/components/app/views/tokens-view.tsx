@@ -78,21 +78,13 @@ export function TokensView({
   apiUrl: string;
 }) {
   const { org } = useOrg(orgId);
-  const back = (
-    <LinkButton variant="outline" href={`/dashboard/${org.id}/settings`}>
-      Back to settings
-    </LinkButton>
-  );
-
   if (!atLeast(org.role, "admin")) {
     return (
       <>
         <PageHeader
           title="API tokens"
           description="Credentials that let the Showbug CLI, CI jobs and AI agents work with an organisation."
-        >
-          {back}
-        </PageHeader>
+        />
         <Section title="Only owners and admins can manage API tokens">
           <div className="space-y-4">
             <p className="max-w-3xl text-base text-muted-foreground">
@@ -126,9 +118,7 @@ export function TokensView({
             <DocLink href="/docs/cli">CLI guide</DocLink>.
           </>
         }
-      >
-        {back}
-      </PageHeader>
+      />
       <Suspense fallback={<ListSkeleton />}>
         <ManageTokens orgId={org.id} apiUrl={apiUrl} />
       </Suspense>

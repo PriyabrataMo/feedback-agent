@@ -11,6 +11,7 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `sessions-filters.spec.ts` | The Sessions list: every filter, search, sort, Clear, Back and Forward, links with filters, and a regression test for a filter that waits on the API     |
 | `session-detail.spec.ts`   | Replay, transcript click-to-seek, timeline, the ticket panel, empty states, another organisation's session                                               |
 | `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
+| `connections.spec.ts`      | Connect Linear and GitHub once for the organisation, add destinations from a project (pick or connect), test, deliver, retry, send a missed session, disconnect everywhere, a paused webhook holds reports |
 | `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |
 | `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                              |
 | `widget.spec.ts`           | The widget on a customer's page: record, upload, end, and the session appears in the dashboard with its replay, video, transcript and masked card number |
@@ -57,7 +58,14 @@ fresh account per test. To run those against a stack you started yourself, add `
 | `E2E_MONGODB_URI`, `E2E_MONGODB_DB`              | the suite's Mongo          | Direct database access, for `@local` tests             |
 | `E2E_DEMO_EMAIL`, `E2E_DEMO_PASSWORD`            | defined by the local stack | The demo sign-in account                               |
 | `E2E_WEB_PORT`, `E2E_API_PORT`, `E2E_MONGO_PORT` | 3115, 8115, 27115          | Ports of the suite's own stack                         |
+| `E2E_MONGO_NAME`                                 | `showbug-e2e-mongo`        | The Mongo container's name: give a second run its own  |
 | `E2E_WEB_DIR`                                    | `apps/web`                 | Where to build and start the web app                   |
+| `E2E_LINEAR_PORT`, `E2E_GITHUB_PORT`             | 8116, 8117                 | The fake Linear and GitHub the API is pointed at       |
+
+**Linear and GitHub** are fakes (`scripts/providers.ts`, started with the stack). The API reaches them through
+`PROVIDER_URLS`, which it reads only outside production. All their state is kept per credential, so a test makes its
+own with `provider("linear" | "github")` (`support/providers.ts`): `.credential`, `.revoked` (the provider refuses it),
+`.issues()` and `.fail(status, times)`.
 
 ## Writing a test
 

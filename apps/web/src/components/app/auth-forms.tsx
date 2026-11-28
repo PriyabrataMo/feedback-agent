@@ -9,11 +9,12 @@ import { Label } from "@/components/ui/label";
 import { clearQueries } from "@/lib/query/client";
 import { FormError } from "./bits";
 import { Field } from "./field";
+import { Form } from "./until-hydrated";
 
 export function DevSignIn({ next }: { next: string }) {
   const [state, action, pending] = useActionState(devSignIn, null);
   return (
-    <form
+    <Form
       action={(form) => {
         clearQueries();
         action(form);
@@ -45,7 +46,7 @@ export function DevSignIn({ next }: { next: string }) {
       >
         {pending ? "Signing in…" : "Continue with a dev account"}
       </Button>
-    </form>
+    </Form>
   );
 }
 
@@ -58,7 +59,7 @@ export function DemoSignIn({ next }: { next: string }) {
   // A wrong email or password is said under the password; anything else (rate limit, API down) under the form.
   const credentials = failed?.code === "invalid_credentials";
   return (
-    <form
+    <Form
       action={(form) => {
         clearQueries();
         action(form);
@@ -114,7 +115,7 @@ export function DemoSignIn({ next }: { next: string }) {
       <Button type="submit" className="h-10 w-full" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
       </Button>
-    </form>
+    </Form>
   );
 }
 
@@ -125,7 +126,7 @@ export function CreateOrgForm() {
   const failed = state && !state.ok ? state : null;
   const nameTaken = failed?.code === "slug_taken" || failed?.code === "invalid";
   return (
-    <form
+    <Form
       action={(form) => {
         // The list of organisations the browser remembers is about to be out of date.
         clearQueries();
@@ -157,7 +158,7 @@ export function CreateOrgForm() {
       <Button type="submit" className="h-10 w-full" disabled={pending}>
         {pending ? "Creating…" : "Create organisation"}
       </Button>
-    </form>
+    </Form>
   );
 }
 

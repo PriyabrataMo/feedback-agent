@@ -177,7 +177,11 @@ export async function record(
     const { url } = await call(`/sessions/${sessionId}/upload-url`, {
       method: "POST",
       headers,
-      body: { seq: 0, contentType: "video/webm" },
+      body: {
+        seq: 0,
+        contentType: "video/webm",
+        size: recording.media.byteLength,
+      },
     });
     const put = await fetch(url.startsWith("/") ? `${API_URL}${url}` : url, {
       method: "PUT",

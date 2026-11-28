@@ -1,0 +1,13 @@
+# Every hour, not every night, on purpose: backup-nightly.sh does a database only when its newest backup is over 23 hours
+# old, so a failed night is retried within the hour, and every run reports how old the newest backup is (the alarm
+# in infra/aws/monitoring.cfn.yaml reads that). Persistent runs it at boot when the box was down at the hour.
+[Unit]
+Description=Showbug backup check, hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

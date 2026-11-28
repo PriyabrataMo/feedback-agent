@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
+from typing import IO
 
 # How much of an object `read_range` hands over at a time.
 READ_PIECE = 256 * 1024
@@ -30,6 +31,15 @@ class StorageProvider(ABC):
 
     @abstractmethod
     async def get_object(self, key: str) -> bytes | None: ...
+
+    async def put_file(
+        self, key: str, source: IO[bytes], content_type: str, *, content_encoding: str | None = None
+    ) -> None:
+        """
+        Writes `source`, from its start to its end, as one object, without holding it in memory: the finalised
+        recording is tens of megabytes. `content_encoding` is stored with it ("gzip": a browser then unpacks it).
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot store a file")
 
     # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
     @abstractmethod

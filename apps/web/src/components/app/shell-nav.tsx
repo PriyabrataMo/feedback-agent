@@ -81,7 +81,7 @@ export function OrgSwitcher({
       >
         <OrgTile name={current.name} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[0.9375rem] font-semibold">
+          <span className="block truncate text-body font-semibold">
             {current.name}
           </span>
           <span className="block text-sm text-muted-foreground capitalize">
@@ -173,7 +173,7 @@ function NavItem({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-2 text-[0.9375rem] font-medium",
+        "relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-2 text-body font-medium",
         focusRing,
         active
           ? "bg-accent text-accent-foreground before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary"
@@ -207,7 +207,7 @@ export function SideNav({
       </ul>
       {projects.length > 0 && (
         <div>
-          <h2 className="px-2.5 pb-1.5 text-[0.8125rem] font-bold tracking-wide text-muted-foreground uppercase">
+          <h2 className="px-2.5 pb-1.5 text-caption font-semibold tracking-wide text-muted-foreground uppercase">
             Your projects
           </h2>
           <ul className="flex flex-col gap-0.5">
@@ -301,7 +301,7 @@ export function Breadcrumbs({
   const crumbs = buildCrumbs(org, rest, projects);
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1 text-[0.9375rem]">
+      <ol className="flex min-w-0 items-center gap-1 text-body">
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1;
           return (
@@ -399,7 +399,7 @@ export function SearchBox({ orgId }: { orgId: string }) {
         className={cn(
           "items-center gap-2 lg:relative lg:flex lg:w-72",
           open
-            ? "absolute inset-0 z-10 flex bg-background px-4 md:px-8"
+            ? "absolute inset-0 z-10 flex bg-background px-4 sm:px-6"
             : "hidden",
         )}
       >
@@ -469,7 +469,7 @@ export function UserMenu({ user }: { user: User }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-64">
         <div className="px-2 py-2">
-          <p className="truncate text-[0.9375rem] font-semibold">{shown}</p>
+          <p className="truncate text-body font-semibold">{shown}</p>
           {user.name && (
             <p className="truncate text-sm text-muted-foreground">
               {user.email}
