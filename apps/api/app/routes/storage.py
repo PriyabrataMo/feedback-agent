@@ -30,11 +30,13 @@ async def put_object(key: str, request: Request):
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_OBJECT_BYTES:
         return Response("too large", status_code=413)
-    body = await request.body()
-    if len(body) > MAX_OBJECT_BYTES:
-        return Response("too large", status_code=413)
+    body = bytearray()  # counted as it arrives: a chunked upload has no length to check up front
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_OBJECT_BYTES:
+            return Response("too large", status_code=413)
     await request.app.state.local_storage.put_object(
-        key, body, request.headers.get("content-type", "application/octet-stream")
+        key, bytes(body), request.headers.get("content-type", "application/octet-stream")
     )
     return Response(status_code=200, headers=cors_headers(request.headers.get("origin")))
 

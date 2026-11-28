@@ -19,6 +19,7 @@ import {
   clearToken,
   readToken,
   seg,
+  visitorAddress,
   writeToken,
 } from "@/lib/server/session";
 
@@ -27,7 +28,7 @@ import {
  * checks live there, so nothing here trusts what the page chose to render.
  */
 export type Result<T = null> =
-  { ok: true; data: T } | { ok: false; error: string };
+  { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
@@ -35,7 +36,7 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   } catch (error) {
     // A redirect (an ended session) is not a PlatformError and passes straight through.
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
@@ -74,7 +75,7 @@ export async function devSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
@@ -91,6 +92,7 @@ export async function demoSignIn(
   try {
     session = await call("/auth/demo", {
       method: "POST",
+      headers: await visitorAddress(),
       body: {
         email: text(form.get("email")),
         password: String(form.get("password") ?? ""),
@@ -98,7 +100,7 @@ export async function demoSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
@@ -263,4 +265,14 @@ export async function retryTicket(orgId: string, sessionId: string) {
       method: "POST",
     }),
   );
+}
+
+/** Admins and owners only (the API refuses anyone else). Removes the recording, replay, transcript and ticket log. */
+export async function deleteSession(orgId: string, sessionId: string) {
+  return attempt(async () => {
+    await authed(`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, {
+      method: "DELETE",
+    });
+    return null;
+  });
 }

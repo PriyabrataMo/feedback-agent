@@ -288,6 +288,13 @@ class Delivery(Model):
     externalUrl: str | None
     createdAt: datetime
     updatedAt: datetime | None
+    test: bool = Field(
+        default=False, description="A test event made from the dashboard, not a report."
+    )
+    sessionTitle: str | None = Field(
+        default=None,
+        description="What the session is called: its title, else the start of its summary.",
+    )
 
 
 class Deliveries(Model):
@@ -325,6 +332,16 @@ class SessionDetail(Session):
 class Sessions(Model):
     sessions: list[Session]
     nextCursor: str | None = Cursor
+    total: int | None = Field(
+        description="How many sessions match the filters, counted up to 1,000. Only on the first page; "
+        "null on the pages after it.",
+        examples=[42],
+    )
+    totalCapped: bool | None = Field(
+        description="True when `total` stopped counting at 1,000, so at least that many match. Only on "
+        "the first page.",
+        examples=[False],
+    )
 
 
 class TicketRetry(Model):

@@ -3,26 +3,37 @@ import json
 import math
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from ..http import (
     ApiError,
     as_int,
     authenticate_sdk,
+    cors_headers,
     jsend,
     parse_json,
     read_body,
     read_json,
 )
+from ..integrations import summary
 from ..privacy import redact_card_numbers
 from ..projects import Project
+from ..ratelimit import address_key
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
-from ..tenancy.limits import SESSION_MAX_EVENT_SEGMENTS, SESSION_MAX_MEDIA_URLS
+from ..tenancy.limits import (
+    MEDIA_CHUNK_MAX_BYTES,
+    SESSION_MAX_EVENT_BYTES,
+    SESSION_MAX_EVENT_SEGMENTS,
+    SESSION_MAX_MEDIA_BYTES,
+    SESSION_MAX_MEDIA_URLS,
+)
 from ..tenancy.media import media_extension
 from ..tenancy.recordings import LocalSessions, Recordings, recordings_for
+from ..tenancy.scope import ProjectScope
 from ..urls import mask_url
+from .waitlist import hash_ip
 
 router = APIRouter(prefix="/api/v1/sessions")
 
@@ -32,6 +43,12 @@ GRACE = timedelta(seconds=60)
 END_GRACE = timedelta(hours=1)
 MAX_EVENTS_BODY_BYTES = 1_000_000
 MAX_SEQ = 100_000
+MAX_SDP_BYTES = 64_000
+DAY = timedelta(days=1)
+# A realtime call is hung up this long after the session's deadline, so an honest page ends it first.
+HANGUP_GRACE = 15.0
+# In development every caller is this machine, and a per-address limit would only get in the way.
+LOOPBACK = frozenset({"127.0.0.1", "::1"})
 
 
 _quota_locks: dict[str, asyncio.Lock] = {}
@@ -100,6 +117,32 @@ async def _recording_session(
     return session
 
 
+async def _admit(request: Request, store: Recordings, project: Project, origin: str) -> None:
+    """
+    Refuses a session start that would break a limit: the project's own, then the organisation's and the
+    platform's daily ceilings (the spend ceiling: it fails closed, with no way to raise it from a page), and
+    last, one of this client address's slots. The counts are read before the slot is taken, so a refusal
+    never uses one up. The ceilings are read, not claimed: a few starts racing for the last place may
+    overshoot by about as many.
+    """
+    settings = request.app.state.settings
+    if await store.recent_count(timedelta(hours=1)) >= project.max_sessions_per_hour:
+        raise ApiError(429, "rate_limited", origin)
+    monthly = project.max_sessions_per_month
+    if monthly is not None and await store.recent_count(timedelta(days=30)) >= monthly:
+        raise ApiError(429, "rate_limited", origin)
+    if await store.org_count(DAY) >= settings.org_daily_sessions:
+        raise ApiError(429, "org_daily_limit", origin)
+    if await store.platform_count(DAY) >= settings.platform_daily_sessions:
+        raise ApiError(503, "capacity", origin)
+    host = request.client.host if request.client else ""
+    if settings.is_production or host not in LOOPBACK:
+        salt = f"sessions:{settings.waitlist_ip_salt or settings.dev_storage_secret}"
+        subject = hash_ip(address_key(host), salt)
+        if not await store.claim_address(subject, project.max_sessions_per_ip_hour):
+            raise ApiError(429, "ip_limited", origin)
+
+
 @router.post("")
 async def create_session(request: Request):
     auth = await authenticate_sdk(request)
@@ -113,11 +156,7 @@ async def create_session(request: Request):
     # Reserve the quota slot (a row) before the slow provider call, under a lock, so concurrent
     # creates can't all pass the check. A provider failure releases the slot.
     async with _quota_lock(project.id):
-        if await store.recent_count(timedelta(hours=1)) >= project.max_sessions_per_hour:
-            raise ApiError(429, "rate_limited", origin)
-        monthly = project.max_sessions_per_month
-        if monthly is not None and await store.recent_count(timedelta(days=30)) >= monthly:
-            raise ApiError(429, "rate_limited", origin)
+        await _admit(request, store, project, origin)
         # Everything an organisation stores sits under its id, so one prefix is one tenant.
         await store.create(
             id=session_id,
@@ -128,7 +167,9 @@ async def create_session(request: Request):
         )
 
     try:
-        client = await state.realtime.create_client_session(instructions=AGENT_INSTRUCTIONS)
+        client = await state.realtime.create_client_session(
+            instructions=AGENT_INSTRUCTIONS, session_id=session_id
+        )
     except Exception:
         request.app.state.log.exception("realtime provider failed")
         await store.delete(session_id)
@@ -147,6 +188,49 @@ async def create_session(request: Request):
     )
 
 
+@router.post("/{session_id}/realtime")
+async def realtime_call(session_id: str, request: Request):
+    """
+    The relay: the browser's WebRTC offer in, the provider's answer out. The call is opened from here, so the
+    browser never holds a provider credential, a session gets one call, and the call id is ours to hang up
+    at the session's deadline (realtime/calls.py), whatever a tampered page does.
+    """
+    auth = await authenticate_sdk(request)
+    project, origin = auth.project, auth.origin
+    state = request.app.state
+    store = recordings_for(state, project)
+    session = await _recording_session(store, session_id, project, origin)
+
+    offer = (await read_body(request, MAX_SDP_BYTES)).decode("utf-8", errors="replace")
+    if not offer.startswith("v=0"):
+        raise ApiError(400, "bad_request", origin)
+    # One call per session, and a failed one is not retried: a second offer is how more calls get opened.
+    if not await store.count_up(session_id, "realtime_calls", 1):
+        raise ApiError(409, "already_connected", origin)
+    try:
+        call = await state.realtime.connect(instructions=AGENT_INSTRUCTIONS, offer_sdp=offer)
+    except Exception:
+        state.log.exception("realtime provider failed")
+        raise ApiError(502, "realtime_unavailable", origin) from None
+    if call.call_id is None:
+        # A call that cannot be hung up is not handed over: the cap is a guarantee, not a best effort. The
+        # provider's side never completes without our answer, so nothing is spent.
+        state.log.error("the realtime provider gave no call id, so the call is refused")
+        raise ApiError(502, "realtime_unavailable", origin)
+    deadline = datetime.fromisoformat(session.started_at) + timedelta(
+        seconds=project.max_session_seconds
+    )
+    left = (deadline - datetime.now(UTC)).total_seconds()
+    state.reaper.watch(session_id, call.call_id, left + HANGUP_GRACE)
+    # The session may have ended while the call was being set up: /end then found no call to hang up.
+    now = await store.get(session_id)
+    if now is None or now.status != "active":
+        state.reaper.hang_up(session_id)
+    return Response(
+        call.sdp, status_code=201, media_type="application/sdp", headers=cors_headers(origin)
+    )
+
+
 @router.post("/{session_id}/upload-url")
 async def upload_url(session_id: str, request: Request):
     auth = await authenticate_sdk(request)
@@ -158,17 +242,25 @@ async def upload_url(session_id: str, request: Request):
     seq = as_int(body.get("seq"))
     if seq is None or not 0 <= seq <= MAX_SEQ:
         raise ApiError(400, "bad_seq", origin)
+    # The chunk's size is signed into the URL, so S3 stores exactly this many bytes and no more.
+    size = as_int(body.get("size"))
+    if size is None or not 1 <= size <= MEDIA_CHUNK_MAX_BYTES:
+        raise ApiError(400, "bad_size", origin)
 
     # Never sign a client-chosen type (a text/html object would be stored XSS on the bucket origin).
     ext = media_extension(body.get("contentType")) or "webm"
     content_type = f"video/{ext}"
     if not await store.count_up(session_id, "media_urls", SESSION_MAX_MEDIA_URLS):
         raise ApiError(429, "session_quota", origin)
+    if not await store.count_up(session_id, "media_bytes", SESSION_MAX_MEDIA_BYTES, by=size):
+        raise ApiError(429, "session_quota", origin)
     # One object per MediaRecorder chunk (avoids S3's 5 MB multipart minimum; the worker stitches them).
     key = f"{session.prefix}/media/{seq:06d}.{ext}"
     state = request.app.state
     storage = storage_for(state.local_storage, project.id, settings=state.settings)
-    url = await storage.presign_put(key, content_type=content_type, expires_in_sec=300)
+    url = await storage.presign_put(
+        key, content_type=content_type, content_length=size, expires_in_sec=300
+    )
     return jsend({"url": url, "key": key}, 200, origin)
 
 
@@ -190,16 +282,19 @@ async def ingest_events(session_id: str, request: Request):
     if not isinstance(events, list) or seq is None or not 0 <= seq <= MAX_SEQ:
         raise ApiError(400, "bad_request", origin)
 
-    # rrweb events stored as NDJSON segments; Postgres will only hold pointers.
+    # rrweb events stored as NDJSON segments, one JSON object a line: the dashboard streams them back
+    # without parsing, so only objects are kept.
     ndjson = "\n".join(
-        json.dumps(e, separators=(",", ":")) for e in events
-    )  # ASCII-escaped: lone surrogates are safe
+        json.dumps(e, separators=(",", ":")) for e in events if isinstance(e, dict)
+    ).encode()  # ASCII-escaped: lone surrogates are safe
     state = request.app.state
     if not await store.count_up(session_id, "event_segments", SESSION_MAX_EVENT_SEGMENTS):
         raise ApiError(429, "session_quota", origin)
+    if not await store.count_up(session_id, "event_bytes", SESSION_MAX_EVENT_BYTES, by=len(ndjson)):
+        raise ApiError(429, "session_quota", origin)
     key = f"{session.prefix}/events/{seq:06d}.ndjson"
     storage = storage_for(state.local_storage, project.id, settings=state.settings)
-    await storage.put_object(key, ndjson.encode(), "application/x-ndjson")
+    await storage.put_object(key, ndjson, "application/x-ndjson")
     return jsend({"ok": True}, 200, origin)
 
 
@@ -209,6 +304,7 @@ async def end_session(session_id: str, request: Request):
     project, origin = auth.project, auth.origin
     store = recordings_for(request.app.state, project)
     session = await _owned_session(store, session_id, project.id, origin)
+    request.app.state.reaper.hang_up(session_id)  # the session is over, so is its call
     local = isinstance(store, LocalSessions)
     worker = request.app.state.worker if local else request.app.state.services.worker
     if session.status != "active":
@@ -267,6 +363,9 @@ async def end_session(session_id: str, request: Request):
         worker.enqueue(session_id)  # never raises; ticket failures don't affect this response
     else:
         worker.wake()
+        # Whatever the project is connected to, the report gets a title and a summary.
+        if project.org_id:
+            summary.start(request.app.state, ProjectScope(project.org_id, project.id), session_id)
     return jsend({"ok": True}, 200, origin)
 
 

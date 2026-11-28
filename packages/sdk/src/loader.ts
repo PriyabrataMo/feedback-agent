@@ -1,6 +1,7 @@
 import { installContextCollector, subscribeDiagnostics } from "./context";
 import { subscribeNavigation } from "./nav";
 import { WIDGET_CLASS } from "./privacy";
+import { refusalMessage } from "./refusals";
 import type {
   EndUser,
   SessionHandle,
@@ -35,6 +36,13 @@ if (!publicKey || !scriptUrl) {
 } else {
   // The API lives on its own origin (FastAPI); data-api overrides the default of the script's own origin.
   const apiBase = script?.dataset.api?.replace(/\/$/, "") || scriptUrl.origin;
+  // data-mask-all-text on the script tag hides all page text, not just form fields (docs/privacy).
+  const maskAttr = script?.dataset.maskAllText;
+  const maskAllText = maskAttr !== undefined && maskAttr !== "false";
+  // What is and is not hidden, said plainly; the docs have the full list.
+  const hidden = maskAllText
+    ? "Form fields and page text are covered in the video and hidden in the replay."
+    : "Form fields are covered in the video and hidden in the replay, passwords and card fields always. Other page text is recorded as shown.";
   const sessionModuleUrl = new URL("session.js", scriptUrl).href;
   // The SDK's own traffic (API calls, chunk uploads, the agent handshake) stays out of the customer's diagnostics.
   const ownUrls = new Set<string>();
@@ -82,7 +90,7 @@ if (!publicKey || !scriptUrl) {
     <div class="panel" role="dialog" aria-label="Report a problem" hidden>
       <div class="intro">
         <h4>Tell us what went wrong</h4>
-        <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. Your screen video, audio, a replay of the page, and recent console/network diagnostics are recorded so the team can fix the problem. Network bodies, headers, and URL query values are not recorded. Card numbers, passwords and fields marked private are hidden from the video and the replay.</p>
+        <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. We record the tab video, your voice, a replay of the page, and recent console and network activity (no request bodies, headers or URL query values). ${hidden} Everything you say is kept, so please don't read out passwords or card numbers.</p>
         <p class="error" role="alert"></p>
         <div class="row"><button class="primary start">Start</button><button class="ghost cancel">Cancel</button></div>
       </div>
@@ -209,6 +217,7 @@ if (!publicKey || !scriptUrl) {
         screen,
         mic,
         getContext,
+        maskAllText,
         subscribeNavigation,
         subscribeDiagnostics,
         markOwn: (url) => ownUrls.add(url.split("?")[0]),
@@ -217,15 +226,8 @@ if (!publicKey || !scriptUrl) {
       });
     } catch (err) {
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
-      const status = (err as { status?: number })?.status;
-      setStatus(
-        "error",
-        status === 429
-          ? "Too many reports right now. Try again in a few minutes."
-          : status === 401
-            ? "Reporting is turned off on this site right now."
-            : "Please try again.",
-      );
+      const { status, code } = (err ?? {}) as { status?: number; code?: string };
+      setStatus("error", refusalMessage(status, code));
       return;
     }
     doneBtn.onclick = () => void handle!.end("user");

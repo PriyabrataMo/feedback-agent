@@ -162,6 +162,12 @@
   --sb-focus: #2456e6;
 }
 
+/* Both schemes by default. light-dark() (the app tokens below) picks a side from color-scheme, and Lightning CSS
+   only emits its fallback toggles for a scheme some rule sets: without this a light-OS first visit has none. */
+:root {
+  color-scheme: light dark;
+}
+
 /* Follows the OS unless the visitor picked a theme (data-theme on <html>, set by the toggle). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

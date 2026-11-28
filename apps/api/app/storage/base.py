@@ -1,4 +1,8 @@
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Sequence
+
+# How much of an object `read_range` hands over at a time.
+READ_PIECE = 256 * 1024
 
 
 class StorageProvider(ABC):
@@ -11,8 +15,10 @@ class StorageProvider(ABC):
     """
 
     @abstractmethod
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
-        """Short-lived URL the browser can PUT one object to."""
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
+        """Short-lived URL the browser can PUT one object to, of exactly `content_length` bytes."""
 
     @abstractmethod
     async def presign_get(self, key: str, *, expires_in_sec: int) -> str:
@@ -25,12 +31,26 @@ class StorageProvider(ABC):
     @abstractmethod
     async def get_object(self, key: str) -> bytes | None: ...
 
+    # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
+    @abstractmethod
+    async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
+        """Keys under a prefix with each object's size in bytes, sorted ascending by key."""
+
     @abstractmethod
     async def list(self, prefix: str) -> list[str]:
         """Keys under a prefix, sorted ascending."""
 
     @abstractmethod
+    def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:
+        """Bytes `start` to `end` (both included) of one object, in pieces: a big object never sits in memory."""
+
+    @abstractmethod
     async def delete(self, key: str) -> None: ...
+
+    async def delete_many(self, keys: Sequence[str]) -> None:
+        """Deletes the keys that exist. One call per key here; a store with a batch call overrides it."""
+        for key in keys:
+            await self.delete(key)
 
     async def test_connection(self) -> tuple[bool, str | None]:
         """Write, read and delete a probe object. Used by the BYOB onboarding "Test connection" button."""

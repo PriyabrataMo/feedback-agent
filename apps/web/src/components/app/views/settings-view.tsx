@@ -2,6 +2,7 @@
 
 import { Suspense } from "react";
 import { ListSkeleton, PageHeader, Section } from "@/components/app/bits";
+import { LinkButton } from "@/components/app/link-button";
 import { LocalTime } from "@/components/app/local-time";
 import { LeaveOrg, RenameOrg } from "@/components/app/org-settings";
 import {
@@ -94,6 +95,20 @@ export function SettingsView({ orgId }: { orgId: string }) {
           canEdit={admin}
         />
       </Section>
+
+      {admin && (
+        <Section
+          title="API tokens"
+          description="Credentials for the CLI, CI jobs and AI agents."
+        >
+          <LinkButton
+            variant="outline"
+            href={`/dashboard/${org.id}/settings/tokens`}
+          >
+            Manage tokens
+          </LinkButton>
+        </Section>
+      )}
 
       {admin && (
         <Suspense fallback={<ListSkeleton />}>

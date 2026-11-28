@@ -366,8 +366,17 @@ export default function Home() {
             <a className="sb-nav-link" href="#questions">
               Questions
             </a>
+            <Link className="sb-nav-link" href="/docs">
+              Docs
+            </Link>
           </nav>
           <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              href="/login"
+              className="sb-nav-link px-2 py-2.5 text-sm font-semibold"
+            >
+              Sign in
+            </Link>
             <a
               href="#waitlist"
               className="hidden rounded-lg bg-sb-ink px-4 py-2.5 text-sm font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60 min-[420px]:inline-flex"
@@ -846,6 +855,12 @@ export default function Home() {
             <a className="hover:text-sb-ink" href="#waitlist">
               Join the waitlist
             </a>
+            <Link className="hover:text-sb-ink" href="/docs">
+              Docs
+            </Link>
+            <Link className="hover:text-sb-ink" href="/login">
+              Sign in
+            </Link>
           </nav>
           <p>Pre-launch · details may change</p>
         </div>

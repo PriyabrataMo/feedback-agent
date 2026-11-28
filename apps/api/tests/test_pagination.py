@@ -149,7 +149,8 @@ async def test_the_default_page_is_still_the_dashboards_two_hundred(
     response = await client.get(url, headers=bearer(world.a.token))
     body = response.json()
     assert len(body["sessions"]) == 4 and body["nextCursor"] is None
-    assert set(body) == {"sessions", "nextCursor"}
+    assert set(body) == {"sessions", "nextCursor", "total", "totalCapped"}
+    assert body["total"] == 4 and body["totalCapped"] is False
 
 
 @pytest.mark.parametrize("limit", ["0", "-1", "201", "abc", "1.5", ""])

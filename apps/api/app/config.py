@@ -77,6 +77,12 @@ class Settings:
     delivery_worker_in_api: bool = True
     # Requests per minute one API token may make (app/ratelimit.py).
     api_token_rate_per_minute: int = 120
+    # How many sessions may start in any 24 hours (docs/tenancy.md, "Quotas and abuse limits"): one
+    # organisation's share, and the whole platform's, which is the spend ceiling for realtime AI. A session
+    # is capped at its project's length (600 s at most), so the worst case is this many sessions of that
+    # length. Each environment counts its own database. 0 stops new sessions.
+    org_daily_sessions: int = 200
+    platform_daily_sessions: int = 500
 
     # The landing page's waitlist (docs/deploy.md, "Waitlist"): POST /api/v1/waitlist, in a database of its
     # own, never next to tenant data. Until the database and the salt are both set the route answers 503;
@@ -151,6 +157,8 @@ class Settings:
             api_token_rate_per_minute=max(
                 1, int(os.environ.get("API_TOKEN_RATE_PER_MINUTE") or 120)
             ),
+            org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
+            platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
             waitlist_db=_opt("WAITLIST_DB") or (None if prod else "showbug_waitlist_dev"),
             waitlist_ip_salt=_opt("WAITLIST_IP_SALT") or (None if prod else "dev-only-salt"),
             waitlist_allowed_origins=_csv("WAITLIST_ALLOWED_ORIGINS")

@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Field } from "@/components/app/field";
 import { changes, reloadIntegrations } from "@/lib/query/changes";
 import { SecretOnce } from "./connect";
 import { KIND_LABEL, type Destination, type Options } from "./types";
@@ -241,38 +242,54 @@ function WebhookSettings({
 }) {
   const [pending, start] = useTransition();
   const [secret, setSecret] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
   return (
     <div className="space-y-3">
       <form
-        className="flex flex-wrap items-end gap-2"
-        action={(form) =>
+        className="flex flex-wrap items-start gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const url = String(
+            new FormData(event.currentTarget).get("url") ?? "",
+          ).trim();
+          setUrlError(null);
           start(async () => {
             const result = await changes.updateDestination(
               ids.orgId,
               ids.projectId,
               dest.id,
-              {
-                url: String(form.get("url") ?? ""),
-              },
+              { url },
             );
             if (result.ok) toast.success("Saved");
-            else toast.error(result.error);
-          })
-        }
+            else setUrlError(result.error);
+          });
+        }}
       >
-        <div className="min-w-64 flex-1 space-y-1.5">
-          <Label htmlFor={`${dest.id}-url`}>Endpoint URL</Label>
-          <Input
-            id={`${dest.id}-url`}
-            name="url"
-            type="url"
-            defaultValue={dest.config.url}
-            disabled={!canEdit || pending}
-            required
-          />
-        </div>
+        <Field
+          id={`${dest.id}-url`}
+          label="Endpoint URL"
+          error={urlError}
+          className="min-w-64 flex-1"
+        >
+          {(control) => (
+            <Input
+              {...control}
+              name="url"
+              type="url"
+              defaultValue={dest.config.url}
+              disabled={!canEdit || pending}
+              required
+            />
+          )}
+        </Field>
         {canEdit && (
-          <Button type="submit" size="sm" variant="outline" disabled={pending}>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            className="mt-5"
+          >
             Save URL
           </Button>
         )}
@@ -282,6 +299,7 @@ function WebhookSettings({
             size="sm"
             variant="outline"
             disabled={pending}
+            className="mt-5"
             onClick={() =>
               start(async () => {
                 const result = await changes.rotateSecret(
@@ -392,6 +410,7 @@ function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
             },
           );
           if (!result.ok) toast.error(result.error);
+          else toast.success(next === "paused" ? "Paused" : "Resumed");
         })
       }
     >

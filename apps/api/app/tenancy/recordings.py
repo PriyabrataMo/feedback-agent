@@ -7,13 +7,13 @@ project (no org) keeps the sqlite store (`LocalSessions`).
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from ..db import Mongo
+from ..db import DuplicateKey, Mongo
 from ..integrations.queue import TRACKERS, new_delivery, wants
 from ..sessions import Session, SessionStore
-from .scope import ProjectScope
+from .scope import OrgScope, ProjectScope
 
 MAX_DESTINATIONS = 20
-COUNTERS = ("event_segments", "media_urls")
+COUNTERS = ("event_segments", "media_urls", "realtime_calls", "media_bytes", "event_bytes")
 
 
 def iso(value: datetime | str | None) -> str | None:
@@ -54,16 +54,27 @@ class Recordings(Protocol):
     async def delete(self, id: str) -> None: ...
     async def get(self, id: str) -> Session | None: ...
     async def recent_count(self, since: timedelta) -> int: ...
-    async def count_up(self, id: str, counter: str, limit: int) -> bool: ...
+    async def org_count(self, since: timedelta) -> int: ...
+    async def platform_count(self, since: timedelta) -> int: ...
+    async def claim_address(self, subject: str, limit: int) -> bool: ...
+    async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool: ...
     async def end(
         self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
     ) -> bool: ...
 
 
 class MongoSessions:
-    def __init__(self, mongo: Mongo, scope: ProjectScope, now: datetime, max_seconds: int):
+    def __init__(
+        self,
+        mongo: Mongo,
+        scope: ProjectScope,
+        now: datetime,
+        max_seconds: int,
+        org: OrgScope | None = None,
+    ):
         self._mongo, self._scope, self._now, self._max = mongo, scope, now, max_seconds
         self._rows = mongo.project(scope).coll("sessions")
+        self._org_rows = mongo.org(org).coll("sessions") if org else None
 
     async def create(
         self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
@@ -84,6 +95,9 @@ class MongoSessions:
             "usage": None,
             "event_segments": 0,
             "media_urls": 0,
+            "realtime_calls": 0,
+            "media_bytes": 0,
+            "event_bytes": 0,
         }
         await self._rows.insert_one(row)
         return session_of({**row, "project_id": self._scope.project_id})
@@ -98,11 +112,60 @@ class MongoSessions:
     async def recent_count(self, since: timedelta) -> int:
         return await self._rows.count({"started_at": {"$gte": self._now - since}})
 
-    async def count_up(self, id: str, counter: str, limit: int) -> bool:
+    async def org_count(self, since: timedelta) -> int:
+        """Sessions the whole organisation started since then (all its projects)."""
+        if self._org_rows is None:
+            raise RuntimeError("these sessions were opened without an organisation scope")
+        return await self._org_rows.count({"started_at": {"$gte": self._now - since}})
+
+    async def platform_count(self, since: timedelta) -> int:
+        """Sessions every organisation started since then: the platform's spend ceiling counts these."""
+        sessions = self._mongo.system("session_budget").coll("sessions")
+        return await sessions.count({"started_at": {"$gte": self._now - since}})
+
+    async def claim_address(self, subject: str, limit: int) -> bool:
+        """
+        Takes one of the `limit` session starts this client address may make this hour (a `usage_counters`
+        row of kind `ip_hour`, which the TTL index drops). One conditional upsert, so two requests racing
+        for the last slot cannot both win: a full row does not match, the upsert then tries to insert the
+        same `_id`, and the duplicate key says "no".
+        """
+        if limit <= 0:
+            return False
+        bucket = self._now.strftime("%Y%m%d%H")
+        first_use = {
+            "kind": "ip_hour",
+            "bucket": bucket,
+            "subject": subject,
+            "expires_at": self._now + timedelta(hours=2),
+        }
+        counters = self._mongo.project(self._scope).coll("usage_counters")
+        try:
+            await counters.update_one(
+                {
+                    "_id": f"{self._scope.project_id}:ip_hour:{bucket}:{subject}",
+                    "count": {"$lt": limit},
+                },
+                {"$inc": {"count": 1}, "$setOnInsert": first_use},
+                upsert=True,
+            )
+        except DuplicateKey:
+            return False
+        return True
+
+    async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool:
+        """
+        Adds `by` to a per-session counter unless that would pass `limit`, in one atomic update. A session
+        from before the counter existed counts from 0.
+        """
         if counter not in COUNTERS:
             raise ValueError(f"unknown counter {counter!r}")
+        if by > limit:
+            return False
         row = await self._rows.find_one_and_update(
-            {"_id": id, counter: {"$lt": limit}}, {"$inc": {counter: 1}}, projection={"_id": 1}
+            {"_id": id, "$or": [{counter: {"$exists": False}}, {counter: {"$lte": limit - by}}]},
+            {"$inc": {counter: by}},
+            projection={"_id": 1},
         )
         return row is not None
 
@@ -171,8 +234,19 @@ class LocalSessions:
     async def recent_count(self, since: timedelta) -> int:
         return self._store.recent_count(self._project_id, since)
 
-    async def count_up(self, id: str, counter: str, limit: int) -> bool:
-        return self._store.count_up(id, counter, limit)
+    # The built-in dev project belongs to no organisation and has no client addresses worth telling
+    # apart (development only), so only its own per-hour and per-month limits apply.
+    async def org_count(self, since: timedelta) -> int:
+        return 0
+
+    async def platform_count(self, since: timedelta) -> int:
+        return 0
+
+    async def claim_address(self, subject: str, limit: int) -> bool:
+        return True
+
+    async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool:
+        return self._store.count_up(id, counter, limit, by)
 
     async def end(
         self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
@@ -189,6 +263,7 @@ def recordings_for(state: Any, project: Any) -> Recordings:
             ProjectScope(project.org_id, project.id),
             services.clock.now(),
             project.max_session_seconds,
+            org=OrgScope(project.org_id),
         )
     base = f"{project.org_id}/{project.id}" if project.org_id else project.id
     return LocalSessions(state.store, project.id, base)

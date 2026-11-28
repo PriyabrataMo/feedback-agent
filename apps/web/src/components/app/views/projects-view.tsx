@@ -143,7 +143,8 @@ function ProjectList({ orgId }: { orgId: string }) {
   return (
     <ul className="grid gap-4 lg:grid-cols-2">
       {projects.map((project) => (
-        <li key={project.id}>
+        // min-w-0: a grid item is as wide as its content unless told otherwise, and a long name would widen the page.
+        <li key={project.id} className="min-w-0">
           <ProjectCard orgId={orgId} project={project} sessions={sessions} />
         </li>
       ))}

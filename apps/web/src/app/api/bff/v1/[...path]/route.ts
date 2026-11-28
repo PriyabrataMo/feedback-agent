@@ -3,8 +3,6 @@ import { messageFor } from "@/lib/platform";
 import { READABLE, READABLE_PARAMS } from "@/lib/query/queries";
 import { PlatformError, call, readToken } from "@/lib/server/session";
 
-const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-
 /** The answer in the API's own error shape, so the browser reads one kind of failure. */
 const failure = (status: number, code: string) =>
   Response.json(
@@ -27,10 +25,10 @@ export async function GET(
     return failure(404, "not_found");
   }
   const params = new URLSearchParams();
-  for (const name of READABLE_PARAMS) {
+  for (const [name, shape] of Object.entries(READABLE_PARAMS)) {
     const value = request.nextUrl.searchParams.get(name);
     if (value === null) continue;
-    if (!ID.test(value)) return failure(400, "invalid");
+    if (!shape.test(value)) return failure(400, "invalid");
     params.set(name, value);
   }
   const token = await readToken();

@@ -23,4 +23,6 @@ export type RealtimeConnector = (
   handlers: RealtimeHandlers,
   /** First screen frame (JPEG data URL, or null if none became available in time); sent before the greeting. */
   initialFrame: Promise<string | null>,
+  /** Sends the WebRTC offer to the API's relay, which opens the call, and returns the provider's answer. */
+  exchange: (offer: string) => Promise<string>,
 ) => Promise<RealtimeClient>;

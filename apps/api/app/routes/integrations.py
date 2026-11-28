@@ -22,7 +22,7 @@ from ..api_models import (
 )
 from ..integrations import manage
 from ..state import ServicesDep
-from ..tenancy.errors import Invalid, NotFound, Unauthenticated
+from ..tenancy.errors import NotFound, Unauthenticated
 from .deps import (
     ActorDep,
     Body,
@@ -32,6 +32,7 @@ from .deps import (
     IntegrationsRead,
     IntegrationsWrite,
     SessionActorDep,
+    capped_body,
     no_store,
 )
 
@@ -47,6 +48,7 @@ router = APIRouter(
     dependencies=[Depends(no_store)],
 )
 public = APIRouter(prefix="/api/v1/integrations", dependencies=[Depends(no_store)])
+MAX_WEBHOOK_BYTES = 1_000_000
 
 
 @router.get(
@@ -348,9 +350,8 @@ async def complete(
 
 @public.post("/github/webhook", status_code=204, include_in_schema=False)
 async def github_webhook(request: Request, services: ServicesDep) -> Response:
-    body = await request.body()
-    if len(body) > 1_000_000:
-        raise Invalid()
+    # Read with a cap, before the signature check: this endpoint is open to the internet.
+    body = await capped_body(request, MAX_WEBHOOK_BYTES)
     secret = services.settings.github_app_webhook_secret
     if not manage.github_signature_ok(secret, body, request.headers.get("x-hub-signature-256")):
         raise Unauthenticated()

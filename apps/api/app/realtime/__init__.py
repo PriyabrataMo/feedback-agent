@@ -1,7 +1,9 @@
 """
-Server half of the realtime voice agent. The browser connects straight to the model provider with
-a short-lived client secret minted here, so the real API key never leaves the server and audio
-never proxies through us. The browser half lives in packages/sdk/src/realtime.
+Server half of the realtime voice agent. Audio goes straight between the browser and the model provider,
+but the call is set up here: the browser sends its WebRTC offer to the relay (routes/sdk.py), which
+opens the call with the provider's credentials. No credential reaches the browser, a session gets one
+call, and the API holds the call id, so it can hang the call up at the session's deadline
+(realtime/calls.py): the browser cannot be trusted to. The browser half lives in packages/sdk/src/realtime.
 Swapping OpenAI <-> Gemini means adding a provider here and a matching one in the SDK.
 """
 
@@ -14,6 +16,7 @@ AGENT_INSTRUCTIONS = """You are Showbug, a friendly product-feedback agent embed
 
 Open by saying: "Hello! What problem are you running into?"
 Then listen. You receive periodic screenshots of the user's current tab; use them to ground your questions, but never read out sensitive data you can see on screen.
+If the user starts to read out a card number, password, one-time code or any other secret, politely interrupt and ask them not to say it: you only need to know what went wrong.
 
 Ask at most 3 short follow-up questions, one at a time, only for what is still missing:
 - what they expected to happen vs. what actually happened
@@ -38,7 +41,25 @@ class ClientSession:
         return {to_camel(k): v for k, v in asdict(self).items()}
 
 
+@dataclass(frozen=True, slots=True)
+class RealtimeCall:
+    """A call the provider accepted: the answer for the browser, and the id that ends it (None if not given)."""
+
+    sdp: str
+    call_id: str | None
+
+
 class RealtimeProvider(Protocol):
     name: str
 
-    async def create_client_session(self, *, instructions: str) -> ClientSession: ...
+    async def create_client_session(
+        self, *, instructions: str, session_id: str
+    ) -> ClientSession: ...
+
+    async def connect(self, *, instructions: str, offer_sdp: str) -> RealtimeCall:
+        """Opens a call from the browser's SDP offer."""
+        ...
+
+    async def hang_up(self, call_id: str) -> None:
+        """Ends a call. A call that is already over is not an error."""
+        ...

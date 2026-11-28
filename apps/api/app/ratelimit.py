@@ -7,10 +7,28 @@ One API process per environment means this limit is exact there; behind several 
 allow its own `per_minute`.
 """
 
+import ipaddress
 import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+
+
+def address_key(host: str) -> str:
+    """
+    What a client address is limited under. An IPv6 address stands for its /64, the smallest network one
+    subscriber is given, so rotating through the addresses inside it buys nothing. An IPv4-mapped IPv6 address
+    is its IPv4 address. Anything else (an empty host included) is its own key.
+    """
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Network((ip, 64), strict=False))
+    return str(ip)
 
 
 @dataclass(frozen=True, slots=True)

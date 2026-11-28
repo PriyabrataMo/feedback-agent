@@ -1,7 +1,7 @@
 """
-Cursor pagination for the lists that grow. A page is `limit` rows, newest first; `nextCursor` says where the
-next page starts, or is null on the last one. Rows are ordered by a date and then by id, so a page boundary
-never skips or repeats a row even when many share a timestamp.
+Cursor pagination for the lists that grow. A page is `limit` rows, newest first (or oldest first, where a list
+offers it); `nextCursor` says where the next page starts, or is null on the last one. Rows are ordered by a
+date and then by id, so a page boundary never skips or repeats a row even when many share a timestamp.
 
 A cursor is opaque to clients (base64url of the last row's date and id). It is only ever a position: the
 server filters by "older than this", inside the scope the caller already proved, so a forged cursor can
@@ -51,12 +51,22 @@ def encode(at: datetime, row_id: str) -> str:
     return base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
 
 
-def after_filter(field: str, page: Page) -> dict[str, Any]:
-    """The filter for rows strictly after the cursor, newest first. Merge it into the caller's own."""
+def after_filter(field: str, page: Page, *, newest_first: bool = True) -> dict[str, Any]:
+    """
+    The filter for rows strictly after the cursor: older ones, or newer ones when the list runs oldest first.
+    The plain bound beside the exact `$or` is what lets MongoDB start its index scan at the cursor: with the
+    `$or` alone it reads from the beginning of the index and throws rows away, so page 50 would cost fifty pages.
+    """
     if page.after is None:
         return {}
     at, row_id = page.after
-    return {"$or": [{field: {"$lt": at}}, {field: at, "_id": {"$lt": row_id}}]}
+    past, edge = ("$lt", "$lte") if newest_first else ("$gt", "$gte")
+    return {
+        "$and": [
+            {field: {edge: at}},
+            {"$or": [{field: {past: at}}, {field: at, "_id": {past: row_id}}]},
+        ]
+    }
 
 
 def window(

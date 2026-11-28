@@ -2,7 +2,7 @@ import asyncio
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -11,7 +11,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .base import StorageProvider
+from .base import READ_PIECE, StorageProvider
 
 # Refresh assumed-role credentials this long before they expire, so every presigned URL we mint
 # (they die with the credentials that signed them) stays valid for at least this long.
@@ -178,15 +178,23 @@ class S3Storage(StorageProvider):
 
     # --- StorageProvider ----------------------------------------------------------------------
 
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
-        # ContentType is signed: the browser PUT must send exactly this Content-Type header,
-        # otherwise S3 answers SignatureDoesNotMatch. The SDK already sends the value it asked for.
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
+        # ContentType and ContentLength are signed: the browser PUT must send exactly these headers,
+        # otherwise S3 answers SignatureDoesNotMatch. A browser sets Content-Length from the Blob it
+        # sends, so the SDK only has to declare that Blob's size.
         full = self._full(key)
 
         def run() -> str:
             return self._client_provider().generate_presigned_url(
                 "put_object",
-                Params={"Bucket": self.bucket, "Key": full, "ContentType": content_type},
+                Params={
+                    "Bucket": self.bucket,
+                    "Key": full,
+                    "ContentType": content_type,
+                    "ContentLength": content_length,
+                },
                 ExpiresIn=expires_in_sec,
                 HttpMethod="PUT",
             )
@@ -226,28 +234,63 @@ class S3Storage(StorageProvider):
 
         return await asyncio.to_thread(run)
 
-    async def list(self, prefix: str) -> list[str]:
+    async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
         full_prefix = self._full(prefix) if prefix else self._prefix
         # Directory semantics (matches LocalStorage): "a/b" lists "a/b/...", not "a/bc/...".
         if full_prefix and not full_prefix.endswith("/"):
             full_prefix += "/"
 
-        def run() -> list[str]:
+        def run() -> list[tuple[str, int]]:
             client = self._client_provider()
-            keys: list[str] = []
+            found: list[tuple[str, int]] = []
             for page in client.get_paginator("list_objects_v2").paginate(
                 Bucket=self.bucket, Prefix=full_prefix
             ):
-                keys.extend(obj["Key"] for obj in page.get("Contents", []))
-            return keys
+                found.extend((obj["Key"], obj["Size"]) for obj in page.get("Contents", []))
+            return found
 
-        return sorted(self._strip(k) for k in await asyncio.to_thread(run))
+        return sorted((self._strip(k), size) for k, size in await asyncio.to_thread(run))
+
+    async def list(self, prefix: str) -> list[str]:
+        return [key for key, _ in await self.list_sizes(prefix)]
+
+    async def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:
+        full = self._full(key)
+
+        def open_body() -> Any:
+            return self._client_provider().get_object(
+                Bucket=self.bucket, Key=full, Range=f"bytes={start}-{end}"
+            )["Body"]
+
+        body = await asyncio.to_thread(open_body)
+        try:
+            while piece := await asyncio.to_thread(body.read, READ_PIECE):
+                yield piece
+        finally:
+            await asyncio.to_thread(body.close)
 
     async def delete(self, key: str) -> None:
         full = self._full(key)
         await asyncio.to_thread(
             lambda: self._client_provider().delete_object(Bucket=self.bucket, Key=full)
         )
+
+    async def delete_many(self, keys: Sequence[str]) -> None:
+        fulls = [self._full(key) for key in keys]
+
+        def run() -> None:
+            client = self._client_provider()
+            for i in range(0, len(fulls), 1000):  # DeleteObjects takes at most 1000 keys
+                answer = client.delete_objects(
+                    Bucket=self.bucket,
+                    Delete={"Objects": [{"Key": k} for k in fulls[i : i + 1000]], "Quiet": True},
+                )
+                if errors := answer.get("Errors"):
+                    raise RuntimeError(
+                        f"{len(errors)} objects not deleted: {errors[0].get('Code')}"
+                    )
+
+        await asyncio.to_thread(run)
 
     async def test_connection(self) -> tuple[bool, str | None]:
         """Probe write, read and delete; returns a short diagnostic that never contains credentials."""

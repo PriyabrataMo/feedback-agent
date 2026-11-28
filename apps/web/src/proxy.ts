@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { sessionToken } from "@/lib/cookies";
 
 /**
  * - /demo is the stand-in customer app. In production it exists only when DEMO_PUBLIC_KEY names a project key.
@@ -12,7 +13,7 @@ export function proxy(request: NextRequest) {
       ? new NextResponse(null, { status: 404 })
       : NextResponse.next();
   }
-  if (!request.cookies.has("sb_session")) {
+  if (!sessionToken(request.cookies)) {
     const login = new URL("/login", request.url);
     login.searchParams.set("next", `${pathname}${search}`);
     return NextResponse.redirect(login);

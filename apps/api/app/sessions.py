@@ -4,14 +4,25 @@ import secrets
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 SessionStatus = Literal["active", "ended", "abandoned"]
 # pending: queued; creating: claimed by a worker; created/failed: terminal; skipped: project has no sink.
 TicketStatus = Literal["pending", "creating", "created", "failed", "skipped"]
+# What the summary wrote that a list or a page shows, read out of `ticket_draft` (app/integrations/summary.py).
+DRAFT_FIELDS = (
+    "title",
+    "severity",
+    "area",
+    "frequency",
+    "confidence",
+    "expected",
+    "actual",
+    "missing_info",
+)
 
 
 class Session(BaseModel):
@@ -42,8 +53,29 @@ class Session(BaseModel):
     ticket_error: str | None = None
     summary: str | None = None
     repro_steps: list[str] | None = None
+    # The report the summary wrote. None until it exists (see `summary_status`).
+    title: str | None = None
+    severity: str | None = None
+    area: str | None = None
+    frequency: str | None = None
+    confidence: str | None = None
+    expected: str | None = None
+    actual: str | None = None
+    missing_info: list[str] | None = None
+    # ready: drafted. pending: ended and waiting for it. None: still recording, or abandoned.
+    summary_status: Literal["ready", "pending"] | None = None
     # The full rendered draft, kept so a retry never re-bills the LLM. Internal: not in the API shape.
     ticket_draft: dict | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def _from_draft(self) -> Self:
+        draft = self.ticket_draft or {}
+        for name in DRAFT_FIELDS:
+            if (value := draft.get(name)) is not None:
+                setattr(self, name, value)
+        if self.status == "ended":
+            self.summary_status = "ready" if draft else "pending"
+        return self
 
     def to_api(self) -> dict:
         return self.model_dump(by_alias=True)
@@ -89,7 +121,7 @@ _TICKET_COLUMNS = {
 }
 _TICKET_JSON = {"repro_steps", "ticket_draft"}
 # Per-session counters behind the upload caps (app/tenancy/limits.py).
-_COUNTERS = ("event_segments", "media_urls")
+_COUNTERS = ("event_segments", "media_urls", "media_bytes", "event_bytes")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -253,13 +285,14 @@ class SessionStore:
             )
         return self.get(id) if cur.rowcount else None
 
-    def count_up(self, id: str, counter: str, limit: int) -> bool:
-        """Add one to a per-session counter. False, and nothing counted, once it has reached `limit`."""
+    def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool:
+        """Add `by` to a per-session counter. False, and nothing counted, if that would pass `limit`."""
         if counter not in _COUNTERS:
             raise ValueError(f"unknown counter {counter!r}")
         with self._lock, self._db:
             cur = self._db.execute(
-                f"UPDATE sessions SET {counter}={counter}+1 WHERE id=? AND {counter}<?", (id, limit)
+                f"UPDATE sessions SET {counter}={counter}+? WHERE id=? AND {counter}<=?",
+                (by, id, limit - by),
             )
         return cur.rowcount > 0
 

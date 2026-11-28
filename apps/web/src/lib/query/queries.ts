@@ -18,6 +18,11 @@ import type {
   Session,
   SessionDetail,
 } from "@/lib/platform";
+import {
+  sessionsQuery,
+  type SessionFilter,
+  type SessionPage,
+} from "@/lib/sessions-filter";
 
 /** How long an answer is trusted before the next use asks again. */
 const STALE = {
@@ -44,18 +49,31 @@ export type Query<T> = {
   readonly key: QueryKey;
   readonly path: string;
   readonly staleTime: number;
+  /** Read a page at a time: `path` is page one, and each answer's `nextCursor` says where the next starts. */
+  readonly paged?: true;
   /** Type only; never set. */
   readonly _type?: T;
 };
+
+/** What a paged answer must say about the rest of the list. */
+export type Paged = { nextCursor: string | null };
+
+/** `path` for the page that starts at `cursor`; the first page has none. */
+export const pageUrl = (path: string, cursor?: string) =>
+  cursor
+    ? `${path}${path.includes("?") ? "&" : "?"}cursor=${encodeURIComponent(cursor)}`
+    : path;
 
 const query = <T>(
   key: QueryKey,
   path: string,
   staleTime: number,
+  paged?: true,
 ): Query<T> => ({
   key,
   path,
   staleTime,
+  ...(paged && { paged }),
 });
 
 const org = (orgId: string) => `/orgs/${seg(orgId)}`;
@@ -70,12 +88,23 @@ export const Q = {
       `${org(o)}/projects`,
       STALE.meta,
     ),
-  /** `projectId` narrows to one project; the key still sits under "sessions", so one invalidation covers both. */
-  sessions: (o: string, projectId?: string) =>
+  /** The newest sessions of the organisation, for the figures on the project cards. */
+  sessions: (o: string) =>
     query<{ sessions: Session[] }>(
-      ["org", o, "sessions", projectId ?? "all"],
-      `${org(o)}/sessions${projectId ? `?project=${seg(projectId)}` : ""}`,
+      ["org", o, "sessions", "recent"],
+      `${org(o)}/sessions`,
       STALE.list,
+    ),
+  /**
+   * The sessions list, a page at a time. Every part of the filter is in the key, so each combination is its own
+   * cache entry; the key still sits under "sessions", so one invalidation covers them all.
+   */
+  sessionList: (o: string, filter: SessionFilter) =>
+    query<SessionPage>(
+      ["org", o, "sessions", "list", filter],
+      `${org(o)}/sessions?${sessionsQuery(filter)}`,
+      STALE.list,
+      true,
     ),
   session: (o: string, s: string) =>
     query<SessionDetail>(
@@ -133,10 +162,10 @@ export const Q = {
 export const pageQueries = {
   shell: (o: string) => [Q.me(), Q.projects(o)],
   projects: (o: string) => [Q.me(), Q.projects(o), Q.sessions(o)],
-  sessions: (o: string, projectId?: string) => [
+  sessions: (o: string, filter: SessionFilter = {}) => [
     Q.me(),
     Q.projects(o),
-    Q.sessions(o, projectId),
+    Q.sessionList(o, filter),
   ],
   session: (o: string, s: string) => [Q.me(), Q.session(o, s)],
   members: (o: string) => [Q.me(), Q.members(o), Q.invites(o)],
@@ -187,5 +216,18 @@ export const READABLE: readonly RegExp[] = [
   ),
 ];
 
-/** The one query-string key a read may carry: which project's sessions. */
-export const READABLE_PARAMS = ["project"] as const;
+/**
+ * The query-string keys a read may carry, each with the shape it must have. Only the sessions list has any: its
+ * filters and its paging. The API checks them again; this keeps what the site forwards plain.
+ */
+const WHEN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+export const READABLE_PARAMS: Readonly<Record<string, RegExp>> = {
+  project: new RegExp(`^${ID}$`),
+  status: /^(active|ended|abandoned)$/,
+  q: /^\P{Cc}{1,100}$/u,
+  from: WHEN,
+  to: WHEN,
+  order: /^(asc|desc)$/,
+  limit: /^\d{1,3}$/,
+  cursor: /^[A-Za-z0-9_-]{1,200}$/,
+};

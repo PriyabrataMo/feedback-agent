@@ -699,6 +699,12 @@ const SESSION_ONLY = [
     `${ORG_PATH}/tokens/{token_id}`,
     "Revoking a token that is already revoked changes nothing.",
   ],
+  [
+    "deleteSession",
+    "DELETE",
+    SESSION_PATH,
+    "Admins and owners. Deletes the recording, replay, transcript and ticket log for good; tickets already made in Linear or GitHub stay. Answers 204.",
+  ],
 ] as const;
 
 export default function RestApiPage() {

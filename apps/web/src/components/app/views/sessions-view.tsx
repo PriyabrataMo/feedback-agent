@@ -4,48 +4,66 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PlayCircle } from "lucide-react";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/bits";
-import { SessionFilters, SessionsTable } from "@/components/app/sessions";
+import {
+  SessionFilters,
+  SessionsTable,
+  useSessionParams,
+} from "@/components/app/sessions";
+import { useHydrated } from "@/components/app/until-hydrated";
+import { Button } from "@/components/ui/button";
 import type { Project } from "@/lib/platform";
-import { useApi, useProjects } from "@/lib/query/hooks";
+import { useApiPages, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
+import {
+  isNarrowed,
+  parseFilter,
+  type SessionFilter,
+} from "@/lib/sessions-filter";
 
-/** The cut-off for a "last N days" filter, or 0 for any time. */
-const daysAgo = (days: number) => (days ? Date.now() - days * 86_400_000 : 0);
+const number = (n: number) => n.toLocaleString("en-US");
+
+/** "50 sessions", or "Showing 50 of 237 sessions" while there is more to load ("1,000+" once the count hit its cap). */
+function summary(
+  shown: number,
+  total: number | null,
+  capped: boolean | null,
+  more: boolean,
+) {
+  if (!more) return `${number(shown)} ${shown === 1 ? "session" : "sessions"}`;
+  const of = total === null ? "" : ` of ${number(total)}${capped ? "+" : ""}`;
+  return `Showing ${number(shown)}${of} sessions`;
+}
 
 function Results({
   orgId,
-  projectId,
+  filter,
   projects,
+  nav,
 }: {
   orgId: string;
-  projectId?: string;
+  filter: SessionFilter;
   projects: Project[];
+  nav: ReturnType<typeof useSessionParams>;
 }) {
-  const params = useSearchParams();
-  const { sessions: all } = useApi(Q.sessions(orgId, projectId));
-
-  const status = params.get("status") ?? "";
-  const days = Number(params.get("range")) || 0;
-  const q = (params.get("q") ?? "").trim().toLowerCase();
-  const since = daysAgo(days);
-  const sessions = all.filter(
-    (s) =>
-      (!status || s.status === status) &&
-      (!since || Date.parse(s.startedAt) >= since) &&
-      (!q ||
-        [s.summary, s.url, s.endUser?.userId, s.id].some((v) =>
-          v?.toLowerCase().includes(q),
-        )),
-  );
-  const filtered = sessions.length !== all.length;
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+  } = useApiPages(Q.sessionList(orgId, filter));
+  const ready = useHydrated();
+  const sessions = data.pages.flatMap((page) => page.sessions);
+  const { total, totalCapped } = data.pages[0]!;
 
   if (sessions.length === 0) {
+    const narrowed = isNarrowed(filter);
     return (
       <EmptyState
         icon={<PlayCircle />}
-        title={filtered ? "No sessions match these filters" : "No sessions yet"}
+        title={narrowed ? "No sessions match these filters" : "No sessions yet"}
         body={
-          filtered
+          narrowed
             ? "Change or clear the filters above to see more."
             : projects.length === 0
               ? "Create a project and add the snippet to your site. Reports show up here as soon as someone records one."
@@ -57,14 +75,31 @@ function Results({
   return (
     <>
       <p className="text-sm text-muted-foreground" aria-live="polite">
-        {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
-        {filtered && ` of ${all.length}`}
+        {summary(sessions.length, total, totalCapped, hasNextPage)}
       </p>
       <SessionsTable
         orgId={orgId}
         sessions={sessions}
         projectNames={Object.fromEntries(projects.map((p) => [p.id, p.name]))}
+        order={filter.order ? "asc" : "desc"}
+        onOrder={(order) => nav.set("order", order === "asc" ? "asc" : "")}
       />
+      {hasNextPage && (
+        <div className="flex flex-col items-center gap-2">
+          {isFetchNextPageError && (
+            <p role="alert" className="text-sm text-destructive">
+              Could not load more sessions. Try again.
+            </p>
+          )}
+          <Button
+            variant="outline"
+            disabled={!ready || isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+          >
+            {isFetchingNextPage ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      )}
     </>
   );
 }
@@ -72,18 +107,20 @@ function Results({
 function Filtered({ orgId }: { orgId: string }) {
   const projects = useProjects(orgId);
   const params = useSearchParams();
+  const nav = useSessionParams();
+  const { project, ...rest } = parseFilter((name) => params.get(name));
   // Only a project of this org is asked for; anything else shows every project.
-  const picked = projects.find(
-    (project) => project.id === params.get("project"),
-  );
+  const picked = projects.find((p) => p.id === project);
+  const filter: SessionFilter = picked ? { ...rest, project: picked.id } : rest;
   return (
     <>
       <SessionFilters
         projects={projects.map(({ id, name }) => ({ id, name }))}
+        nav={nav}
       />
-      {/* A filter that needs another project's sessions loads here, without blanking the page. */}
+      {/* A change to the filters loads here, without blanking the page. */}
       <Suspense fallback={<ListSkeleton />}>
-        <Results orgId={orgId} projectId={picked?.id} projects={projects} />
+        <Results orgId={orgId} filter={filter} projects={projects} nav={nav} />
       </Suspense>
     </>
   );

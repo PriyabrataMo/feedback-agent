@@ -6,6 +6,7 @@ import {
   authorizeUrl,
   googleConfigured,
   newAttempt,
+  oauthCookieOptions,
 } from "@/lib/server/google";
 import { safeNext } from "@/lib/platform";
 
@@ -19,12 +20,10 @@ export async function GET(request: NextRequest) {
     safeNext(request.nextUrl.searchParams.get("next")),
   );
   const response = NextResponse.redirect(authorizeUrl(attempt, origin));
-  response.cookies.set(OAUTH_COOKIE, JSON.stringify(attempt), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/api/auth/google",
-    maxAge: OAUTH_SECONDS,
-  });
+  response.cookies.set(
+    OAUTH_COOKIE,
+    JSON.stringify(attempt),
+    oauthCookieOptions(OAUTH_SECONDS),
+  );
   return response;
 }

@@ -26,6 +26,24 @@ install -d -m 700 "$ETC" /etc/showbug/caddy
 docker network inspect showbug >/dev/null 2>&1 || docker network create showbug >/dev/null
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
 
+# --- Caddy, prepared first: a failure here changes nothing that is running ----------------------------
+# Stock Caddy cannot limit requests per client address, so the image is built from caddy.Dockerfile, once per
+# version of that file (the tag is its hash). The build takes several minutes and peaked at about 200 MB of memory
+# when measured. The new Caddyfile is checked with that image before it can replace the live one.
+CADDY_IMAGE="showbug-caddy:$(sha256sum "$SRC/server/caddy.Dockerfile" | cut -c1-12)"
+if ! docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1; then
+  echo "caddy: building $CADDY_IMAGE (new version of caddy.Dockerfile)"
+  docker build -q -t "$CADDY_IMAGE" -f "$SRC/server/caddy.Dockerfile" "$SRC/server" >/dev/null \
+    || { echo "caddy: image build failed; nothing was changed" >&2; exit 1; }
+  # The Go toolchain image and its layers are over 1 GB and not needed until the next version.
+  docker builder prune -f >/dev/null 2>&1 || true
+  for builder in $(docker image ls --filter 'reference=caddy:*-builder' --format '{{.Repository}}:{{.Tag}}'); do docker rmi "$builder" >/dev/null 2>&1 || true; done
+fi
+cp "$SRC/server/Caddyfile" /etc/showbug/caddy/Caddyfile.new
+docker run --rm -e "BASE=$BASE" -v /etc/showbug/caddy/Caddyfile.new:/etc/caddy/Caddyfile:ro "$CADDY_IMAGE" \
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+  || { echo "caddy: the new Caddyfile is not valid; nothing was changed" >&2; rm -f /etc/showbug/caddy/Caddyfile.new; exit 1; }
+
 # --- env files: the secret's non-empty values, then what is fixed per environment ---------------------
 secret_env() {  # secret id, names the secret may not set
   aws secretsmanager get-secret-value --region "$REGION" --secret-id "$1" --query SecretString --output text \
@@ -109,15 +127,25 @@ if docker image inspect "showbug-web:$ENV" >/dev/null 2>&1; then   # with noweb:
 fi
 
 # --- Caddy: one container for every environment; a deploy reloads it ---------------------------------
-cp "$SRC/server/Caddyfile" /etc/showbug/caddy/Caddyfile
-if [ "$(docker inspect caddy --format '{{index .Config.Labels "base"}}' 2>/dev/null)" != "$BASE" ]; then
+mv /etc/showbug/caddy/Caddyfile.new /etc/showbug/caddy/Caddyfile   # checked above, so the live file is always valid
+if [ "$(docker inspect caddy --format '{{index .Config.Labels "base"}}' 2>/dev/null)" != "$BASE" ] \
+  || [ "$(docker inspect caddy --format '{{.Config.Image}}' 2>/dev/null)" != "$CADDY_IMAGE" ]; then
   docker rm -f caddy >/dev/null 2>&1 || true
   docker run -d --name caddy --restart always --network "$NET" --label "base=$BASE" -e "BASE=$BASE" \
     -p 80:80 -p 443:443 -p 443:443/udp -v /etc/showbug/caddy:/etc/caddy:ro -v /var/lib/showbug/caddy:/data \
-    caddy:2-alpine >/dev/null
+    "$CADDY_IMAGE" >/dev/null
+  RELOAD=no   # it started with the file above
+else
+  RELOAD=yes
 fi
-docker network connect "$NET" caddy 2>/dev/null || true
-docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1
+# A new container is on this environment's network only, and one proxy serves them all: join every network there is.
+for env in dev preprod prod; do
+  if docker network inspect "showbug-$env" >/dev/null 2>&1; then docker network connect "showbug-$env" caddy 2>/dev/null || true; fi
+done
+if [ "$RELOAD" = yes ]; then
+  docker exec caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+    || { echo "caddy: reload failed; the running proxy keeps its old configuration (docker logs caddy, on the box)" >&2; exit 1; }
+fi
 
 # --- health -----------------------------------------------------------------------------------------
 healthy() {  # container, command that exits 0 when it answers
@@ -125,11 +153,14 @@ healthy() {  # container, command that exits 0 when it answers
     if docker exec "$1" "${@:2}" 2>/dev/null; then echo "$1: healthy"; return 0; fi
     sleep 2
   done
-  echo "$1: NOT healthy"; docker logs --tail 40 "$1" 2>&1 | sed -E 's#(mongodb(\+srv)?://)[^@ ]+@#\1<hidden>@#g'
+  # A status line only. This output ends up in a public Actions log, and container logs can hold anything a request
+  # carried, so they stay on the box: `docker logs --tail 40 <name>` over SSM.
+  echo "$1: NOT healthy ($(docker inspect "$1" --format 'state={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' 2>/dev/null || echo 'container not found'))"
   return 1
 }
 healthy "api-$ENV" python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3).status == 200 else 1)'
 healthy "worker-$ENV" python -c "$WORKER_ALIVE"
 [ "$WEB" != web ] || healthy "web-$ENV" node -e 'fetch("http://127.0.0.1:3000/login").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'
+healthy caddy wget -q -O /dev/null http://127.0.0.1:2019/config/   # its admin API answers once a configuration is loaded
 docker image prune -f >/dev/null
 echo "api: https://$API_HOST  web: https://$WEB_HOST"

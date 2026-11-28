@@ -135,15 +135,36 @@ export function StatusDot({ status }: { status: string }) {
   );
 }
 
+// "Ended" is a fact, not good news: neutral. Only a live recording is blue.
 const SESSION: Record<string, [Tone, string]> = {
   active: ["blue", "Recording"],
-  ended: ["green", "Ended"],
+  ended: ["neutral", "Ended"],
   abandoned: ["neutral", "Abandoned"],
 };
 
 export function SessionStatus({ status }: { status: string }) {
   const [tone, label] = SESSION[status] ?? ["neutral", status];
   return <Lozenge tone={tone}>{label}</Lozenge>;
+}
+
+const DOT: Record<string, string> = {
+  active: "bg-lz-blue-fg motion-safe:animate-pulse",
+  ended: "bg-muted-foreground/70",
+  abandoned: "border border-muted-foreground/70",
+};
+
+/** The status in a list: a small dot and the word, quieter than a filled lozenge. */
+export function SessionStatusDot({ status }: { status: string }) {
+  const [, label] = SESSION[status] ?? ["neutral", status];
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span
+        aria-hidden="true"
+        className={cn("size-2 shrink-0 rounded-full", DOT[status])}
+      />
+      {label}
+    </span>
+  );
 }
 
 const TICKET: Record<string, [Tone, string]> = {

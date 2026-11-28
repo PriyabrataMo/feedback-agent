@@ -49,9 +49,14 @@ class FakeProvider(StorageProvider):
         self.calls: list[tuple[str, str]] = []
         self.leaky = leaky
 
-    async def presign_put(self, key: str, *, content_type: str, expires_in_sec: int) -> str:
+    async def presign_put(
+        self, key: str, *, content_type: str, content_length: int, expires_in_sec: int
+    ) -> str:
         self.calls.append(("presign_put", key))
-        return f"https://store.invalid/{key}?put&ct={content_type}&ttl={expires_in_sec}"
+        return (
+            f"https://store.invalid/{key}?put&ct={content_type}&len={content_length}"
+            f"&ttl={expires_in_sec}"
+        )
 
     async def presign_get(self, key: str, *, expires_in_sec: int) -> str:
         self.calls.append(("presign_get", key))
@@ -69,9 +74,19 @@ class FakeProvider(StorageProvider):
         self.calls.append(("delete", key))
         self.objects.pop(key, None)
 
+    # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
+    async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
+        self.calls.append(("list_sizes", prefix))
+        found = (k for k in self.objects if self.leaky or k.startswith(prefix))
+        return sorted((k, len(self.objects[k])) for k in found)
+
     async def list(self, prefix: str):
         self.calls.append(("list", prefix))
         return sorted(key for key in self.objects if self.leaky or key.startswith(prefix))
+
+    async def read_range(self, key: str, start: int, end: int):
+        self.calls.append(("read_range", key))
+        yield self.objects[key][start : end + 1]
 
 
 def project(provider: StorageProvider | None = None, org: str = "org_1", prj: str = "prj_1"):
@@ -567,9 +582,10 @@ async def test_a_provider_that_ignores_the_prefix_cannot_widen_a_listing():
 async def test_each_operation_forwards_the_checked_key_unchanged():
     provider = FakeProvider([MEDIA])
     storage = project(provider)
-    assert "ttl=60" in await storage.presign_put(
-        MEDIA, content_type="video/webm", expires_in_sec=60
+    signed = await storage.presign_put(
+        MEDIA, content_type="video/webm", content_length=7, expires_in_sec=60
     )
+    assert "ttl=60" in signed and "len=7" in signed  # the declared length is forwarded to be signed
     assert "ttl=30" in await storage.presign_get(MEDIA, expires_in_sec=30)
     await storage.put_object(EVENTS, b"hello", "application/x-ndjson")
     assert await storage.get_object(EVENTS) == b"hello"
@@ -586,13 +602,35 @@ async def test_each_operation_forwards_the_checked_key_unchanged():
     ]
 
 
+async def test_sizes_stay_inside_the_scope_and_a_range_is_read_only_from_an_own_key():
+    leaky = FakeProvider(
+        BUCKET_CONTENTS, leaky=True
+    )  # a provider that ignores the prefix it was given
+    assert await project(leaky).list_sizes() == [(key, 1) for key in OWN_KEYS]
+    assert [key for key, _ in await whole_org(leaky).list_sizes()] == ORG_KEYS
+    assert [key for key, _ in await project(leaky).list_sizes("org_1/prj_1/ses_1/")] == [
+        EVENTS,
+        MEDIA,
+    ]
+
+    provider = FakeProvider([MEDIA])
+    storage = project(provider)
+    assert [piece async for piece in storage.read_range(MEDIA, 0, 0)] == [b"x"]
+    foreign = "org_2/prj_1/ses_1/media/000001.webm"
+    with pytest.raises(TenancyViolation):
+        storage.read_range(foreign, 0, 0)  # refused at the call, before anything is iterated
+    assert provider.calls == [("read_range", MEDIA)]
+
+
 async def test_a_refused_key_or_prefix_never_reaches_the_provider():
     provider = FakeProvider(BUCKET_CONTENTS)
     storage = project(provider)
     foreign = "org_2/prj_1/ses_1/media/000001.webm"
     sibling = "org_1/prj_10/ses_1/events/000001.ndjson"
     operations = [
-        lambda: storage.presign_put(foreign, content_type="video/webm", expires_in_sec=60),
+        lambda: storage.presign_put(
+            foreign, content_type="video/webm", content_length=7, expires_in_sec=60
+        ),
         lambda: storage.presign_get(sibling, expires_in_sec=60),
         lambda: storage.put_object(foreign, b"x", "video/webm"),
         lambda: storage.put_object(

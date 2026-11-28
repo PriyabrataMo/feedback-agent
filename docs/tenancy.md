@@ -216,6 +216,7 @@ means the operation scans by design.
 | `worker_claim` | `sessions.find(*)`, `sessions.find_one_and_update(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Ticket worker: claim the next session that needs a ticket, then work under its own scope |
 | `email_queue` | `email_jobs.find_one_and_update(*)`, `email_jobs.update_many(*)`, `email_jobs.count(*)`, `email_jobs.find_one(*)` | `app/integrations/queue.py` | Mail worker: claim the next due email job (or one whose lease expired), release leases on shutdown, and report queue depth. The job then runs under its own org's scope (`email_jobs.token_enc`, the sealed accept link, is hidden from every read but the worker's) |
 | `session_sweeper` | `sessions.find(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Mark sessions that never ended as abandoned once their deadline plus grace has passed |
+| `session_budget` | `sessions.count(*)` | `app/tenancy/recordings.py` | Count the sessions started in the last day across every tenant, so the platform's daily ceiling on realtime spend holds whichever organisation asks for the next session |
 | `purge_discovery` | `orgs.find(*)` | `app/tenancy/lifecycle.py` | Find organisations marked deleting so the purge can remove their data |
 | `integrity_scan` | `orgs.find(*)`, `projects.find(*)`, `project_keys.find(*)`, `sessions.find(*)`, `memberships.find(*)`, `invites.find(*)`, `usage_counters.find(*)`, `audit_events.find(*)` | `app/tenancy/integrity.py` | Operator `verify`: read-only sweep for orphaned rows and mismatched tenant references |
 
@@ -324,11 +325,12 @@ role gets `403`.
 | `PATCH …/projects/{project}` | admin | name, allowed origins, status (pause), limits within the platform ceilings |
 | `GET/POST …/projects/{project}/keys`, `DELETE …/keys/{key}` | viewer to list, admin to change | revocation reaches the data plane within 30 s (key cache) |
 | `GET /api/v1/orgs/{org}/sessions[?project=]` and `/{id}` | viewer | |
-| `GET …/sessions/{id}/events`, `…/media` | viewer | replay data; media supports `Range` |
+| `GET …/sessions/{id}/events`, `…/media` | viewer | replay data, streamed (events a segment at a time; media from the stored chunks one byte range at a time); media supports `Range` |
+| `DELETE …/sessions/{id}` | admin, signed in (no API token) | erases one session, see "Tenant lifecycle and deletion"; `204`, a second call is `404` |
 
-Not built yet: deleting an organisation, project or session; the per-project ticket sink
-(`PUT …/sink`); the ticket review queue; cursor paging. Session rows still live in SQLite behind a bridge
-(`docs/platform-plan.md`, section 4).
+Not built yet: deleting an organisation or project from the dashboard; the per-project ticket sink
+(`PUT …/sink`); the ticket review queue. Session rows of the built-in dev project still live in SQLite behind a
+bridge (`docs/platform-plan.md`, section 4).
 
 Every write on this table adds an audit event. The legacy development routes under `/api/v1/admin` expose
 every session of every project without authentication; they are removed, not guarded, when these routes
@@ -376,16 +378,42 @@ platform ceilings the dashboard cannot exceed:
 | Sessions per hour | 30 | `session_hour`, `YYYYMMDDHH`, `` |
 | Sessions per month | 1000 | `session_month`, `YYYYMM`, `` |
 | Sessions per client address per hour | 10 | `ip_hour`, `YYYYMMDDHH`, hash of the address |
-| Session length | 180 s | `deadline_at` on the session |
+| Session length | 180 s | `deadline_at` on the session, and the realtime call's hang-up (below) |
+
+Two ceilings sit above the projects, because one account can own many organisations and many projects. They
+count the sessions started in the last 24 hours, are read before a session is created (a few starts racing
+for the last place may overshoot by about as many) and answer `429 org_daily_limit` and `503 capacity`:
+
+| Ceiling | Default | Setting |
+|---|---|---|
+| Sessions one organisation may start | 200 | `ORG_DAILY_SESSIONS` |
+| Sessions the whole platform may start: the spend ceiling for realtime AI | 500 | `PLATFORM_DAILY_SESSIONS` |
+
+Neither can be raised from a page or the dashboard, and 0 closes the gate. A session is capped at its
+project's length (600 s at most), so the platform ceiling bounds a day's realtime spend at that many sessions
+of that length. Each environment counts its own database, so the three environments together may spend three
+times the ceiling. The platform count is the `session_budget` purpose, helped by an index on
+`sessions.started_at` (migration 0005; without it the count is a scan, still correct).
+
+Checks run in this order: the project's hourly and monthly counts, the organisation's day, the platform's
+day, and last the client address, so a refusal never uses up one of the address's slots. The built-in dev
+project (no organisation) is exempt from the last three.
+
+**The realtime call.** Audio goes straight between the browser and the model provider, so the API cannot cut
+it by closing a request. Instead the API opens the call: the SDK posts its WebRTC offer to
+`POST /sessions/{id}/realtime`, the API makes the provider requests with its own credentials (nothing reaches
+the browser), allows one call per session, and keeps the call id (a call whose id the provider does not give is refused, not handed over). `app/realtime/calls.py` hangs the call up
+at the session's deadline plus 15 s (an honest page ends it first), at once on `/end`, and at shutdown. The
+timers live in the API process: a call still open across a crash is bounded only by the provider's own limit.
 
 A counter is claimed with one conditional upsert: `update_one({"_id": id, "count": {"$lt": limit}},
 {"$inc": {"count": 1}, "$setOnInsert": …}, upsert=True)`. If the row exists and is at its limit the filter
 does not match, the upsert tries to insert the same `_id`, and the duplicate-key error means "limit
 reached". Two requests racing for the last slot cannot both win. Counters expire through a TTL index.
-The client address is the socket peer unless `TRUSTED_PROXY_HOPS` says how many proxies sit in front of
-the API, in which case it is the matching entry of `X-Forwarded-For` counted from the right; without that
-setting the header is ignored, so it cannot be used to dodge the per-address limit. Only a hash of the
-address is stored.
+The client address is what uvicorn reports (`--proxy-headers`, trusted from `FORWARDED_ALLOW_IPS`): behind
+Caddy that is the `X-Forwarded-For` Caddy sets, replacing any a client sent, and port 8000 is not published.
+An IPv6 address counts as its /64. In development this machine is exempt, as everyone is on it. Only a salted
+hash of the address is stored, and the TTL index drops it after two hours.
 
 Other caps: event bodies 1 MB; transcript, console, network and click lists are clipped on `/end`; list
 queries 1000 rows; request bodies are read with a hard byte limit before parsing.
@@ -405,6 +433,17 @@ An org is `active`, `suspended` or `deleting`.
 - **Verify** (`python -m app.cli verify`): a read-only sweep through `integrity_scan` for orphaned rows,
   rows whose project belongs to another org, and sessions whose prefix does not match their ids.
 - Project deletion is the same sequence one level down.
+- **Delete one session** (`DELETE /api/v1/orgs/{org}/sessions/{id}`, a signed-in admin or owner; no scope exists
+  for it, so an API token gets `403 session_required`). The session's objects go first
+  (`TenantStorage.purge` of `<org>/<project>/<session>/`, in `DeleteObjects` batches of 1,000), then one
+  transaction deletes its `deliveries` rows and the session row and writes the audit event `session.deleted`
+  (target the session id; meta its status and how many objects were removed; never transcript text). If storage
+  fails the answer is `502 storage_unavailable` and nothing else has changed; if the database fails the objects
+  are already gone and the retry finds none left, so the same request is always safe to send again. An `active`
+  session may be deleted (abandoned ones stay active). Tickets already created in Linear or GitHub, and webhooks
+  already sent, are not touched. A chunk the page was still uploading with an unexpired URL can land after the
+  purge (at most 5 minutes later); the session no longer exists to link it, and the bucket's lifecycle rule
+  removes it.
 
 ## Async and non-blocking rules
 
@@ -435,8 +474,8 @@ Operator CLI, `python -m app.cli` (planned; it composes functions in `app/tenanc
 
 Configuration (`app/config.py`, built): `APP_ENV`, `MONGODB_URI`, `MONGODB_DB`, `SECRETS_KEY`,
 `SECRETS_KEY_PREVIOUS`, `STORAGE_BACKEND`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_KEY_PREFIX`,
-`DEV_STORAGE_SECRET`, `OPENAI_API_KEY`, `REALTIME_MODEL`, `REALTIME_VOICE`, `DATA_DIR`; and, planned,
-`TRUSTED_PROXY_HOPS`. The database defaults to `showbug_dev` in development and `showbug_app` otherwise;
+`DEV_STORAGE_SECRET`, `OPENAI_API_KEY`, `REALTIME_MODEL`, `REALTIME_VOICE`, `DATA_DIR`, `ORG_DAILY_SESSIONS`,
+`PLATFORM_DAILY_SESSIONS`. The database defaults to `showbug_dev` in development and `showbug_app` otherwise;
 neither is `showbug`, which belongs to the landing page's waitlist.
 
 **Production refuses to start** (anything but `APP_ENV` development or test) without `MONGODB_URI`,

@@ -6,6 +6,7 @@ import { startConnect } from "@/app/dashboard/[orgId]/projects/[projectId]/integ
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -14,10 +15,9 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { changes, reloadIntegrations } from "@/lib/query/changes";
-import { FormError } from "@/components/app/bits";
 import { CopyButton } from "@/components/app/copy";
+import { Field } from "@/components/app/field";
 import type { Providers } from "./types";
 
 type Ids = { orgId: string; projectId: string };
@@ -98,45 +98,55 @@ function SecretField({
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
       <DialogTrigger render={<Button variant="outline" />}>
         {trigger}
       </DialogTrigger>
       <DialogContent>
+        {/* onSubmit, not a form action: a refused key stays in the box to be corrected. */}
         <form
-          action={(form) =>
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = String(
+              new FormData(event.currentTarget).get("value") ?? "",
+            );
+            setError(null);
             start(async () => {
-              setError(null);
-              const result = await save(
-                ids.orgId,
-                ids.projectId,
-                String(form.get("value") ?? ""),
-              );
+              const result = await save(ids.orgId, ids.projectId, value);
               if (!result.ok)
                 return setError(result.error ?? "Something went wrong");
               setOpen(false);
               toast.success("Connected");
-            })
-          }
+            });
+          }}
           className="space-y-4"
         >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="secret-value">{label}</Label>
-            <Input
-              id="secret-value"
-              name="value"
-              type="password"
-              autoComplete="off"
-              placeholder={placeholder}
-              required
-            />
-          </div>
-          <FormError message={error} />
+          <Field id="secret-value" label={label} error={error}>
+            {(control) => (
+              <Input
+                {...control}
+                name="value"
+                type="password"
+                autoComplete="off"
+                placeholder={placeholder}
+                required
+              />
+            )}
+          </Field>
           <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
             <Button type="submit" disabled={pending}>
               {pending ? "Checking…" : "Connect"}
             </Button>
@@ -181,6 +191,7 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
   const close = () => {
     setOpen(false);
     setSecret(null);
+    setError(null);
     void reloadIntegrations(ids.orgId, ids.projectId);
   };
   return (
@@ -202,31 +213,34 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
         ) : (
           <form
             className="space-y-4"
-            action={(form) =>
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              setError(null);
               start(async () => {
-                setError(null);
-                const picked = form.getAll("events").map(String);
                 const result = await changes.createWebhook(
                   ids.orgId,
                   ids.projectId,
-                  String(form.get("url") ?? ""),
-                  picked,
+                  String(form.get("url") ?? "").trim(),
+                  form.getAll("events").map(String),
                 );
                 if (!result.ok) return setError(result.error);
                 setSecret(result.data.secret);
-              })
-            }
+                toast.success("Webhook added");
+              });
+            }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="webhook-url">Endpoint URL</Label>
-              <Input
-                id="webhook-url"
-                name="url"
-                type="url"
-                placeholder="https://example.com/hooks/showbug"
-                required
-              />
-            </div>
+            <Field id="webhook-url" label="Endpoint URL" error={error}>
+              {(control) => (
+                <Input
+                  {...control}
+                  name="url"
+                  type="url"
+                  placeholder="https://example.com/hooks/showbug"
+                  required
+                />
+              )}
+            </Field>
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Events</legend>
               {events.map((event) => (
@@ -245,8 +259,10 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
                 </label>
               ))}
             </fieldset>
-            <FormError message={error} />
             <DialogFooter>
+              <DialogClose render={<Button type="button" variant="outline" />}>
+                Cancel
+              </DialogClose>
               <Button type="submit" disabled={pending}>
                 {pending ? "Saving…" : "Add webhook"}
               </Button>
