@@ -74,7 +74,7 @@ jobs:
             done
           }
 
-          wait_for 60 "mongod did not accept connections" 'quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
+          wait_for 180 "mongod did not accept connections" 'quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
           mongosh --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
           wait_for 60 "rs0 has no PRIMARY" 'quit(db.hello().isWritablePrimary ? 0 : 1)'
           echo "rs0 is PRIMARY"
