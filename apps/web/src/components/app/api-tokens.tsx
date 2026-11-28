@@ -126,7 +126,7 @@ function NewTokenPanel({
         </h3>
         <Lozenge tone="yellow">Shown once</Lozenge>
       </div>
-      <p className="text-[0.9375rem]">
+      <p className="text-body">
         <strong>Copy it now.</strong> Showbug cannot show it again. If you lose
         it, revoke it and create another. It stops working on{" "}
         <LocalTime iso={token.expiresAt} dateOnly />.
@@ -211,7 +211,7 @@ export function NewTokenForm({
           onDone={() => setCreated(null)}
         />
       )}
-      <Form onSubmit={submit} className="space-y-5">
+      <Form onSubmit={submit} className="max-w-[45rem] space-y-5">
         <div className="flex flex-wrap items-start gap-4">
           <div className="max-w-md min-w-64 flex-1 space-y-1.5">
             <Label htmlFor="token-name">Name</Label>
@@ -279,11 +279,11 @@ export function NewTokenForm({
                 key={resource}
                 role="group"
                 aria-labelledby={`scope-group-${resource}`}
-                className="min-w-0 overflow-hidden rounded-lg border border-border"
+                className="min-w-0 overflow-hidden rounded-card border border-border"
               >
                 <p
                   id={`scope-group-${resource}`}
-                  className="border-b border-border bg-muted/40 px-3 py-2 text-[0.9375rem] font-semibold"
+                  className="border-b border-border bg-muted/40 px-3 py-2 text-body font-semibold"
                 >
                   {titleOf(resource)}
                 </p>

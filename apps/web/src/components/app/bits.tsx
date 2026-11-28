@@ -13,7 +13,14 @@ export function PageHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 space-y-1.5">
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight md:text-[1.75rem]">
+        <h1
+          className={cn(
+            "text-display font-semibold tracking-tight",
+            // One line: a long name is cut, and the whole of it is in the tooltip.
+            typeof title === "string" && "truncate",
+          )}
+          title={typeof title === "string" ? title : undefined}
+        >
           {title}
         </h1>
         {description && (
@@ -48,15 +55,15 @@ export function Section({
   return (
     <section
       className={cn(
-        "rounded-lg border border-border bg-card text-card-foreground",
+        "rounded-card border border-border bg-card text-card-foreground",
         className,
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-lg leading-snug font-semibold">{title}</h2>
+          <h2 className="text-title font-semibold">{title}</h2>
           {description && (
-            <p className="max-w-3xl text-[0.9375rem] text-muted-foreground">
+            <p className="max-w-3xl text-body text-muted-foreground">
               {description}
             </p>
           )}
@@ -80,7 +87,7 @@ export function EmptyState({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-input/50 bg-card px-6 py-14 text-center">
+    <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-input/50 bg-card px-6 py-14 text-center">
       {icon && (
         <span
           aria-hidden="true"
@@ -89,8 +96,8 @@ export function EmptyState({
           {icon}
         </span>
       )}
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="max-w-md text-base text-muted-foreground">{body}</p>
+      <h2 className="text-title font-semibold">{title}</h2>
+      <p className="max-w-md text-body-lg text-muted-foreground">{body}</p>
       {children && <div className="mt-2">{children}</div>}
     </div>
   );
@@ -117,7 +124,7 @@ export function Lozenge({
   return (
     <span
       className={cn(
-        "inline-flex h-6 max-w-full items-center rounded-[3px] px-1.5 text-[0.8125rem] font-bold tracking-[0.02em] whitespace-nowrap uppercase",
+        "inline-flex h-5 max-w-full items-center rounded-[4px] px-1.5 text-caption font-semibold whitespace-nowrap",
         TONES[tone],
       )}
     >
@@ -135,15 +142,36 @@ export function StatusDot({ status }: { status: string }) {
   );
 }
 
+// "Ended" is a fact, not good news: neutral. Only a live recording is blue.
 const SESSION: Record<string, [Tone, string]> = {
   active: ["blue", "Recording"],
-  ended: ["green", "Ended"],
+  ended: ["neutral", "Ended"],
   abandoned: ["neutral", "Abandoned"],
 };
 
 export function SessionStatus({ status }: { status: string }) {
   const [tone, label] = SESSION[status] ?? ["neutral", status];
   return <Lozenge tone={tone}>{label}</Lozenge>;
+}
+
+const DOT: Record<string, string> = {
+  active: "bg-lz-blue-fg motion-safe:animate-pulse",
+  ended: "bg-muted-foreground/70",
+  abandoned: "border border-muted-foreground/70",
+};
+
+/** The status in a list: a small dot and the word, quieter than a filled lozenge. */
+export function SessionStatusDot({ status }: { status: string }) {
+  const [, label] = SESSION[status] ?? ["neutral", status];
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span
+        aria-hidden="true"
+        className={cn("size-2 shrink-0 rounded-full", DOT[status])}
+      />
+      {label}
+    </span>
+  );
 }
 
 const TICKET: Record<string, [Tone, string]> = {
@@ -208,14 +236,9 @@ export function SessionSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading">
       <div className={`h-8 w-72 ${bar}`} />
-      <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] 2xl:col-start-2 2xl:row-start-1 2xl:grid-cols-1">
-          <div className={`h-32 rounded-lg ${bar}`} />
-          <div className={`h-64 rounded-lg ${bar}`} />
-        </div>
-        <div
-          className={`h-[28rem] rounded-lg 2xl:col-start-1 2xl:row-start-1 ${bar}`}
-        />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
+        <div className={`h-[28rem] rounded-card ${bar}`} />
+        <div className={`h-[28rem] rounded-card ${bar}`} />
       </div>
     </div>
   );
@@ -226,7 +249,7 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <div className="space-y-2" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="h-12 animate-pulse rounded-md bg-muted" />
+        <div key={i} className="h-11 animate-pulse rounded-md bg-muted" />
       ))}
     </div>
   );

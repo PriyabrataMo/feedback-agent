@@ -15,6 +15,13 @@ export type TimelineItem = {
   offset: number;
   title: string;
   detail?: string;
+  /** A network row keeps its parts, so the page can give the status a column of its own. */
+  request?: {
+    method: string;
+    url: string;
+    status: number;
+    durationMs?: number;
+  };
 };
 
 export type PageContext = {
@@ -32,6 +39,21 @@ const str = (v: unknown): string | undefined =>
   typeof v === "string" && v ? v : undefined;
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+/**
+ * "%cHello font-weight:bold" becomes "Hello". A console call that styles its text has `%c` markers, and the
+ * CSS strings it was given arrive as plain words at the end of the message: neither is for people.
+ */
+export function cleanConsole(message: string): string {
+  let text = message;
+  for (let n = (text.match(/%c/g) ?? []).length; n > 0; n--) {
+    text = text.replace(
+      /\s+[a-z-]+\s*:\s*[^:;\s][^:;]*(?:;\s*[a-z-]+\s*:\s*[^:;]+)*;?\s*$/i,
+      "",
+    );
+  }
+  return text.replace(/%c/g, "").trim();
+}
 
 export function formatTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -104,7 +126,7 @@ function diagnosticsFromEvents(events: ReplayEvent[], t0: number) {
       continue;
     const entry = event.data.payload;
     if (event.data.tag === "diagnostic:console") {
-      const message = str(entry.message) ?? "Console message";
+      const message = cleanConsole(str(entry.message) ?? "Console message");
       const level = str(entry.level) ?? "log";
       consoleKeys.add(diagnosticKey(entry, ["level", "message", "at"]));
       items.push({
@@ -135,6 +157,7 @@ function diagnosticsFromEvents(events: ReplayEvent[], t0: number) {
           status === 0 || status >= 400 ? "failed-request" : "network-request",
         offset: Math.max(0, event.timestamp - t0),
         title: `${method} ${url}`,
+        request: { method, url, status, durationMs: duration },
         detail: [
           status ? `Status ${status}` : "Network error",
           duration === undefined ? undefined : `${duration} ms`,
@@ -198,7 +221,7 @@ export function buildTimeline(
         ? "console-log"
         : "console-error",
       offset: Math.max(0, at - t0),
-      title: str(e.message) ?? "Console message",
+      title: cleanConsole(str(e.message) ?? "Console message"),
       detail: level,
     });
   }
@@ -228,6 +251,12 @@ export function buildTimeline(
           : "network-request",
       offset: Math.max(0, at - t0),
       title: `${str(r.method) ?? "GET"} ${str(r.url) ?? "(unknown url)"}`,
+      request: {
+        method: str(r.method) ?? "GET",
+        url: str(r.url) ?? "(unknown url)",
+        status: status ?? 0,
+        durationMs: duration,
+      },
       detail: [
         status
           ? `Status ${status}`
@@ -254,16 +283,20 @@ export function activeIndex(offsets: number[], ms: number): number {
   return idx;
 }
 
+/** "1. Open it" becomes "Open it": the list numbers its own items. */
+const unnumber = (text: string) => text.replace(/^\s*\d{1,3}[.)]\s+/, "");
+
 /** Normalises ticket repro steps, which may arrive as strings or small objects. */
 export function normalizeSteps(steps: unknown): string[] {
   if (!Array.isArray(steps)) return [];
   return steps.flatMap((s) => {
-    if (typeof s === "string") return s.trim() ? [s] : [];
-    if (isRecord(s)) {
-      const t =
-        str(s.text) ?? str(s.step) ?? str(s.description) ?? str(s.action);
-      return t ? [t] : [];
-    }
-    return [];
+    const text =
+      typeof s === "string"
+        ? s
+        : isRecord(s)
+          ? (str(s.text) ?? str(s.step) ?? str(s.description) ?? str(s.action))
+          : undefined;
+    const step = text ? unnumber(text).trim() : "";
+    return step ? [step] : [];
   });
 }

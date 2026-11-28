@@ -34,7 +34,7 @@ export function ConfirmButton({
   confirm,
   done,
   action,
-  variant = "ghost",
+  variant = "destructive-outline",
   size = "sm",
 }: {
   label: React.ReactNode;
@@ -43,7 +43,7 @@ export function ConfirmButton({
   confirm: string;
   done?: string;
   action: () => Promise<Result<unknown> | undefined>;
-  variant?: "ghost" | "outline" | "destructive";
+  variant?: "ghost" | "outline" | "destructive" | "destructive-outline";
   size?: "sm" | "default";
 }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +81,7 @@ export function ConfirmButton({
 }
 
 export const selectClass =
-  "h-9 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+  "sb-select h-9 rounded-lg border border-input bg-background px-2.5 text-body outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 max-sm:h-11";
 
 export const textareaClass =
   "sb-code min-h-24 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";

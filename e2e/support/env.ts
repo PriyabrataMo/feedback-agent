@@ -48,14 +48,6 @@ export const DEMO = {
   password: process.env.E2E_DEMO_PASSWORD ?? "",
 };
 
-/**
- * The UX fixes (a "Manage tokens" link on Settings, "Connect a tracker" in the ticket panel, the stored-chunks line
- * under the raw data, and tidying a pasted origin) ship in a pull request of their own. Three specs check them. Until
- * then those specs check what the pages do today; the fixes' pull request sets this to true, which restores the
- * checks as they were written, and deletes the `else` branches (search for UX_FIXES).
- */
-export const UX_FIXES = false;
-
 export const DATA_DIR = path.join(__dirname, "..", ".data");
 export const CLIP = path.join(DATA_DIR, "clip.webm");
 export const SESSION_COOKIE = "sb_session";

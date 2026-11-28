@@ -25,8 +25,10 @@ from ..tenancy.errors import Conflict, Invalid, NotFound
 from ..tenancy.ids import is_id, new_id
 from ..tenancy.scope import OrgScope, ProjectScope, narrow
 from ..tickets import TicketError
+from ..tickets.sanitize import clean_line
 from . import github, linear, webhook
 from .destinations import MAX_PER_PROJECT, SECRETS, delivery_view, open_, seal, storable, view
+from .queue import new_delivery
 from .ssrf import Resolver, UnsafeUrl, check_url, system_resolver, vetted_address
 
 STATE_TTL: Final = timedelta(minutes=10)
@@ -115,7 +117,35 @@ async def deliveries(
         )
     )
     rows, cursor = pagination.window(rows, page, "created_at")
-    return {"deliveries": [delivery_view(r) for r in rows], "nextCursor": cursor}
+    titles = await _titles(services, scope, [r["session_id"] for r in rows if not r.get("test")])
+    return {
+        "deliveries": [
+            delivery_view(r) | {"sessionTitle": titles.get(r["session_id"])} for r in rows
+        ],
+        "nextCursor": cursor,
+    }
+
+
+async def _titles(services: Services, scope: ProjectScope, ids: list[str]) -> dict[str, str]:
+    """What each session is called: the title its summary wrote, else the start of the summary."""
+    unique = list(set(ids))
+    if not unique:
+        return {}
+    rows = (
+        await services.mongo.project(scope)
+        .coll("sessions")
+        .find(
+            {"_id": {"$in": unique}},
+            limit=len(unique),
+            projection={"ticket_draft.title": 1, "summary": 1},
+        )
+    )
+    named = {
+        r["_id"]: (r.get("ticket_draft") or {}).get("title")
+        or clean_line((r.get("summary") or "").split(". ")[0], 90)
+        for r in rows
+    }
+    return {k: v for k, v in named.items() if v}
 
 
 # --- writing -------------------------------------------------------------------------------------
@@ -601,6 +631,20 @@ async def test(
         code, error = exc.status, exc.message
     latency = int((time.monotonic() - started) * 1000)
     now = services.clock.now()
+    # In the delivery log, marked as a test, so "Send test event" can be seen to have happened.
+    logged = new_delivery(dest, "test", "session.completed", now)
+    logged |= {
+        "key": f"{dest['_id']}:test:{logged['_id']}",  # the real key is one per session and event
+        "status": "succeeded" if error is None else "dead",
+        "attempts": 1,
+        "max_attempts": 1,
+        "done_at": now,
+        "last_code": code,
+        "last_latency_ms": latency,
+        "last_error": clean_line(error, 300) if error else None,
+        "test": True,
+    }
+    await services.mongo.project(scope).coll("deliveries").insert_one(logged)
     await audit.record(
         services.mongo,
         scope,
@@ -663,7 +707,11 @@ async def retry_delivery(
             await tx.project(scope)
             .coll("deliveries")
             .find_one_and_update(
-                {"_id": delivery_id, "status": {"$in": ["dead", "pending"]}},
+                {
+                    "_id": delivery_id,
+                    "status": {"$in": ["dead", "pending"]},
+                    "test": {"$ne": True},
+                },
                 {
                     "$set": {
                         "status": "pending",
@@ -700,7 +748,7 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
     now = services.clock.now()
     views = services.mongo.project(scope)
     res = await views.coll("deliveries").update_many(
-        {"session_id": session.id, "status": "dead"},
+        {"session_id": session.id, "status": "dead", "test": {"$ne": True}},
         {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now, "done_at": None}},
     )
     if res.modified:

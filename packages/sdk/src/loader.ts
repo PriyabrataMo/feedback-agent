@@ -2,6 +2,7 @@ import { installContextCollector, subscribeDiagnostics } from "./context";
 import { subscribeNavigation } from "./nav";
 import { WIDGET_CLASS } from "./privacy";
 import { refusalMessage } from "./refusals";
+import { elapsedLabel, mediaMessage, parseAccent, sideOf } from "./widget-text";
 import type {
   EndUser,
   SessionHandle,
@@ -58,46 +59,81 @@ if (!publicKey || !scriptUrl) {
     },
   };
 
+  // Script options: data-label (the button's words), data-color (a hex accent), data-position (left or right).
+  const label =
+    (script?.dataset.label ?? "").trim().slice(0, 40) || "Report a problem";
+  const accent = parseAccent(script?.dataset.color);
   const host = document.createElement("div");
   host.setAttribute("data-private", "");
   host.className = WIDGET_CLASS;
-  host.style.cssText =
-    "position:fixed;right:20px;bottom:20px;z-index:2147483647;";
+  host.style.cssText = `position:fixed;${sideOf(script?.dataset.position)}:20px;bottom:20px;z-index:2147483647;`;
+  if (accent) {
+    host.style.setProperty("--accent", accent.bg);
+    host.style.setProperty("--on-accent", accent.fg);
+  }
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `
     <style>
-      :host { all: initial; }
+      :host { all: initial; --bg:#fff; --fg:#111; --muted:#4a4a52; --line:#d4d4da; --soft:#eceef2; --agent:#0a7a3d; --err:#b00020; --ring:rgba(0,0,0,.18); --accent:#111; --on-accent:#fff; }
+      @media (prefers-color-scheme: dark) {
+        :host { --bg:#1c1c1e; --fg:#f2f2f2; --muted:#b4b4bb; --line:#3a3a3c; --soft:#2c2c2e; --agent:#5fd39a; --err:#ff9a9a; --ring:rgba(255,255,255,.35); --accent:#f2f2f2; --on-accent:#111; }
+      }
       * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-      button { cursor: pointer; border: 0; border-radius: 999px; font-size: 14px; }
-      .fab { background: #111; color: #fff; padding: 12px 18px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
-      .panel { width: 320px; background: #fff; color: #111; border: 1px solid #ddd; border-radius: 14px; padding: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.2); }
-      .panel h4 { margin: 0 0 4px; font-size: 14px; }
-      .consent { font-size: 12px; color: #555; margin: 6px 0 12px; line-height: 1.4; }
-      .row { display: flex; gap: 8px; }
-      .primary { background: #111; color: #fff; padding: 9px 14px; }
-      .ghost { background: #eee; color: #111; padding: 9px 14px; }
-      .status { font-size: 12px; color: #555; margin-bottom: 8px; }
+      button { cursor: pointer; border: 0; border-radius: 999px; font-size: 14px; min-height: 36px; }
+      button:focus-visible, summary:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+      button:disabled { opacity: .55; cursor: default; }
+      .fab { background: var(--accent); color: var(--on-accent); padding: 12px 18px; box-shadow: 0 0 0 1px var(--ring), 0 4px 14px rgba(0,0,0,.28); }
+      .panel { width: 330px; max-width: calc(100vw - 40px); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
+      .panel h4 { margin: 0 0 6px; font-size: 16px; }
+      .lead { font-size: 13px; line-height: 1.45; margin: 0 0 8px; }
+      .what { margin: 0 0 12px; }
+      .what summary { font-size: 12px; color: var(--muted); cursor: pointer; width: fit-content; border-radius: 4px; }
+      .consent { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .primary { background: var(--accent); color: var(--on-accent); padding: 9px 16px; }
+      .ghost { background: var(--soft); color: var(--fg); padding: 9px 16px; }
+      .status { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+      .timer { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); margin-bottom: 8px; }
+      .timer.warn { color: var(--err); font-weight: 600; }
       .log { max-height: 180px; overflow: auto; font-size: 13px; margin-bottom: 10px; }
-      .log p { margin: 4px 0; }
-      .log .agent { color: #0a5; }
+      .log p { margin: 5px 0; line-height: 1.4; }
+      .log b { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+      .log .agent { color: var(--agent); }
       .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#e22; margin-right:6px; animation: pulse 1.2s infinite; }
-      .error { font-size: 12px; color: #b00; margin: 0 0 10px; }
+      .error { font-size: 13px; color: var(--err); margin: 0 0 10px; }
+      .error:empty { display: none; }
+      .finish { text-align: center; padding: 6px 0 2px; }
+      .tick { width: 44px; height: 44px; margin: 0 auto 10px; border-radius: 50%; background: var(--agent); color: var(--bg); display: grid; place-items: center; font-size: 24px; line-height: 1; }
+      .finish p { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+      .finish .note { font-size: 12px; font-weight: 400; color: var(--muted); }
+      .finish .row { justify-content: center; margin-top: 12px; }
       @keyframes pulse { 50% { opacity: .3; } }
       @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
       [hidden] { display: none !important; }
     </style>
-    <button class="fab" part="fab">Report a problem</button>
+    <button class="fab" part="fab"></button>
     <div class="panel" role="dialog" aria-label="Report a problem" hidden>
       <div class="intro">
-        <h4>Tell us what went wrong</h4>
-        <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. We record the tab video, your voice, a replay of the page, and recent console and network activity (no request bodies, headers or URL query values). ${hidden} Everything you say is kept, so please don't read out passwords or card numbers.</p>
+        <h4>Show us what went wrong</h4>
+        <p class="lead">We'll record this tab and your voice while an assistant asks a few questions. Passwords and card numbers are hidden.</p>
+        <details class="what">
+          <summary>What is recorded?</summary>
+          <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. We record the tab video, your voice, a replay of the page, and recent console and network activity (no request bodies, headers or URL query values). ${hidden} Everything you say is kept, so please don't read out passwords or card numbers.</p>
+        </details>
         <p class="error" role="alert"></p>
-        <div class="row"><button class="primary start">Start</button><button class="ghost cancel">Cancel</button></div>
+        <div class="row"><button class="primary start">Start recording</button><button class="ghost cancel">Not now</button></div>
       </div>
       <div class="live" hidden>
         <div class="status" aria-live="polite"></div>
+        <div class="timer" role="timer" hidden></div>
         <div class="log"></div>
-        <div class="row"><button class="primary done">Done</button></div>
+        <div class="row"><button class="primary done">Done</button><button class="ghost mute" aria-pressed="false" hidden>Mute</button></div>
+      </div>
+      <div class="finish" role="status" hidden>
+        <div class="tick" aria-hidden="true">✓</div>
+        <p>Thanks, your report was sent</p>
+        <p class="note"></p>
+        <div class="row"><button class="primary close">Close</button></div>
       </div>
     </div>`;
   document.documentElement.append(host);
@@ -112,16 +148,49 @@ if (!publicKey || !scriptUrl) {
   const doneBtn = $<HTMLButtonElement>(".done");
   const startBtn = $<HTMLButtonElement>(".start");
   const errorEl = $<HTMLParagraphElement>(".error");
+  const timerEl = $<HTMLDivElement>(".timer");
+  const muteBtn = $<HTMLButtonElement>(".mute");
+  const finish = $<HTMLDivElement>(".finish");
+  const finishNote = $<HTMLParagraphElement>(".finish .note");
+  fab.textContent = label;
+
+  let micStream: MediaStream | null = null;
+  let muted = false;
+  let limit: number | undefined; // seconds a report may run, from the API
+  let startedAt = 0;
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+  let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  const tick = () => {
+    const elapsed = (Date.now() - startedAt) / 1000;
+    timerEl.textContent = elapsedLabel(elapsed, limit);
+    timerEl.classList.toggle("warn", !!limit && limit - elapsed <= 30);
+  };
+  const stopTimers = () => {
+    clearInterval(clockTimer);
+    clearTimeout(connectTimer);
+    clearTimeout(finishTimer);
+    clockTimer = undefined;
+  };
 
   const reset = () => {
+    stopTimers();
     panel.hidden = true;
     fab.hidden = false;
     intro.hidden = false;
     live.hidden = true;
+    finish.hidden = true;
     log.textContent = "";
     errorEl.textContent = "";
     doneBtn.disabled = false;
     startBtn.disabled = false;
+    timerEl.hidden = true;
+    muteBtn.hidden = true;
+    muted = false;
+    micStream = null;
+    limit = undefined;
+    muteBtn.textContent = "Mute";
+    muteBtn.setAttribute("aria-pressed", "false");
   };
   /** Back to the intro with a reason, instead of the panel closing without a word. */
   const refuse = (message: string) => {
@@ -136,14 +205,17 @@ if (!publicKey || !scriptUrl) {
     listening: '<span class="dot"></span>Recording. Describe the problem.',
     "wrapping-up": "Wrapping up…",
     uploading: "Saving your report…",
-    done: "Thank you! Your report was sent.",
+    done: "Thanks, your report was sent.",
     error: "Something went wrong.",
   };
 
+  // Each line says who spoke, in words (colour alone would not tell the two apart).
   const addLine = (s: TranscriptSegment) => {
     const p = document.createElement("p");
     p.className = s.role;
-    p.textContent = s.text;
+    const who = document.createElement("b");
+    who.textContent = s.role === "agent" ? "Assistant" : "You";
+    p.append(who, document.createTextNode(` ${s.text}`));
     log.append(p);
     log.scrollTop = log.scrollHeight;
   };
@@ -158,6 +230,13 @@ if (!publicKey || !scriptUrl) {
     fab.focus();
   };
   $(".cancel").addEventListener("click", close);
+  $(".close").addEventListener("click", close);
+  muteBtn.addEventListener("click", () => {
+    muted = !muted;
+    micStream?.getAudioTracks().forEach((t) => (t.enabled = !muted));
+    muteBtn.textContent = muted ? "Unmute" : "Mute";
+    muteBtn.setAttribute("aria-pressed", String(muted));
+  });
   panel.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && live.hidden) close();
   });
@@ -165,7 +244,7 @@ if (!publicKey || !scriptUrl) {
   startBtn.addEventListener("click", async () => {
     startBtn.disabled = true; // a second click during the permission prompts would open a second session
     // getDisplayMedia needs the click's transient user activation, so it must be the first await.
-    let screen: MediaStream | undefined;
+    let screen: MediaStream;
     let mic: MediaStream;
     try {
       screen = await navigator.mediaDevices.getDisplayMedia({
@@ -173,17 +252,21 @@ if (!publicKey || !scriptUrl) {
         audio: false,
         preferCurrentTab: true,
       } as DisplayMediaStreamOptions);
+    } catch (err) {
+      refuse(mediaMessage("screen", (err as { name?: string })?.name));
+      return;
+    }
+    try {
       mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-    } catch {
-      // If the mic was refused after the screen was granted, don't leave "Sharing this tab" running.
-      screen?.getTracks().forEach((t) => t.stop());
-      refuse(
-        "We need this tab and your microphone to record the report. Allow both, then try again.",
-      );
+    } catch (err) {
+      // The screen was granted: don't leave "Sharing this tab" running because the microphone was refused.
+      screen.getTracks().forEach((t) => t.stop());
+      refuse(mediaMessage("mic", (err as { name?: string })?.name));
       return;
     }
+    micStream = mic;
     // Hints only: a window/whole-screen share can't be covered by our DOM masking, so require a tab.
     if (
       screen.getVideoTracks()[0]?.getSettings().displaySurface !== undefined &&
@@ -198,12 +281,38 @@ if (!publicKey || !scriptUrl) {
     live.hidden = false;
     let handle: SessionHandle | null = null;
     const setStatus = (status: SessionStatus, detail?: string) => {
+      clearTimeout(connectTimer);
+      if (status === "connecting" && !detail)
+        connectTimer = setTimeout(
+          () =>
+            setStatus(
+              "connecting",
+              "Still connecting. This can take a few seconds.",
+            ),
+          5000,
+        );
+      if (status === "listening" && !clockTimer) {
+        startedAt = Date.now();
+        tick();
+        clockTimer = setInterval(tick, 1000);
+      } else if (status !== "listening") {
+        clearInterval(clockTimer);
+        clockTimer = undefined;
+      }
+      timerEl.hidden = status !== "listening";
+      muteBtn.hidden = status !== "listening";
       statusEl.innerHTML = LABELS[status] + (detail ? ` <em></em>` : "");
       if (detail) statusEl.querySelector("em")!.textContent = detail;
       doneBtn.disabled = status !== "listening" && status !== "wrapping-up";
-      // Both are final: close the panel so it never stays up with a dead button.
-      if (status === "done") setTimeout(reset, 3000);
-      if (status === "error") setTimeout(reset, 6000);
+      if (status === "done") {
+        // The panel gives way to a plain "sent" screen, which stays long enough to be read.
+        live.hidden = true;
+        finishNote.textContent = detail ?? "";
+        finish.hidden = false;
+        $<HTMLButtonElement>(".close").focus();
+        finishTimer = setTimeout(reset, 6000);
+      }
+      if (status === "error") finishTimer = setTimeout(reset, 6000);
     };
 
     try {
@@ -223,11 +332,16 @@ if (!publicKey || !scriptUrl) {
         markOwn: (url) => ownUrls.add(url.split("?")[0]),
         onStatus: setStatus,
         onTranscript: addLine,
+        onStarted: ({ maxSeconds }) => (limit = maxSeconds),
       });
     } catch (err) {
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
-      const { status, code } = (err ?? {}) as { status?: number; code?: string };
-      setStatus("error", refusalMessage(status, code));
+      const { status, code } = (err ?? {}) as {
+        status?: number;
+        code?: string;
+      };
+      // Back to the first screen with the reason and the button to try again, not a panel that vanishes.
+      refuse(refusalMessage(status, code));
       return;
     }
     doneBtn.onclick = () => void handle!.end("user");

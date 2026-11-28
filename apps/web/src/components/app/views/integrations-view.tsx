@@ -1,7 +1,7 @@
 "use client";
 
-import { PageHeader, Section } from "@/components/app/bits";
-import { LinkButton } from "@/components/app/link-button";
+import { Plug } from "lucide-react";
+import { EmptyState, PageHeader, Section } from "@/components/app/bits";
 import { ConnectCards } from "@/components/integrations/connect";
 import { DeliveryLog } from "@/components/integrations/delivery-log";
 import { DestinationCard } from "@/components/integrations/destination";
@@ -25,26 +25,23 @@ export function IntegrationsView({
   const { deliveries } = useApi(Q.deliveries(org.id, projectId));
   const canEdit = atLeast(org.role, "admin");
   const ids = { orgId: org.id, projectId: project.id };
+  const empty = overview.destinations.length === 0;
 
   return (
     <>
       <PageHeader
         title="Integrations"
         description={`Where ${project.name}'s finished reports go. Each destination gets every report, retried until it lands.`}
-      >
-        <LinkButton href={`/dashboard/${org.id}/projects/${project.id}`}>
-          Back to project
-        </LinkButton>
-      </PageHeader>
+      />
       {notice && (
         <p
           role="status"
-          className="rounded-lg border border-border bg-card px-4 py-3 text-[0.9375rem]"
+          className="rounded-card border border-border bg-card px-4 py-3 text-body"
         >
           {notice}
         </p>
       )}
-      {canEdit && (
+      {canEdit && !empty && (
         <Section
           title="Connect"
           description="Only owners and admins can connect or change integrations. Credentials are encrypted and never shown again."
@@ -53,10 +50,22 @@ export function IntegrationsView({
         </Section>
       )}
       <Section title="Destinations">
-        {overview.destinations.length === 0 ? (
-          <p className="text-base text-muted-foreground">
-            Nothing connected yet.
-          </p>
+        {empty ? (
+          <EmptyState
+            icon={<Plug />}
+            title="Nothing connected yet."
+            body={
+              canEdit
+                ? "Reports are recorded either way. Send each one to Linear or GitHub as an issue, or to your own system with a webhook. Credentials are encrypted and never shown again."
+                : "Reports are recorded either way. An owner or admin can connect Linear, GitHub or a webhook here."
+            }
+          >
+            {canEdit && (
+              <div className="w-full max-w-4xl text-left">
+                <ConnectCards ids={ids} providers={overview.providers} />
+              </div>
+            )}
+          </EmptyState>
         ) : (
           <div className="space-y-4">
             {overview.destinations.map((dest) => (

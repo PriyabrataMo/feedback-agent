@@ -9,7 +9,7 @@ import type {
 } from "@/components/integrations/types";
 
 export type Result<T = null> =
-  { ok: true; data: T } | { ok: false; error: string };
+  { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 const MESSAGES: Record<string, string> = {
   linear_oauth_not_configured:
@@ -40,6 +40,7 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
       return {
         ok: false,
         error: MESSAGES[error.code] ?? messageFor(error.code),
+        code: error.code,
       };
     }
     throw error;

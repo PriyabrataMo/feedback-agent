@@ -342,10 +342,17 @@ test.describe("sessions list", () => {
     await controls(page).status.selectOption("ended");
     await expectRows(page, ["ann", "olga", "bob", "ida"]);
 
-    await page.getByRole("link", { name: "Pay button does nothing" }).click();
+    // A session's title is whatever the API gave it, so its row is found by the reporter and the title read from there.
+    const link = page
+      .getByRole("row")
+      .filter({ hasText: "bob" })
+      .getByRole("link")
+      .first();
+    const title = (await link.innerText()).trim();
+    await link.click();
     await expect(page).toHaveURL(/\/sessions\/ses_/);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Pay button does nothing" }),
+      page.getByRole("heading", { level: 1, name: title }),
     ).toBeVisible();
 
     await page.goBack();

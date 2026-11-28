@@ -26,10 +26,10 @@ export function AuthCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-card px-8 py-9 shadow-[0_8px_24px_-6px_rgb(9_30_66/0.2)]">
+    <div className="rounded-card border border-border bg-card px-8 py-9 shadow-[0_8px_24px_-6px_rgb(9_30_66/0.2)]">
       <h1 className="text-center text-xl font-semibold">{title}</h1>
       {description && (
-        <p className="mt-2 text-center text-[0.9375rem] text-muted-foreground">
+        <p className="mt-2 text-center text-body text-muted-foreground">
           {description}
         </p>
       )}
@@ -41,7 +41,7 @@ export function AuthCard({
 export function AuthSkeleton() {
   return (
     <div
-      className="h-72 animate-pulse rounded-lg border border-border bg-card"
+      className="h-72 animate-pulse rounded-card border border-border bg-card"
       aria-busy="true"
       aria-label="Loading"
     />
@@ -53,7 +53,7 @@ export function GoogleButton({ next }: { next: string }) {
     // A plain link: the start route sets a cookie and redirects, which must be a full navigation.
     <a
       href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}
-      className="flex h-10 w-full items-center justify-center gap-3 rounded-[3px] border border-input/60 bg-background text-[0.9375rem] font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-10 w-full items-center justify-center gap-3 rounded-[3px] border border-input/60 bg-background text-body font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" className="size-[18px]">
         <path

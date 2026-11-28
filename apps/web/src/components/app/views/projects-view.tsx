@@ -59,7 +59,7 @@ function ProjectCard({
 }) {
   const s = stats(project, sessions);
   return (
-    <article className="relative flex h-full flex-col rounded-lg border border-border bg-card transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
+    <article className="relative flex h-full flex-col rounded-card border border-border bg-card transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
       <div className="flex items-start gap-3 p-5 pb-4">
         <span
           aria-hidden="true"
@@ -143,7 +143,8 @@ function ProjectList({ orgId }: { orgId: string }) {
   return (
     <ul className="grid gap-4 lg:grid-cols-2">
       {projects.map((project) => (
-        <li key={project.id}>
+        // min-w-0: a grid item is as wide as its content unless told otherwise, and a long name would widen the page.
+        <li key={project.id} className="min-w-0">
           <ProjectCard orgId={orgId} project={project} sessions={sessions} />
         </li>
       ))}

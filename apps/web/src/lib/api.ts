@@ -29,7 +29,18 @@ export type Session = {
   } | null;
   usage: Record<string, unknown> | null;
   /** Ticket fields written by the worker; absent until it has run. */
+  title?: string | null;
   summary?: string | null;
+  /** What the summary wrote (the API reads them out of the stored draft); null until it exists. */
+  severity?: "low" | "medium" | "high" | "critical" | null;
+  area?: string | null;
+  frequency?: "always" | "sometimes" | "once" | "unknown" | null;
+  confidence?: "low" | "medium" | "high" | null;
+  expected?: string | null;
+  actual?: string | null;
+  missingInfo?: string[] | null;
+  /** ready: drafted. pending: ended and waiting for it. null: still recording, or abandoned. */
+  summaryStatus?: "ready" | "pending" | null;
   ticketUrl?: string | null;
   ticketStatus?: string | null;
   ticketError?: string | null;

@@ -67,6 +67,18 @@ async function SignIn({
           <DevSignIn next={next} />
         </div>
       )}
+      {!google && (
+        <p className="text-center text-sm text-muted-foreground">
+          No account yet?{" "}
+          <Link
+            href="/#waitlist"
+            className="font-medium text-primary underline-offset-2 hover:underline"
+          >
+            Join the waitlist
+          </Link>
+          .
+        </p>
+      )}
       <p className="text-center text-sm text-muted-foreground">
         By continuing you agree to use Showbug only on sites you operate.{" "}
         <Link

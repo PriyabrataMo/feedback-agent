@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { call, createOrg, createProject, record, signIn } from "../support/api";
 import { act } from "../support/act";
 import type { TestDb } from "../support/db";
-import { CLIP, UX_FIXES } from "../support/env";
+import { CLIP } from "../support/env";
 import { expect, test, type Owner } from "../support/fixtures";
 import { replay } from "../support/rrweb";
 
@@ -36,7 +36,7 @@ async function richSession(owner: Owner, db: TestDb) {
       ],
     },
   });
-  await db.adjust(id, { summary: SUMMARY });
+  await db.adjust(id, { summary: SUMMARY, title: SUMMARY });
   return id;
 }
 
@@ -69,48 +69,38 @@ test.describe("session detail", () => {
       page.getByText("Ended", { exact: true }).first(),
     ).toBeVisible();
 
+    await page.getByRole("tab", { name: "Details" }).click();
     const details = section(page, "Details");
     await expect(details).toContainText("dana");
     await expect(details.locator("code")).toHaveText(id);
 
-    if (UX_FIXES) {
-      // What was stored is in the collapsed block of raw data, for whoever debugs a recording.
-      await page.getByText("Raw page context and model usage").click();
-      await expect(
-        page.getByText("Stored: 1 video chunks, 1 replay segments"),
-      ).toBeVisible();
+    // What was stored is in the collapsed block of raw data, for whoever debugs a recording.
+    await page.getByText("Raw page context and model usage").click();
+    await expect(
+      page.getByText("Stored: 1 video chunks, 1 replay segments"),
+    ).toBeVisible();
 
-      // No tracker is connected, and the panel points the way to connect one.
-      const ticket = section(page, "Ticket");
-      await expect(ticket).toContainText("No tracker");
-      await expect(ticket).toContainText(
-        "No issue tracker is connected to this project.",
-      );
-      const { projectId } = await call(`/orgs/${owner.org.id}/sessions/${id}`, {
-        token: owner.user.token,
-      });
-      const connect = ticket.getByRole("link", { name: "Connect a tracker" });
-      await expect(connect).toHaveAttribute(
-        "href",
-        `${owner.dash}/projects/${projectId}/integrations`,
-      );
-      await connect.click();
-      await expect(page).toHaveURL(
-        `${owner.dash}/projects/${projectId}/integrations`,
-      );
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Integrations" }),
-      ).toBeVisible();
-    } else {
-      // What the page shows until the UX fixes: what was stored is a row of Details, and the ticket panel says
-      // there is no tracker without pointing to the integrations page.
-      await expect(details).toContainText("1 video chunks, 1 replay segments");
-      const ticket = section(page, "Ticket");
-      await expect(ticket).toContainText("No tracker");
-      await expect(ticket).toContainText(
-        "No issue tracker is connected, so no ticket was created.",
-      );
-    }
+    // No tracker is connected, and the panel points the way to connect one.
+    const ticket = section(page, "Ticket");
+    await expect(ticket).toContainText("No tracker");
+    await expect(ticket).toContainText(
+      "No issue tracker is connected to this project.",
+    );
+    const { projectId } = await call(`/orgs/${owner.org.id}/sessions/${id}`, {
+      token: owner.user.token,
+    });
+    const connect = ticket.getByRole("link", { name: "Connect a tracker" });
+    await expect(connect).toHaveAttribute(
+      "href",
+      `${owner.dash}/projects/${projectId}/integrations`,
+    );
+    await connect.click();
+    await expect(page).toHaveURL(
+      `${owner.dash}/projects/${projectId}/integrations`,
+    );
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Integrations" }),
+    ).toBeVisible();
   });
 
   test("a ticket that failed shows why, and can be queued again @local", async ({
@@ -122,6 +112,11 @@ test.describe("session detail", () => {
     const { page } = owner;
     await page.goto(`${owner.dash}/sessions/${id}`);
 
+    // A banner under the title says it, wherever the reader is on the page.
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Linear answered 401" }),
+    ).toContainText("Linear answered 401: bad API key");
+    await page.getByRole("tab", { name: "Details" }).click();
     const ticket = section(page, "Ticket");
     await expect(ticket).toContainText("Failed");
     await expect(ticket).toContainText("Linear answered 401: bad API key");
@@ -202,7 +197,7 @@ test.describe("session detail", () => {
       .toBeGreaterThanOrEqual(2.3);
   });
 
-  test("the timeline lists what the page did, and an entry jumps to it @local", async ({
+  test("the console and the network list what the page did, and an entry jumps to it @local", async ({
     owner,
     db,
   }) => {
@@ -211,25 +206,23 @@ test.describe("session detail", () => {
     const { position, video } = player(page);
     await page.goto(`${owner.dash}/sessions/${id}`);
 
-    const timeline = page.getByRole("list", { name: "Session timeline" });
-    await expect(timeline.getByRole("listitem")).toHaveCount(4);
+    // Console: page loads and console output, with the errors among them.
+    await page.getByRole("tab", { name: /^Console/ }).click();
+    const consoleList = page.getByRole("list", { name: "Console" });
+    await expect(consoleList.getByRole("listitem")).toHaveCount(3);
     await expect(
-      timeline.getByRole("button", {
-        name: /^Navigation at 0:01: https:\/\/shop\.test\/checkout/,
+      consoleList.getByRole("button", {
+        name: /^Page at 0:01: https:\/\/shop\.test\/checkout/,
       }),
     ).toBeVisible();
     await expect(
-      timeline.getByRole("button", {
-        name: /^Console error at 0:01: Deprecated API used/,
+      consoleList.getByRole("button", {
+        name: /^Console at 0:01: Deprecated API used/,
       }),
     ).toBeVisible();
-    const failed = timeline.getByRole("button", {
-      name: /^Failed request at 0:02: POST https:\/\/shop\.test\/api\/pay/,
-    });
-    await expect(failed).toContainText("Status 500");
 
-    const error = timeline.getByRole("button", {
-      name: /^Console error at 0:02: TypeError: total is undefined/,
+    const error = consoleList.getByRole("button", {
+      name: /^Console at 0:02: TypeError: total is undefined/,
     });
     await act.click(error);
     await expect(position).toHaveAttribute("aria-valuetext", "0:02 of 0:03"); // jumps without playing
@@ -237,6 +230,20 @@ test.describe("session detail", () => {
     await expect
       .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
       .toBeCloseTo(2, 0);
+
+    // "Errors only" leaves the warning and the error, and the page load goes.
+    await page.getByRole("switch", { name: "Errors only" }).check();
+    await expect(consoleList.getByRole("listitem")).toHaveCount(2);
+
+    // Network: the status has a column of its own.
+    await page.getByRole("tab", { name: /^Network/ }).click();
+    const request = page
+      .getByRole("list", { name: "Network" })
+      .getByRole("button", {
+        name: /^Request at 0:02: POST https:\/\/shop\.test\/api\/pay, status 500/,
+      });
+    await expect(request).toBeVisible();
+    await expect(request.getByText("500", { exact: true })).toBeVisible();
   });
 
   test("a session without a replay, a recording or a transcript says so @local", async ({
@@ -252,20 +259,23 @@ test.describe("session detail", () => {
     const { page } = owner;
     await page.goto(`${owner.dash}/sessions/${id}`);
 
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Recorded session" }),
-    ).toBeVisible();
+    // It is named like any other (every ended session is summarised), whatever it holds.
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(
       page.getByText(/No replay was recorded for this session/),
     ).toBeVisible();
     await expect(
       page.getByText("No screen recording was uploaded for this session."),
     ).toBeVisible();
+    await page.getByRole("tab", { name: /^Transcript/ }).click();
     await expect(page.getByText("No transcript captured.")).toBeVisible();
+    await page.getByRole("tab", { name: /^Console/ }).click();
     await expect(
-      page.getByText(
-        "No navigations, console output or network requests were captured.",
-      ),
+      page.getByText("No console output or page loads were captured."),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: /^Network/ }).click();
+    await expect(
+      page.getByText("No network requests were captured."),
     ).toBeVisible();
     await expect(page.locator("video")).toHaveCount(0);
   });
@@ -284,6 +294,7 @@ test.describe("session detail", () => {
     await expect(
       page.getByText("Recording", { exact: true }).first(),
     ).toBeVisible();
+    await page.getByRole("tab", { name: "Details" }).click();
     await expect(page.getByText("Still recording")).toBeVisible();
     await expect(
       page.getByText("A ticket is drafted when the recording ends."),

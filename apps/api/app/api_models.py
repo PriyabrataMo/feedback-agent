@@ -288,6 +288,13 @@ class Delivery(Model):
     externalUrl: str | None
     createdAt: datetime
     updatedAt: datetime | None
+    test: bool = Field(
+        default=False, description="A test event made from the dashboard, not a report."
+    )
+    sessionTitle: str | None = Field(
+        default=None,
+        description="What the session is called: its title, else the start of its summary.",
+    )
 
 
 class Deliveries(Model):

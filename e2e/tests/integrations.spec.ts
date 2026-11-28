@@ -11,11 +11,12 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
 }) => {
   const { page, org, user } = owner;
   const project = await createProject(user.token, org.id, "Shop", [ORIGIN]);
-  const deliveries = () =>
-    call<{ deliveries: { status: string; event: string }[] }>(
+  const log = () =>
+    call<{ deliveries: { status: string; event: string; test: boolean }[] }>(
       `/orgs/${org.id}/projects/${project.id}/integrations/deliveries`,
       { token: user.token },
     ).then((answer) => answer.deliveries);
+  const deliveries = () => log().then((all) => all.filter((d) => !d.test)); // the reports, not the test events
   let secret = "";
   const destinations = page.locator("section").filter({
     has: page.getByRole("heading", { name: "Destinations", exact: true }),
@@ -59,6 +60,14 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
         ping.raw,
       ),
     ).toBe(true);
+
+    // The test is in the delivery log too, marked as a test, so it can be seen to have happened.
+    const testRow = page.getByRole("row", { name: /Test event/ });
+    await expect(testRow).toContainText("Test");
+    await expect(testRow).toContainText("Delivered");
+    await expect(testRow).toContainText("1 of 1 try");
+    await expect(testRow.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    expect((await log()).filter((d) => d.test)).toHaveLength(1);
   });
 
   await test.step("a finished report is delivered and logged", async () => {
@@ -94,14 +103,18 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
       .poll(async () => (await deliveries()).map((d) => d.status))
       .toEqual(["succeeded"]);
     await page.reload();
-    const row = page.getByRole("row", { name: /session\.completed/ });
+    // The report's own row: its title links to the session.
+    const row = page.getByRole("row").filter({
+      has: page.locator(`a[href$="/sessions/${sessionId}"]`),
+    });
     await expect(row).toContainText("Webhook");
     await expect(row).toContainText("Delivered");
-    await expect(row).toContainText("1/12");
+    await expect(row).toContainText("1 of 12 tries");
     await expect(row).toContainText("HTTP 200");
-    await expect(
-      row.getByRole("link", { name: "session.completed" }),
-    ).toHaveAttribute("href", new RegExp(`/sessions/${sessionId}$`));
+    await expect(row.getByRole("link")).toHaveAttribute(
+      "href",
+      new RegExp(`/sessions/${sessionId}$`),
+    );
   });
 
   await test.step("a delivery that keeps failing ends as Failed, and Retry sends it again", async () => {
@@ -116,8 +129,11 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
 
     await page.reload();
     const failed = page.getByRole("row", { name: /Failed/ });
-    await expect(failed).toContainText("webhook returned HTTP 400");
-    await expect(failed).toContainText("3/12");
+    // In words; the raw "webhook returned HTTP 400" is the tooltip.
+    await expect(failed).toContainText(
+      "The endpoint answered with an error (HTTP 400).",
+    );
+    await expect(failed).toContainText("3 of 12 tries");
 
     hook.answer(200); // the receiver is fixed; now retry
     await act.click(failed.getByRole("button", { name: "Retry" }));
@@ -129,7 +145,11 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
       )
       .toBe(2);
     await page.reload();
-    await expect(page.getByRole("row", { name: /Delivered/ })).toHaveCount(2);
+    await expect(
+      page
+        .getByRole("row", { name: /Delivered/ })
+        .filter({ hasNotText: "Test event" }),
+    ).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
   });
 

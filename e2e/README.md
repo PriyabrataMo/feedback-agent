@@ -11,10 +11,11 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `sessions-filters.spec.ts` | The Sessions list: every filter, search, sort, Clear, Back and Forward, links with filters, and a regression test for a filter that waits on the API     |
 | `sessions-scale.spec.ts`   | The list at scale: 50 at a time, Load more and the total, oldest first, search and filters past the loaded rows, search keeping the filters              |
 | `hydration.spec.ts`        | Forms and choices rendered on the server stay disabled until the page is interactive: sign-in, settings, the landing form                                |
-| `session-detail.spec.ts`   | Replay, transcript click-to-seek, timeline, the ticket panel, empty states, another organisation's session                                               |
+| `session-detail.spec.ts`   | Replay, transcript click-to-seek, the console and network tabs, the ticket panel, empty states, another organisation's session                           |
 | `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
 | `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |
 | `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                              |
+| `ux.spec.ts`               | Theme on a first visit, ways in, the last organisation, breadcrumbs, search, titles and summaries, the player layout, dense rows and phone cards, more   |
 | `widget.spec.ts`           | The widget on a customer's page: record, upload, end, and the session appears in the dashboard with its replay, video, transcript and masked card number |
 | `waitlist.spec.ts`         | The landing page's waitlist form, against the API (skipped until `feat/waitlist-api` is merged)                                                          |
 

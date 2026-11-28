@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 import { addMember, call, createProject, rand } from "../support/api";
 import { act } from "../support/act";
-import { UX_FIXES } from "../support/env";
 import { expect, test } from "../support/fixtures";
 
 /** A card of the page, found by its heading (a section has no landmark name of its own). */
@@ -18,7 +17,12 @@ test.describe("settings", () => {
 
     await act.fill(page.getByLabel("Organisation name"), `${org.name}-renamed`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Organisation renamed")).toBeVisible();
+    // The toast, not the audit log's row for the same event (which reads the same once the log has refreshed).
+    await expect(
+      page.locator("[data-sonner-toast]").filter({
+        hasText: "Organisation renamed",
+      }),
+    ).toBeVisible();
     await expect(
       page.getByRole("button", {
         name: `Organisation: ${org.name}-renamed. Switch organisation`,
@@ -82,12 +86,8 @@ test.describe("API tokens", () => {
   test("create one, see it once, use it, revoke it", async ({ owner }) => {
     const { page } = owner;
     const name = `qa-ci-${rand()}`;
-    if (UX_FIXES) {
-      await page.goto(`${owner.dash}/settings`); // reached from Settings, as a person would
-      await act.click(page.getByRole("link", { name: "Manage tokens" }));
-    } else {
-      await page.goto(`${owner.dash}/settings/tokens`); // Settings does not link to it yet
-    }
+    await page.goto(`${owner.dash}/settings`); // reached from Settings, as a person would
+    await act.click(page.getByRole("link", { name: "Manage tokens" }));
     await expect(page).toHaveURL(`${owner.dash}/settings/tokens`);
     await expect(
       page.getByRole("heading", { level: 1, name: "API tokens" }),
