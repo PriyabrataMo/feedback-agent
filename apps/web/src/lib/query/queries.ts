@@ -1,5 +1,9 @@
 import type { QueryKey } from "@tanstack/react-query";
 import type {
+  ApiToken,
+  TokenScope,
+} from "@/app/dashboard/[orgId]/settings/tokens/actions";
+import type {
   Delivery,
   Destination,
   Providers,
@@ -97,6 +101,12 @@ export const Q = {
       `${org(o)}/audit`,
       STALE.list,
     ),
+  tokens: (o: string) =>
+    query<{ tokens: ApiToken[]; scopes: TokenScope[] }>(
+      ["org", o, "tokens"],
+      `${org(o)}/tokens`,
+      STALE.detail,
+    ),
   project: (o: string, p: string) =>
     query<Project>(["org", o, "project", p], project(o, p), STALE.meta),
   keys: (o: string, p: string) =>
@@ -138,11 +148,12 @@ export const pageQueries = {
     Q.integrations(o, p),
     Q.deliveries(o, p),
   ],
+  tokens: (o: string) => [Q.me(), Q.tokens(o)],
 };
 
 /** The page behind a dashboard link, for warming its data on hover or focus. Unknown links return nothing. */
 export function queriesForHref(href: string): Query<unknown>[] {
-  const [, dash, orgId, section, id] = href.split("?")[0]!.split("/");
+  const [, dash, orgId, section, id, sub] = href.split("?")[0]!.split("/");
   if (dash !== "dashboard" || !orgId) return [];
   switch (section) {
     case undefined:
@@ -152,7 +163,9 @@ export function queriesForHref(href: string): Query<unknown>[] {
     case "members":
       return pageQueries.members(orgId);
     case "settings":
-      return pageQueries.settings(orgId);
+      return sub === "tokens"
+        ? pageQueries.tokens(orgId)
+        : pageQueries.settings(orgId);
     case "projects":
       return id ? pageQueries.project(orgId, id) : [];
     default:
@@ -167,7 +180,7 @@ export function queriesForHref(href: string): Query<unknown>[] {
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
-  new RegExp(`^/orgs/${ID}/(projects|members|invites|audit)$`),
+  new RegExp(`^/orgs/${ID}/(projects|members|invites|audit|tokens)$`),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(
     `^/orgs/${ID}/projects/${ID}(/keys|/integrations|/integrations/deliveries)?$`,

@@ -68,6 +68,8 @@ class Settings:
     # Concurrent jobs per worker process, and whether the API process runs one (development only).
     worker_concurrency: int = 8
     delivery_worker_in_api: bool = True
+    # Requests per minute one API token may make (app/ratelimit.py).
+    api_token_rate_per_minute: int = 120
 
     @property
     def demo_login_enabled(self) -> bool:
@@ -122,6 +124,9 @@ class Settings:
             github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
             mongodb_min_pool=max(0, int(os.environ.get("MONGODB_MIN_POOL") or 10)),
             worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
+            api_token_rate_per_minute=max(
+                1, int(os.environ.get("API_TOKEN_RATE_PER_MINUTE") or 120)
+            ),
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"
             and not _is_production(environment),

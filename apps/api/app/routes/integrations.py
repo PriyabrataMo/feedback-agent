@@ -1,14 +1,39 @@
 """A project's integrations (Linear, GitHub, webhooks) and its delivery log. Logic: app/integrations/manage.py."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
+from .. import api_docs as docs
+from ..api_models import (
+    ConnectGithubBody,
+    ConnectLinearBody,
+    CreateWebhookBody,
+    Deliveries,
+    Delivery,
+    Destination,
+    IntegrationOptions,
+    Integrations,
+    OAuthStart,
+    TestResult,
+    UpdateIntegrationBody,
+    WebhookSecret,
+)
 from ..integrations import manage
 from ..state import ServicesDep
 from ..tenancy.errors import Invalid, NotFound, Unauthenticated
-from .dashboard import ActorDep, Admin, Body, Viewer, _no_store
+from .deps import (
+    ActorDep,
+    Body,
+    DeliveriesPage,
+    IdemDep,
+    IntegrationsLookup,
+    IntegrationsRead,
+    IntegrationsWrite,
+    SessionActorDep,
+    no_store,
+)
 
 
 def _http(request: Request) -> httpx.AsyncClient:
@@ -19,65 +44,199 @@ Http = Annotated[httpx.AsyncClient, Depends(_http)]
 
 router = APIRouter(
     prefix="/api/v1/orgs/{org_id}/projects/{project_id}/integrations",
-    dependencies=[Depends(_no_store)],
+    dependencies=[Depends(no_store)],
 )
-public = APIRouter(prefix="/api/v1/integrations", dependencies=[Depends(_no_store)])
+public = APIRouter(prefix="/api/v1/integrations", dependencies=[Depends(no_store)])
 
 
-@router.get("")
-async def overview(services: ServicesDep, access: Viewer, project_id: str) -> dict[str, Any]:
+@router.get(
+    "",
+    **docs.op(
+        "listIntegrations",
+        "List a project's integrations",
+        tag=docs.INTEGRATIONS,
+        ok=Integrations,
+        description="Also says which connection methods this server offers (`providers`). Secrets are "
+        "never returned: an integration shows who it is connected as.",
+    ),
+)
+async def overview(
+    services: ServicesDep, access: IntegrationsRead, project_id: str
+) -> dict[str, Any]:
     return await manage.overview(services, access, project_id)
 
 
-@router.get("/deliveries")
+@router.get(
+    "/deliveries",
+    **docs.op(
+        "listDeliveries",
+        "List the delivery log",
+        tag=docs.DELIVERIES,
+        ok=Deliveries,
+        description="What was sent to integrations, newest first. A `dead` delivery ran out of attempts "
+        "and can be retried.",
+    ),
+)
 async def deliveries(
-    request: Request, services: ServicesDep, access: Viewer, project_id: str
+    services: ServicesDep,
+    access: IntegrationsRead,
+    project_id: str,
+    page: DeliveriesPage,
+    status: Annotated[
+        Literal["pending", "running", "succeeded", "dead", "cancelled"] | None,
+        Query(description="Only deliveries in this state."),
+    ] = None,
+    destination: Annotated[str | None, Query(description="Only this integration's.")] = None,
+    session: Annotated[str | None, Query(description="Only this session's.")] = None,
 ) -> dict[str, Any]:
-    return await manage.deliveries(services, access, project_id, request.query_params)
+    filters = {"status": status, "destination": destination, "session": session}
+    return await manage.deliveries(
+        services, access, project_id, {k: v for k, v in filters.items() if v}, page
+    )
 
 
-@router.post("/deliveries/{delivery_id}/retry")
+@router.post(
+    "/deliveries/{delivery_id}/retry",
+    **docs.op(
+        "retryDelivery",
+        "Retry a delivery",
+        tag=docs.DELIVERIES,
+        ok=Delivery,
+        description="Queues a `dead` or `pending` delivery again, due now.",
+    ),
+)
 async def retry_delivery(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, delivery_id: str
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    delivery_id: str,
 ) -> dict[str, Any]:
     return await manage.retry_delivery(services, actor, access, project_id, delivery_id)
 
 
-@router.post("/{provider}/oauth")
+@router.post(
+    "/{provider}/oauth",
+    **docs.op(
+        "startIntegrationOAuth",
+        "Start connecting Linear or GitHub in a browser",
+        tag=docs.INTEGRATIONS,
+        ok=OAuthStart,
+        description="Returns a URL a person opens to authorise. The dashboard finishes the flow, so an "
+        "agent can only hand the URL over. For a fully automatic setup use an API key or token instead.",
+        mcp=False,
+    ),
+)
 async def start_oauth(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, provider: str
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    provider: str,
 ) -> dict[str, str]:
     if provider not in ("linear", "github"):
         raise NotFound()
     return await manage.start_oauth(services, actor, access, project_id, provider)
 
 
-@router.post("/linear/api-key", status_code=201)
+@router.post(
+    "/linear/api-key",
+    **docs.op(
+        "connectLinearApiKey",
+        "Connect Linear with an API key",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=Destination,
+        body=ConnectLinearBody,
+        description="The key is checked against Linear, then stored encrypted and never shown again. "
+        "Pick the team afterwards with `updateIntegration`.",
+    ),
+)
 async def linear_key(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, body: Body, http: Http
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    body: Body,
+    http: Http,
+    idem: IdemDep,
 ) -> dict[str, Any]:
-    return await manage.connect_linear_key(services, actor, access, project_id, body, http)
+    return await idem.run(
+        access, lambda: manage.connect_linear_key(services, actor, access, project_id, body, http)
+    )
 
 
-@router.post("/github/pat", status_code=201)
+@router.post(
+    "/github/pat",
+    **docs.op(
+        "connectGithubToken",
+        "Connect GitHub with a personal access token",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=Destination,
+        body=ConnectGithubBody,
+        description="The token is checked against GitHub, then stored encrypted and never shown again. "
+        "Pick the repository afterwards with `updateIntegration`.",
+    ),
+)
 async def github_pat(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, body: Body, http: Http
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    body: Body,
+    http: Http,
+    idem: IdemDep,
 ) -> dict[str, Any]:
-    return await manage.connect_github_pat(services, actor, access, project_id, body, http)
+    return await idem.run(
+        access, lambda: manage.connect_github_pat(services, actor, access, project_id, body, http)
+    )
 
 
-@router.post("/webhook", status_code=201)
+@router.post(
+    "/webhook",
+    **docs.op(
+        "createWebhook",
+        "Create a webhook integration",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=WebhookSecret,
+        body=CreateWebhookBody,
+        description="Showbug POSTs signed JSON events to `url`. The signing secret is in this answer "
+        "once; a replay of the same request omits it, so store it before moving on.",
+    ),
+)
 async def webhook(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, body: Body
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    body: Body,
+    idem: IdemDep,
 ) -> dict[str, Any]:
-    return await manage.create_webhook(services, actor, access, project_id, body)
+    return await idem.run(
+        access,
+        lambda: manage.create_webhook(services, actor, access, project_id, body),
+        redact=("secret",),
+    )
 
 
-@router.patch("/{destination_id}")
+@router.patch(
+    "/{destination_id}",
+    **docs.op(
+        "updateIntegration",
+        "Update an integration",
+        tag=docs.INTEGRATIONS,
+        ok=Destination,
+        body=UpdateIntegrationBody,
+        description="Send only what changes; which fields apply depends on the integration's `kind`. "
+        "Setting a Linear team or a GitHub repository activates an integration that was in `setup`.",
+    ),
+)
 async def update(
     services: ServicesDep,
     actor: ActorDep,
-    access: Admin,
+    access: IntegrationsWrite,
     project_id: str,
     destination_id: str,
     body: Body,
@@ -85,25 +244,47 @@ async def update(
     return await manage.update(services, actor, access, project_id, destination_id, body)
 
 
-@router.get("/{destination_id}/options")
+@router.get(
+    "/{destination_id}/options",
+    **docs.op(
+        "listIntegrationOptions",
+        "List what an integration can target",
+        tag=docs.INTEGRATIONS,
+        ok=IntegrationOptions,
+        description="Live from the provider: Linear teams, labels and projects (`?team=`), or GitHub "
+        "repositories and labels (`?repo=owner/name`).",
+    ),
+)
 async def options(
-    request: Request,
     services: ServicesDep,
-    access: Admin,
+    access: IntegrationsLookup,
     project_id: str,
     destination_id: str,
     http: Http,
+    team: Annotated[str | None, Query(description="Linear: the team whose labels to list.")] = None,
+    repo: Annotated[
+        str | None, Query(description="GitHub: `owner/name`, to list its labels.")
+    ] = None,
 ) -> dict[str, Any]:
-    return await manage.options(
-        services, access, project_id, destination_id, request.query_params, http
-    )
+    picked = {k: v for k, v in (("team", team), ("repo", repo)) if v}
+    return await manage.options(services, access, project_id, destination_id, picked, http)
 
 
-@router.post("/{destination_id}/test")
+@router.post(
+    "/{destination_id}/test",
+    **docs.op(
+        "testIntegration",
+        "Test an integration",
+        tag=docs.INTEGRATIONS,
+        ok=TestResult,
+        description="A webhook gets a signed `ping`; Linear and GitHub are checked for reachability "
+        "with the stored credentials. A failure is reported in the answer, not as an HTTP error.",
+    ),
+)
 async def test(
     services: ServicesDep,
     actor: ActorDep,
-    access: Admin,
+    access: IntegrationsWrite,
     project_id: str,
     destination_id: str,
     http: Http,
@@ -111,18 +292,44 @@ async def test(
     return await manage.test(services, actor, access, project_id, destination_id, http)
 
 
-@router.post("/{destination_id}/rotate-secret")
+@router.post(
+    "/{destination_id}/rotate-secret",
+    **docs.op(
+        "rotateWebhookSecret",
+        "Rotate a webhook's signing secret",
+        tag=docs.INTEGRATIONS,
+        ok=WebhookSecret,
+        destructive=True,
+        description="Returns the new secret once. The old one keeps signing (a second `v1=` value) for "
+        "24 hours, then stops: update your receiver within that time.",
+    ),
+)
 async def rotate(
-    services: ServicesDep, actor: ActorDep, access: Admin, project_id: str, destination_id: str
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    destination_id: str,
 ) -> dict[str, Any]:
     return await manage.rotate_secret(services, actor, access, project_id, destination_id)
 
 
-@router.delete("/{destination_id}", status_code=204)
+@router.delete(
+    "/{destination_id}",
+    **docs.op(
+        "removeIntegration",
+        "Remove an integration",
+        tag=docs.INTEGRATIONS,
+        status=204,
+        destructive=True,
+        description="Deletes the integration and its stored credentials and cancels its pending "
+        "deliveries. Reports stop reaching that destination.",
+    ),
+)
 async def remove(
     services: ServicesDep,
     actor: ActorDep,
-    access: Admin,
+    access: IntegrationsWrite,
     project_id: str,
     destination_id: str,
     http: Http,
@@ -131,15 +338,15 @@ async def remove(
     return Response(status_code=204)
 
 
-@public.post("/oauth/complete")
+@public.post("/oauth/complete", include_in_schema=False)
 async def complete(
-    services: ServicesDep, actor: ActorDep, body: Body, http: Http
+    services: ServicesDep, actor: SessionActorDep, body: Body, http: Http
 ) -> dict[str, str]:
     """The dashboard's callback page forwards the provider's redirect here, with the user's session."""
     return await manage.complete_oauth(services, actor, body, http)
 
 
-@public.post("/github/webhook", status_code=204)
+@public.post("/github/webhook", status_code=204, include_in_schema=False)
 async def github_webhook(request: Request, services: ServicesDep) -> Response:
     body = await request.body()
     if len(body) > 1_000_000:

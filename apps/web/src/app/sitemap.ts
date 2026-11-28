@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { DOC_PAGES } from "@/app/docs/_lib/pages";
 import { SITE_UPDATED, SITE_URL } from "@/lib/site";
 
 // Only public, indexable pages. /demo is local only and /dashboard needs a sign-in.
@@ -16,5 +17,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly",
       priority: 0.6,
     },
+    // Every other docs page, from the same list that drives the docs nav.
+    ...DOC_PAGES.filter(({ href }) => href !== "/docs").map(({ href }) => ({
+      url: `${SITE_URL}${href}`,
+      lastModified: new Date(SITE_UPDATED),
+      changeFrequency: "monthly" as const,
+      priority: 0.5,
+    })),
   ];
 }

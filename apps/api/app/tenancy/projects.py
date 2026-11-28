@@ -7,6 +7,7 @@ and is only useful from an allowed origin. Revoking a key stops it at once; a pr
 a key can be rotated without downtime.
 """
 
+from collections.abc import Callable
 from typing import Any, Final
 
 from ..db import DuplicateKey, Tx
@@ -17,7 +18,7 @@ from .dashboard_auth import Actor, OrgAccess
 from .errors import Conflict, Invalid, NotFound
 from .ids import is_id, new_id, slugify, with_suffix
 from .limits import check_limits_patch, effective_limits
-from .origins import check_allowed_origins
+from .origins import check_allowed_origins, normalize_origin
 from .scope import ProjectScope
 
 MAX_PROJECTS: Final = 50
@@ -117,6 +118,7 @@ async def create_project(
                 tx,
                 scope,
                 actor_id=actor.user_id,
+                via=actor.via,
                 action="project.created",
                 at=now,
                 meta={"name": title},
@@ -190,6 +192,7 @@ async def update_project(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="project.updated",
             at=now,
             meta={"fields": sorted(patch)},
@@ -200,6 +203,90 @@ async def update_project(
     if updated is None:
         raise NotFound()
     return {**project_view(updated), "keys": await _keys(services, scope)}
+
+
+# --- allowed origins --------------------------------------------------------------------------------
+
+
+async def list_origins(services: Services, access: OrgAccess, project_id: object) -> list[str]:
+    row = await _project(services, access, project_id)
+    return list(row.get("allowed_origins") or [])
+
+
+async def _edit_origins(
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    project_id: object,
+    change: Callable[[list[str]], list[str]],
+    meta: dict[str, str],
+) -> list[str]:
+    """
+    Change the list inside one transaction, so two callers adding different origins at once both land:
+    the second is re-run on top of the first. (`PATCH allowedOrigins` replaces the whole list instead.)
+    `change` must be pure: the transaction may run it more than once.
+    """
+    scope = _scope(access, await _project(services, access, project_id))
+    now = services.clock.now()
+
+    async def body(tx: Tx) -> list[str]:
+        projects = tx.org(access.scope).coll("projects")
+        row = await projects.find_one({"_id": project_id})
+        if row is None:
+            raise NotFound()
+        current = list(row.get("allowed_origins") or [])
+        updated = change(current)
+        if updated == current:
+            return current
+        await projects.update_one(
+            {"_id": project_id}, {"$set": {"allowed_origins": updated, "updated_at": now}}
+        )
+        await audit.record(
+            tx,
+            scope,
+            actor_id=actor.user_id,
+            via=actor.via,
+            action="project.updated",
+            at=now,
+            meta={"fields": ["allowedOrigins"], **meta},
+        )
+        return updated
+
+    return await services.mongo.transaction(body)
+
+
+async def add_origin(
+    services: Services, actor: Actor, access: OrgAccess, project_id: object, origin: object
+) -> list[str]:
+    """Adding an origin the project already has changes nothing."""
+    normal = normalize_origin(origin)
+    if normal is None:
+        raise Invalid("invalid_origins")
+    return await _edit_origins(
+        services,
+        actor,
+        access,
+        project_id,
+        lambda current: check_allowed_origins([*current, normal]),
+        {"added": normal},
+    )
+
+
+async def remove_origin(
+    services: Services, actor: Actor, access: OrgAccess, project_id: object, origin: object
+) -> list[str]:
+    """Removing one the project does not have changes nothing. Pages on that origin stop being accepted."""
+    normal = normalize_origin(origin)
+    if normal is None:
+        raise Invalid("invalid_origins")
+    return await _edit_origins(
+        services,
+        actor,
+        access,
+        project_id,
+        lambda current: [item for item in current if item != normal],
+        {"removed": normal},
+    )
 
 
 # --- keys -------------------------------------------------------------------------------------------
@@ -238,6 +325,7 @@ async def create_key(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="key.created",
             at=now,
             target={"key_id": key["_id"]},
@@ -269,6 +357,7 @@ async def revoke_key(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="key.revoked",
             at=now,
             target={"key_id": key_id},
