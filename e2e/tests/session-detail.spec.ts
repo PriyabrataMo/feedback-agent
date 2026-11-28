@@ -1,0 +1,309 @@
+import fs from "node:fs";
+import type { Page } from "@playwright/test";
+import { call, createOrg, createProject, record, signIn } from "../support/api";
+import { act } from "../support/act";
+import type { TestDb } from "../support/db";
+import { CLIP, UX_FIXES } from "../support/env";
+import { expect, test, type Owner } from "../support/fixtures";
+import { replay } from "../support/rrweb";
+
+const ORIGIN = "https://shop.test";
+const SUMMARY = "Pay button fails with a server error";
+
+/** A session with everything the page shows: replay, video, a three-line transcript and a timeline. */
+async function richSession(owner: Owner, db: TestDb) {
+  const project = await createProject(owner.user.token, owner.org.id, "Shop", [
+    ORIGIN,
+  ]);
+  const t0 = Date.now();
+  const id = await record(project, {
+    url: `${ORIGIN}/checkout`,
+    userId: "dana",
+    events: replay(t0),
+    media: fs.readFileSync(CLIP),
+    transcript: [
+      { role: "agent", text: "What problem are you running into?", at: 300 },
+      {
+        role: "user",
+        text: "The pay button fails with a server error",
+        at: 1200,
+      },
+      { role: "agent", text: "Thanks, I have what I need", at: 2400 },
+    ],
+    context: {
+      consoleLogs: [
+        { level: "warn", message: "Deprecated API used", at: t0 + 1800 },
+      ],
+    },
+  });
+  await db.adjust(id, { summary: SUMMARY });
+  return id;
+}
+
+/** A card of the page, found by its heading (a section has no landmark name of its own). */
+const section = (page: Page, title: string) =>
+  page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+
+const player = (page: Page) => ({
+  position: page.getByRole("slider", { name: "Replay position" }),
+  video: page.locator("video"),
+  frame: page.frameLocator('iframe[title="Replay of the user\'s page"]'),
+});
+
+test.describe("session detail", () => {
+  test("shows who reported what, and the ticket's state @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    const { page } = owner;
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: SUMMARY }),
+    ).toBeVisible();
+    await expect(page.locator("h1 + p")).toHaveText(`${ORIGIN}/checkout`); // the page it was recorded on
+    await expect(
+      page.getByText("Ended", { exact: true }).first(),
+    ).toBeVisible();
+
+    const details = section(page, "Details");
+    await expect(details).toContainText("dana");
+    await expect(details.locator("code")).toHaveText(id);
+
+    if (UX_FIXES) {
+      // What was stored is in the collapsed block of raw data, for whoever debugs a recording.
+      await page.getByText("Raw page context and model usage").click();
+      await expect(
+        page.getByText("Stored: 1 video chunks, 1 replay segments"),
+      ).toBeVisible();
+
+      // No tracker is connected, and the panel points the way to connect one.
+      const ticket = section(page, "Ticket");
+      await expect(ticket).toContainText("No tracker");
+      await expect(ticket).toContainText(
+        "No issue tracker is connected to this project.",
+      );
+      const { projectId } = await call(`/orgs/${owner.org.id}/sessions/${id}`, {
+        token: owner.user.token,
+      });
+      const connect = ticket.getByRole("link", { name: "Connect a tracker" });
+      await expect(connect).toHaveAttribute(
+        "href",
+        `${owner.dash}/projects/${projectId}/integrations`,
+      );
+      await connect.click();
+      await expect(page).toHaveURL(
+        `${owner.dash}/projects/${projectId}/integrations`,
+      );
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Integrations" }),
+      ).toBeVisible();
+    } else {
+      // What the page shows until the UX fixes: what was stored is a row of Details, and the ticket panel says
+      // there is no tracker without pointing to the integrations page.
+      await expect(details).toContainText("1 video chunks, 1 replay segments");
+      const ticket = section(page, "Ticket");
+      await expect(ticket).toContainText("No tracker");
+      await expect(ticket).toContainText(
+        "No issue tracker is connected, so no ticket was created.",
+      );
+    }
+  });
+
+  test("a ticket that failed shows why, and can be queued again @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    await db.adjust(id, { ticketFailed: "Linear answered 401: bad API key" });
+    const { page } = owner;
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    const ticket = section(page, "Ticket");
+    await expect(ticket).toContainText("Failed");
+    await expect(ticket).toContainText("Linear answered 401: bad API key");
+    await expect(
+      ticket.getByRole("link", { name: "Connect a tracker" }),
+    ).toHaveCount(0);
+    await act.click(ticket.getByRole("button", { name: "Retry ticket" }));
+    await expect(page.getByText("Ticket queued")).toBeVisible();
+  });
+
+  test("replays the page the reporter saw, and plays it @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    const { page } = owner;
+    const { position, frame } = player(page);
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    await expect(
+      frame.getByRole("heading", { name: "Checkout" }),
+    ).toBeVisible();
+    await expect(frame.getByRole("button", { name: "Pay now" })).toBeVisible();
+    await expect(position).toHaveAttribute("aria-valuetext", "0:00 of 0:03");
+
+    const controls = page.getByRole("group", { name: "Replay controls" });
+    await act.click(controls.getByRole("button", { name: "Play replay" }));
+    await expect(
+      controls.getByRole("button", { name: "Pause replay" }),
+    ).toBeVisible();
+    await controls.getByRole("button", { name: "Pause replay" }).click();
+    await expect(
+      controls.getByRole("button", { name: "Play replay" }),
+    ).toBeVisible();
+
+    const speeds = page.getByRole("group", { name: "Playback speed" });
+    await speeds.getByRole("button", { name: "2×" }).click();
+    await expect(speeds.getByRole("button", { name: "2×" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(speeds.getByRole("button", { name: "1×" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    await position.fill("2000");
+    await expect(position).toHaveAttribute("aria-valuetext", "0:02 of 0:03");
+  });
+
+  test("a transcript line jumps the replay and the recording to that moment @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    const { page } = owner;
+    const { position, video } = player(page);
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    const transcript = page.getByRole("list", { name: "Transcript" });
+    await expect(transcript.getByRole("listitem")).toHaveCount(3);
+    await expect(position).toHaveValue("0");
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(1);
+
+    await act.click(
+      transcript.getByRole("button", {
+        name: /^Agent at 0:02: Thanks, I have what I need/,
+      }),
+    );
+    // The replay plays on from there, so the position only ever moves forward from the line's time.
+    await expect
+      .poll(async () => Number(await position.inputValue()))
+      .toBeGreaterThanOrEqual(2400);
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThanOrEqual(2.3);
+  });
+
+  test("the timeline lists what the page did, and an entry jumps to it @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    const { page } = owner;
+    const { position, video } = player(page);
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    const timeline = page.getByRole("list", { name: "Session timeline" });
+    await expect(timeline.getByRole("listitem")).toHaveCount(4);
+    await expect(
+      timeline.getByRole("button", {
+        name: /^Navigation at 0:01: https:\/\/shop\.test\/checkout/,
+      }),
+    ).toBeVisible();
+    await expect(
+      timeline.getByRole("button", {
+        name: /^Console error at 0:01: Deprecated API used/,
+      }),
+    ).toBeVisible();
+    const failed = timeline.getByRole("button", {
+      name: /^Failed request at 0:02: POST https:\/\/shop\.test\/api\/pay/,
+    });
+    await expect(failed).toContainText("Status 500");
+
+    const error = timeline.getByRole("button", {
+      name: /^Console error at 0:02: TypeError: total is undefined/,
+    });
+    await act.click(error);
+    await expect(position).toHaveAttribute("aria-valuetext", "0:02 of 0:03"); // jumps without playing
+    await expect(error).toHaveAttribute("aria-current", "true");
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeCloseTo(2, 0);
+  });
+
+  test("a session without a replay, a recording or a transcript says so @local", async ({
+    owner,
+  }) => {
+    const project = await createProject(
+      owner.user.token,
+      owner.org.id,
+      "Bare",
+      [ORIGIN],
+    );
+    const id = await record(project);
+    const { page } = owner;
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Recorded session" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/No replay was recorded for this session/),
+    ).toBeVisible();
+    await expect(
+      page.getByText("No screen recording was uploaded for this session."),
+    ).toBeVisible();
+    await expect(page.getByText("No transcript captured.")).toBeVisible();
+    await expect(
+      page.getByText(
+        "No navigations, console output or network requests were captured.",
+      ),
+    ).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(0);
+  });
+
+  test("a session still recording says so @local", async ({ owner }) => {
+    const project = await createProject(
+      owner.user.token,
+      owner.org.id,
+      "Live",
+      [ORIGIN],
+    );
+    const id = await record(project, { open: true });
+    const { page } = owner;
+    await page.goto(`${owner.dash}/sessions/${id}`);
+
+    await expect(
+      page.getByText("Recording", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(page.getByText("Still recording")).toBeVisible();
+    await expect(
+      page.getByText("A ticket is drafted when the recording ends."),
+    ).toBeVisible();
+  });
+
+  test("another organisation's session is not found @local", async ({
+    owner,
+    db,
+    as,
+  }) => {
+    const id = await richSession(owner, db);
+    const outsider = await signIn("outsider");
+    const theirs = await createOrg(outsider.token, "outsider-org");
+    const page = await as(outsider);
+
+    await page.goto(`/dashboard/${theirs.id}/sessions/${id}`); // their own org, someone else's session
+    await expect(
+      page.getByText(/Not found|no longer exists/i).first(),
+    ).toBeVisible();
+    await expect(page.getByText(SUMMARY)).toBeHidden();
+  });
+});

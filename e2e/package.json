@@ -1,0 +1,18 @@
+{
+  "name": "e2e",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "browsers": "playwright install --with-deps chromium",
+    "typecheck": "tsc --noEmit",
+    "mongo:down": "bash scripts/mongo.sh down"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^20",
+    "mongodb": "^7.9.1",
+    "typescript": "^5"
+  }
+}

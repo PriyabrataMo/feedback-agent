@@ -10,6 +10,7 @@ WORKDIR /repo
 # Every workspace's package.json must be here, or `bun install --frozen-lockfile` refuses the lockfile.
 COPY package.json bun.lock ./
 COPY apps/web/package.json apps/web/
+COPY e2e/package.json e2e/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/react/package.json packages/react/
 COPY packages/cli/package.json packages/cli/
