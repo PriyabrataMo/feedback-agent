@@ -605,6 +605,26 @@ async def tickets_of(services: Services, access: OrgAccess, session: Any) -> lis
     ]
 
 
+async def tickets_on_the_way(services: Services, access: OrgAccess, session: Any) -> int:
+    """
+    How many trackers this session is still being sent to (queued, retrying or being sent). The session's ticket
+    status turns `created` at the first issue, so the page keeps looking while this is not zero.
+    """
+    return await (
+        services.mongo.project(ProjectScope(access.scope.org_id, session.project_id))
+        .coll("deliveries")
+        .count(
+            {
+                "session_id": session.id,
+                "event": "session.completed",
+                "kind": {"$in": list(TRACKERS)},
+                "status": {"$in": ["pending", "running"]},
+            },
+            limit=MAX_PER_PROJECT,
+        )
+    )
+
+
 async def retry_session(services: Services, access: OrgAccess, session: Any) -> int:
     """
     The session page's "send ticket": every dead delivery of the session is due again, and each active or paused

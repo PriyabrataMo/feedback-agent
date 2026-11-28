@@ -38,5 +38,12 @@ export function provider(kind: "linear" | "github") {
         body: JSON.stringify({ credential, status, times }),
       });
     },
+    /** Issue creations wait, unanswered, until `hold(false)`: what is sent meanwhile is still on its way. */
+    async hold(hold: boolean) {
+      await fetch(`${base(kind)}/__hold`, {
+        method: "POST",
+        body: JSON.stringify({ credential, hold }),
+      });
+    },
   };
 }

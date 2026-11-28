@@ -3,6 +3,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
+import { fresh } from "@/lib/stale-build";
 import { getQueryClient } from "./client";
 
 /** What a server action answers (app/actions.ts). */
@@ -44,7 +45,7 @@ export function change<T>({
     (() => void) | undefined
   >(client, {
     mutationKey: [name],
-    mutationFn: work,
+    mutationFn: fresh(work),
     onMutate: async () => {
       await Promise.all(
         invalidate.map((queryKey) => client.cancelQueries({ queryKey })),

@@ -298,20 +298,30 @@ test("a session lists every issue it made, and one that ended before anything wa
   await test.step("the earlier session is sent to both, once, however often it is asked", async () => {
     await page.goto(`${owner.dash}/sessions/${early}`);
     await page.getByRole("tab", { name: "Details" }).click();
-    await act.click(
-      page.getByRole("button", { name: "Send to connected trackers" }),
-    );
-    await expect(page.getByText(/Queued for 2 destinations/)).toBeVisible();
-    await expect.poll(async () => (await linear.issues()).length).toBe(1);
+    // GitHub answers only once the page has shown Linear's issue: the first tracker is done, the second is not.
+    await github.hold(true);
+    try {
+      await act.click(
+        page.getByRole("button", { name: "Send to connected trackers" }),
+      );
+      await expect(page.getByText(/Queued for 2 destinations/)).toBeVisible();
+      await expect.poll(async () => (await linear.issues()).length).toBe(1);
+      expect((await linear.issues())[0].target).toBe("team-ops");
+      await expect(
+        page.getByRole("link", { name: /Open Linear issue OPS-1/ }).first(),
+      ).toBeVisible();
+      expect(await github.issues()).toHaveLength(0);
+    } finally {
+      await github.hold(false);
+    }
     await expect.poll(async () => (await github.issues()).length).toBe(1);
-    expect((await linear.issues())[0].target).toBe("team-ops");
 
-    // Both issues are linked, not only the last one.
-    await expect(
-      page.getByRole("link", { name: /Open Linear issue OPS-1/ }).first(),
-    ).toBeVisible();
+    // The page keeps looking while a tracker is still on its way, so the second issue appears without a reload.
     await expect(
       page.getByRole("link", { name: /Open GitHub issue .*#1/ }).first(),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("link", { name: /Open Linear issue OPS-1/ }).first(),
     ).toBeVisible();
     await page.reload();
     await page.getByRole("tab", { name: "Details" }).click();

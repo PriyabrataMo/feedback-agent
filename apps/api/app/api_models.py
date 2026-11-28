@@ -401,6 +401,11 @@ class SessionDetail(Session):
     tickets: list[SessionTicket] = Field(
         description="The issues this session made, one for each tracker that created one."
     )
+    ticketsPending: int = Field(
+        description="Trackers this session is still on its way to (queued, retrying or being sent). "
+        "`ticketStatus` is `created` from the first issue on, so look again while this is not zero.",
+        examples=[0],
+    )
 
 
 class Sessions(Model):

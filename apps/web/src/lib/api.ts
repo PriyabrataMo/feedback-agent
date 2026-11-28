@@ -56,4 +56,6 @@ export type SessionDetail = Session & {
     externalId: string | null;
     url: string | null;
   }[];
+  /** Trackers it is still on its way to: `ticketStatus` is `created` from the first issue on. */
+  ticketsPending?: number;
 };

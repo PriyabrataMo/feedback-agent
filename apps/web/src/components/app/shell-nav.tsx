@@ -38,6 +38,7 @@ import type { OrgSummary, User } from "@/lib/platform";
 import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
 import { useOrg, useProjects } from "@/lib/query/hooks";
 import { parseFilter } from "@/lib/sessions-filter";
+import { fresh } from "@/lib/stale-build";
 
 type ProjectLink = { id: string; name: string };
 
@@ -480,7 +481,7 @@ export function UserMenu({ user }: { user: User }) {
         <DropdownMenuItem
           onClick={() => {
             clearQueries();
-            void signOut();
+            void fresh(signOut)();
           }}
         >
           <LogOut aria-hidden="true" />

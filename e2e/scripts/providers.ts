@@ -6,6 +6,7 @@
  *   a Linear key `lin_api_<name>` is the workspace `<name>`; a GitHub token `github_pat_<name>` is the user `<name>`.
  *   Anything containing `revoked` is refused with 401.
  *   POST /__fail      {credential, status, times}  answer the next `times` issue creations with `status` (and `Retry-After: 1`)
+ *   POST /__hold      {credential, hold}           while `hold` is true, issue creations wait (unanswered) until it is false
  *   GET  /__issues?credential=...                  the issues created with that credential
  */
 import http from "node:http";
@@ -23,6 +24,10 @@ type Issue = {
 };
 const issues = new Map<string, Issue[]>();
 const failing = new Map<string, { status: number; times: number }>();
+const holds = new Map<string, { until: Promise<void>; release: () => void }>();
+
+/** Resolves once no hold is set for this credential. */
+const held = (credential: string) => holds.get(credential)?.until;
 
 const read = (request: http.IncomingMessage) =>
   new Promise<string>((resolve) => {
@@ -66,6 +71,17 @@ async function control(
   if (url.pathname === "/__fail" && request.method === "POST") {
     const { credential, status, times } = JSON.parse(await read(request));
     failing.set(credential, { status, times });
+    return (send(response, 204, undefined), true);
+  }
+  if (url.pathname === "/__hold" && request.method === "POST") {
+    const { credential, hold } = JSON.parse(await read(request));
+    holds.get(credential)?.release();
+    holds.delete(credential);
+    if (hold) {
+      let release = () => {};
+      const until = new Promise<void>((resolve) => (release = resolve));
+      holds.set(credential, { until, release });
+    }
     return (send(response, 204, undefined), true);
   }
   if (url.pathname === "/__issues") {
@@ -126,6 +142,7 @@ async function linear(
   if (query.includes("teams("))
     return send(response, 200, { data: { teams: { nodes: TEAMS } } });
   if (query.includes("issueCreate")) {
+    await held(credential);
     if (failure(credential, response)) return;
     const input = variables.input;
     let issue = mine.find((i) => i.id === input.id);
@@ -210,6 +227,7 @@ async function github(
           html_url: `https://github.test/${repo[1]}/issues/${i.key}`,
         })),
     );
+  await held(credential);
   if (failure(credential, response)) return;
   const input = JSON.parse(await read(request));
   const number = mine.length + 1;
