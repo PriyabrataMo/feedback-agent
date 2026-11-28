@@ -1,0 +1,194 @@
+import { DocPage } from "../_components/doc-page";
+import { A, C, Ol, Section, Ul } from "../_components/prose";
+import { docMetadata } from "../_lib/pages";
+
+export const metadata = docMetadata("/docs/troubleshooting");
+
+const TOC = [
+  ["no-button", "The button does not appear"],
+  ["cors", "CORS errors"],
+  ["messages", "Messages in the widget"],
+  ["mic", "Microphone and tab sharing"],
+  ["incomplete", "A session is incomplete"],
+] as const;
+
+function Problem({
+  title,
+  children,
+}: {
+  title: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2 rounded-md border border-border p-4">
+      <h3 className="font-semibold">{title}</h3>
+      <div className="space-y-2 text-[15px] leading-7">{children}</div>
+    </div>
+  );
+}
+
+export default function TroubleshootingPage() {
+  return (
+    <DocPage href="/docs/troubleshooting" toc={TOC}>
+      <p>
+        Start with the browser console (F12, then Console). The widget’s own
+        messages begin with <C>[showbug]</C>.
+      </p>
+
+      <Section id="no-button" title="The button does not appear">
+        <Problem
+          title={<>Console: “[showbug] missing data-key on the script tag”</>}
+        >
+          <p>
+            The script tag has no <C>data-key</C>. Copy the snippet again from
+            the project page.
+          </p>
+        </Problem>
+        <Problem
+          title={
+            <>
+              Console: “[showbug] The report button is hidden: recording needs
+              HTTPS…”
+            </>
+          }
+        >
+          <p>
+            The page cannot record a report, so the button is hidden on purpose.
+            The page must be served over HTTPS (or <C>localhost</C>), in a
+            desktop browser that can share a tab. Phones and tablets are not
+            supported.
+          </p>
+        </Problem>
+        <Problem title="No message at all">
+          <Ul>
+            <li>
+              Check the Network tab for <C>loader.js</C>. If it is blocked, your
+              Content Security Policy needs the <C>script-src</C> entry from{" "}
+              <A href="/docs/install#csp">Install</A>, or a browser extension
+              (such as an ad blocker) is blocking it.
+            </li>
+            <li>Check that the snippet is on this page, not only on others.</li>
+          </Ul>
+        </Problem>
+      </Section>
+
+      <Section id="cors" title="CORS errors">
+        <Problem
+          title={
+            <>
+              Console: “blocked by CORS policy: No ‘Access-Control-Allow-Origin’
+              header” on <C>/api/v1/sessions</C>
+            </>
+          }
+        >
+          <p>
+            The server refused the request and, on purpose, did not say why to
+            the page. The usual causes:
+          </p>
+          <Ol>
+            <li>
+              The page’s origin is not in the project’s allowed origins. Compare
+              the exact scheme, host and port, including <C>www</C> and the dev
+              port, with <C>location.origin</C> in the console.
+            </li>
+            <li>The key is wrong, revoked, or from another project.</li>
+            <li>
+              <C>data-api</C> does not match the value on the project page.
+            </li>
+          </Ol>
+          <p>Changes to origins and keys take up to 30 seconds to apply.</p>
+        </Problem>
+        <Problem title="CORS or CSP errors on an amazonaws.com address">
+          <p>
+            The recording upload was blocked. Add the storage host to{" "}
+            <C>connect-src</C> in your Content Security Policy (see{" "}
+            <A href="/docs/install#csp">Install</A>).
+          </p>
+        </Problem>
+        <Problem
+          title={
+            <>“Failed to fetch dynamically imported module … session.js”</>
+          }
+        >
+          <p>
+            The recorder could not load. Allow the loader’s origin in{" "}
+            <C>script-src</C>.
+          </p>
+        </Problem>
+      </Section>
+
+      <Section id="messages" title="Messages in the widget">
+        <Problem title="“Reporting is turned off on this site right now.”">
+          <p>
+            The key was revoked or the project is paused. Resume the project or
+            use an active key. See{" "}
+            <A href="/docs/api-keys">API keys and security</A>.
+          </p>
+        </Problem>
+        <Problem title="“Too many reports right now. Try again in a few minutes.”">
+          <p>
+            The project reached its hourly or monthly limit. An admin can raise
+            it on the project page. See <A href="/docs/limits">Limits</A>.
+          </p>
+        </Problem>
+        <Problem title="“Something went wrong. Please try again.”">
+          <p>
+            Usually an origin, CSP or network problem: check the console as in{" "}
+            <A href="#cors">CORS errors</A>. It also appears if the voice
+            service is briefly unavailable.
+          </p>
+        </Problem>
+      </Section>
+
+      <Section id="mic" title="Microphone and tab sharing">
+        <Problem title="“We need this tab and your microphone to record the report.”">
+          <p>The user declined the tab-sharing or the microphone prompt.</p>
+          <Ul>
+            <li>
+              Click Start again and allow both. If the microphone was blocked
+              earlier, Chrome will not ask again: click the icon to the left of
+              the address, set <strong>Microphone</strong> to Allow, and reload.
+            </li>
+            <li>
+              On macOS, also allow the browser under System Settings → Privacy
+              &amp; Security → Microphone.
+            </li>
+          </Ul>
+        </Problem>
+        <Problem title="“Share this browser tab, not a window or your whole screen.”">
+          <p>
+            In the share dialog, pick the current tab. Windows and whole screens
+            are refused because page masking cannot cover them.
+          </p>
+        </Problem>
+        <Problem title="The prompts never appear">
+          <p>
+            Your site’s <C>Permissions-Policy</C> header may deny{" "}
+            <C>microphone</C> or <C>display-capture</C>. If the widget runs
+            inside an iframe, the iframe needs{" "}
+            <C>allow=&quot;microphone; display-capture&quot;</C>.
+          </p>
+        </Problem>
+      </Section>
+
+      <Section id="incomplete" title="A session is incomplete">
+        <Ul>
+          <li>
+            <strong>It ended early.</strong> Clicking the browser’s “Stop
+            sharing”, a full page load, or reaching the time limit ends the
+            report. What was recorded until then is kept.
+          </li>
+          <li>
+            <strong>“Part of the recording could not be uploaded.”</strong> The
+            connection dropped during the report. The rest of the session is
+            still saved.
+          </li>
+          <li>
+            <strong>No ticket.</strong> Check the ticket status on the session’s
+            page; see <A href="/docs/sessions#ticket-status">Ticket status</A>.
+          </li>
+        </Ul>
+      </Section>
+    </DocPage>
+  );
+}

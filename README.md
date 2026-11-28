@@ -1,44 +1,49 @@
 # Showbug
 
-An SDK/JS snippet any SaaS can embed. Adds a "Showbug" button; a voice AI agent talks to the user while screen + mic are captured, the recording goes to S3, and a dev-ready ticket is created in the company's tracker.
+A "Report a problem" widget for web apps. A user shares the tab and talks to a voice agent; the team gets the
+recording, a page replay, console and network diagnostics, the transcript, and a ticket with steps to reproduce.
+Domain: showbugai.com. The repo and folder are still named `feedback-agent`.
 
-**Status:** slice 1 built (widget, capture, realtime agent adapter, chunked upload, session record, basic dashboard). Backend is Python FastAPI (`apps/api`); Next.js is only the dashboard/demo. Worker/tickets, Postgres and S3 not built yet. Product renamed from "Feedback Agent" to **Showbug** on 2026-10-25 (domain showbugai.com; npm scope `@showbug/sdk`; the SDK global is now `window.Showbug`). The GitHub repo and local folder are still named `feedback-agent`. (Last updated 2026-10-25)
+The customer-facing docs are the in-app docs site at `/docs` (`apps/web/src/app/docs/`). Keep the repo docs
+below consistent with it.
 
-## Run it
-```
-bun install
-bun run build:sdk            # bundles packages/sdk -> apps/web/public/sdk/{loader,session}.js
-cd apps/api && uv sync && cp .env.example .env   # add OPENAI_API_KEY to .env (optional)
-bun run dev:api              # FastAPI on http://localhost:8000  (docs at /docs)
-bun run dev                  # Next.js dashboard + demo on http://localhost:3000
-bun run test:api             # pytest acceptance suite for the SDK contract
-```
-- `/demo` is a fake customer app with the SDK embedded (`data-api` points it at the API). `/dashboard` lists sessions.
-- Without `OPENAI_API_KEY` in `apps/api/.env` the agent is a mock (greets via speech synthesis; click Done to end). With a key it uses OpenAI Realtime (`REALTIME_MODEL`, `REALTIME_VOICE` optional).
-- Dev data lives in `apps/api/.data/` (gitignored): `sessions.db` (sqlite) and `objects/`.
-- Naming: prose brand is "Showbug"; identifiers/slugs are `showbug` (workspace `showbug`, package `@showbug/sdk`, Python project `showbug-api`, logger `showbug_api`, S3 key prefix example `showbug`). No env var names embed the old name, so none changed. The wire contract (routes, `X-Feedback-*` webhook headers) is unchanged.
-- Dev project: public key `pk_dev_demo`, allowed origins `http://localhost:3000` and `127.0.0.1:3000` (`apps/api/app/projects.py`).
-- The SDK talks to the API origin set by `data-api` on the loader script tag (defaults to the script's own origin).
-- Next.js here is v16 with Cache Components; read `apps/web/node_modules/next/dist/docs/` before changing routing/caching.
+## Layout
 
-## Code quality
+| Path | What |
+|---|---|
+| `apps/api` | FastAPI: SDK endpoints, dashboard API, ticket worker. MongoDB for tenants, S3 for recordings. |
+| `apps/web` | Next.js 16 (Cache Components): landing, dashboard, `/docs`, `/demo`. |
+| `packages/sdk` | The widget: `loader.js` (button, passive context) and `session.js` (recorder, rrweb, voice agent). |
+| `packages/react` | `<Showbug />` React component (not on npm yet). |
+| `infra/aws` | One EC2 box (Docker + Caddy) for dev, preprod and prod, plus the S3 stack. See `docs/deploy.md`. |
 
-`bun install` installs the shared Husky hooks and `uv sync` installs the Python quality tools. Commits run Ruff, mypy, repository hygiene checks, ESLint, Prettier, and Conventional Commit validation automatically.
+## Run it locally
 
 ```bash
-bun run quality             # Python lint/format/types/tests + web lint/format/types
-bun run precommit           # run every pre-commit hook against the full repository
+scripts/setup.sh          # tools, dependencies, env files, local MongoDB, SDK bundle, migrations
+scripts/dev.sh            # MongoDB + API on :8000 + web on :3000
 ```
 
-## Read in this order
-1. `docs/journal.md` — running log of decisions, open questions, next steps. **Start here after any context reset.**
-2. `docs/mvp-security-plan.md` — recommended MVP boundary, security/PII threat model, and prioritized launch controls
-3. `docs/idea.md` — the original idea, verbatim and structured
-4. `docs/market-research.md` — competitor scan and where the gap is
-5. `docs/architecture.md` — proposed system design
-6. `docs/pricing-and-unit-economics.md` — competitor prices, cost per session, tiers, margins
+- Open `/login` (a dev sign-in is offered outside production), create an organisation and a project, or use
+  `/demo`, a fake customer app with the widget embedded.
+- Without `OPENAI_API_KEY` in `apps/api/.env` the voice agent is a mock: click Done to end.
+- Tickets go to the tracker the API environment names: `LINEAR_API_KEY` + `LINEAR_TEAM_ID`, or
+  `TICKET_WEBHOOK_URL` + `TICKET_WEBHOOK_SECRET`. With neither, tickets are `skipped`.
+- Next.js here is v16; read `apps/web/node_modules/next/dist/docs/` before changing routing or caching.
 
-## Conventions
-- Append to `docs/journal.md` after every meaningful discussion (newest entry at top).
-- Record decisions with the *why*, not just the outcome.
-- Source chat: Claude Code session `75a4cade-52ea-49cc-b553-6afc3119559d` (2026-10-24), resume with `claude --resume 75a4cade-52ea-49cc-b553-6afc3119559d` from `~/Documents/9june`.
+## Quality
+
+```bash
+bun run quality           # API: ruff, mypy, pytest. Web: eslint, prettier, tsc
+bun run build:sdk         # rebuild the widget into apps/web/public/sdk
+```
+
+Commits run the same checks through Husky and pre-commit.
+
+## Docs
+
+- `docs/integration.md`: installing the widget (short form of `/docs`).
+- `docs/sdk-api.md`: the wire contract between the widget and the API.
+- `docs/pilot-onboarding.md`: onboarding a design partner, step by step.
+- `docs/deploy.md`: the AWS deployment. `docs/journal.md`: decisions and open questions.
+- Background: `docs/architecture.md`, `docs/tenancy.md`, `docs/tickets.md`, `docs/s3-storage.md`.

@@ -11,10 +11,8 @@ export default function DashboardError({
   return (
     <div className="sb-app flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
       <div className="max-w-md space-y-4 text-center">
-        <h1 className="font-display text-2xl font-bold tracking-tight">
-          Something went wrong
-        </h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="text-2xl font-semibold">Something went wrong</h1>
+        <p className="text-base text-muted-foreground">
           The dashboard could not load this page. The Showbug API may be
           unreachable. Nothing was changed.
         </p>

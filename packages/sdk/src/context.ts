@@ -1,4 +1,5 @@
 import { maskUrl, subscribeNavigation } from "./nav";
+import { BLOCK_SELECTOR, MASK_TEXT_SELECTOR, redactCardNumbers } from "./privacy";
 import type { DiagnosticEvent, NetworkEntry, PageContext } from "./types";
 
 const MAX_CONSOLE_LOGS = 100;
@@ -15,7 +16,7 @@ const push = <T>(arr: T[], item: T, max: number) => {
 };
 
 const SECRET_KEY =
-  /authorization|cookie|password|passwd|secret|token|api[-_]?key|credit[-_]?card/i;
+  /authorization|cookie|password|passwd|secret|token|api[-_]?key|credit[-_]?card|card[-_]?num|cvv|cvc|iban|ssn/i;
 const SECRET_TEXT = [
   /\bBearer\s+[^\s,;]+/gi,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
@@ -27,7 +28,7 @@ const redact = (text: string): string =>
   SECRET_TEXT.reduce(
     (value, pattern) => value.replace(pattern, "[REDACTED]"),
     // Cut first: the patterns backtrack, and this runs on the host page's main thread for every console call.
-    text.slice(0, MAX_LOG_LENGTH * 4),
+    redactCardNumbers(text.slice(0, MAX_LOG_LENGTH * 4)),
   );
 
 /** Console arguments are hostile and often contain credentials. Serialize shallowly, redact, and bound them. */
@@ -262,7 +263,7 @@ export function installContextCollector(
     "click",
     (e) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (!el || el.closest("[data-private]")) return;
+      if (!el || el.closest(`${BLOCK_SELECTOR},${MASK_TEXT_SELECTOR}`)) return;
       push(
         ctx.clicks,
         {

@@ -5,11 +5,14 @@ import { usePathname } from "next/navigation";
 import {
   BookOpen,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   FolderKanban,
   LogOut,
+  Menu,
   PlayCircle,
   Plus,
+  Search,
   Settings,
   Users,
 } from "lucide-react";
@@ -27,6 +30,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { OrgSummary, User } from "@/lib/platform";
 
+type ProjectLink = { id: string; name: string };
+
 const initials = (value: string) =>
   value
     .split(/[\s@._-]+/)
@@ -34,6 +39,20 @@ const initials = (value: string) =>
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("") || "?";
+
+const focusRing =
+  "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+
+function OrgTile({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-8 shrink-0 place-items-center rounded-[4px] bg-primary text-xs font-bold text-primary-foreground"
+    >
+      {initials(name)}
+    </span>
+  );
+}
 
 export function OrgSwitcher({
   orgs,
@@ -45,24 +64,27 @@ export function OrgSwitcher({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="Switch organisation"
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+        aria-label={`Organisation: ${current.name}. Switch organisation`}
+        className={cn(
+          "flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-muted",
+          focusRing,
+        )}
       >
-        <span
-          aria-hidden="true"
-          className="grid size-6 shrink-0 place-items-center rounded-md bg-primary text-[0.65rem] font-bold text-primary-foreground"
-        >
-          {initials(current.name)}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-medium">
-          {current.name}
+        <OrgTile name={current.name} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[0.9375rem] font-semibold">
+            {current.name}
+          </span>
+          <span className="block text-sm text-muted-foreground capitalize">
+            {current.role}
+          </span>
         </span>
         <ChevronsUpDown
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground"
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="min-w-56">
+      <DropdownMenuContent className="min-w-60">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Organisations</DropdownMenuLabel>
           {orgs.map((org) => (
@@ -85,15 +107,16 @@ export function OrgSwitcher({
   );
 }
 
-export function NavLinks({ orgId }: { orgId: string }) {
+function useNav(orgId: string) {
   const pathname = usePathname();
   const base = `/dashboard/${orgId}`;
+  const rest = pathname.startsWith(base) ? pathname.slice(base.length) : null;
   const links = [
     {
       href: base,
       label: "Projects",
       icon: FolderKanban,
-      match: ["", "/projects"],
+      match: [""],
     },
     {
       href: `${base}/sessions`,
@@ -113,42 +136,244 @@ export function NavLinks({ orgId }: { orgId: string }) {
       icon: Settings,
       match: ["/settings"],
     },
-  ];
-  const rest = pathname.startsWith(base) ? pathname.slice(base.length) : null;
+  ].map((link) => ({
+    ...link,
+    active:
+      rest !== null &&
+      link.match.some((m) => (m === "" ? rest === "" : rest.startsWith(m))),
+  }));
+  return { base, rest, links };
+}
+
+function NavItem({
+  href,
+  active,
+  children,
+}: {
+  href: string;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <nav
-      aria-label="Organisation"
-      className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible"
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-2 text-[0.9375rem] font-medium",
+        focusRing,
+        active
+          ? "bg-accent text-accent-foreground before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary"
+          : "text-foreground/85 hover:bg-muted hover:text-foreground",
+      )}
     >
-      {links.map(({ href, label, icon: Icon, match }) => {
-        const active =
-          rest !== null &&
-          match.some((m) => (m === "" ? rest === "" : rest.startsWith(m)));
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-              active
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Icon aria-hidden="true" className="size-4" />
-            {label}
-          </Link>
-        );
-      })}
-      <Link
-        href="/docs"
-        className="flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <BookOpen aria-hidden="true" className="size-4" />
-        Docs
-      </Link>
+      {children}
+    </Link>
+  );
+}
+
+export function SideNav({
+  orgId,
+  projects,
+}: {
+  orgId: string;
+  projects: ProjectLink[];
+}) {
+  const { base, rest, links } = useNav(orgId);
+  return (
+    <nav aria-label="Organisation" className="flex flex-col gap-6">
+      <ul className="flex flex-col gap-0.5">
+        {links.map(({ href, label, icon: Icon, active }) => (
+          <li key={href}>
+            <NavItem href={href} active={active}>
+              <Icon aria-hidden="true" className="size-[18px] shrink-0" />
+              {label}
+            </NavItem>
+          </li>
+        ))}
+      </ul>
+      {projects.length > 0 && (
+        <div>
+          <h2 className="px-2.5 pb-1.5 text-[0.8125rem] font-bold tracking-wide text-muted-foreground uppercase">
+            Your projects
+          </h2>
+          <ul className="flex flex-col gap-0.5">
+            {projects.map((project) => (
+              <li key={project.id}>
+                <NavItem
+                  href={`${base}/projects/${project.id}`}
+                  active={rest === `/projects/${project.id}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="grid size-6 shrink-0 place-items-center rounded-[3px] bg-lz-blue text-xs font-bold text-lz-blue-fg"
+                  >
+                    {initials(project.name).slice(0, 1)}
+                  </span>
+                  <span className="truncate">{project.name}</span>
+                </NavItem>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ul>
+        <li>
+          <NavItem href="/docs">
+            <BookOpen aria-hidden="true" className="size-[18px] shrink-0" />
+            Docs
+          </NavItem>
+        </li>
+      </ul>
     </nav>
+  );
+}
+
+/** Small screens: the sidebar's links in a menu. */
+export function MobileNav({
+  orgId,
+  projects,
+}: {
+  orgId: string;
+  projects: ProjectLink[];
+}) {
+  const { base, links } = useNav(orgId);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Open navigation"
+        className={cn(
+          "grid size-9 place-items-center rounded-md hover:bg-muted md:hidden",
+          focusRing,
+        )}
+      >
+        <Menu aria-hidden="true" className="size-5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-60">
+        {links.map(({ href, label, icon: Icon }) => (
+          <DropdownMenuItem key={href} render={<Link href={href} />}>
+            <Icon aria-hidden="true" />
+            {label}
+          </DropdownMenuItem>
+        ))}
+        {projects.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Your projects</DropdownMenuLabel>
+              {projects.map((project) => (
+                <DropdownMenuItem
+                  key={project.id}
+                  render={<Link href={`${base}/projects/${project.id}`} />}
+                >
+                  <span className="truncate">{project.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const SECTION: Record<string, string> = {
+  "": "Projects",
+  projects: "Projects",
+  sessions: "Sessions",
+  members: "Members",
+  settings: "Settings",
+};
+
+export function Breadcrumbs({
+  org,
+  projects,
+}: {
+  org: { id: string; name: string };
+  projects: ProjectLink[];
+}) {
+  const { base, rest } = useNav(org.id);
+  const [section = "", id] = (rest ?? "").split("/").filter(Boolean);
+  const crumbs: { label: string; href?: string }[] = [
+    { label: org.name, href: base },
+    {
+      label: SECTION[section] ?? "Projects",
+      href: section && section !== "projects" ? `${base}/${section}` : base,
+    },
+  ];
+  if (id) {
+    crumbs.push({
+      label:
+        section === "projects"
+          ? (projects.find((p) => p.id === id)?.name ?? "Project")
+          : `Session ${id.replace(/^ses_/, "").slice(0, 6).toUpperCase()}`,
+    });
+  }
+  return (
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="flex min-w-0 items-center gap-1 text-[0.9375rem]">
+        {crumbs.map((crumb, i) => {
+          const last = i === crumbs.length - 1;
+          return (
+            <li
+              key={i}
+              className={cn(
+                "flex min-w-0 items-center gap-1",
+                i === 0 && "hidden sm:flex",
+              )}
+            >
+              {last || !crumb.href ? (
+                <span
+                  aria-current={last ? "page" : undefined}
+                  className="truncate font-semibold"
+                >
+                  {crumb.label}
+                </span>
+              ) : (
+                <Link
+                  href={crumb.href}
+                  className="truncate rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {crumb.label}
+                </Link>
+              )}
+              {!last && (
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** Searches the sessions list (a plain GET form, so it works before hydration too). */
+export function SearchBox({ orgId }: { orgId: string }) {
+  return (
+    <form
+      role="search"
+      action={`/dashboard/${orgId}/sessions`}
+      className="relative hidden w-72 lg:block"
+    >
+      <label htmlFor="global-search" className="sr-only">
+        Search sessions
+      </label>
+      <Search
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <input
+        id="global-search"
+        name="q"
+        type="search"
+        placeholder="Search sessions"
+        autoComplete="off"
+        className="h-9 w-full rounded-md border border-input/70 bg-background pr-3 pl-8 text-[0.9375rem] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
+      />
+    </form>
   );
 }
 
@@ -157,10 +382,10 @@ export function UserMenu({ user }: { user: User }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="Account menu"
-        className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+        aria-label={`Account menu for ${shown}`}
+        className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        <Avatar size="sm">
+        <Avatar>
           {user.pictureUrl && (
             <AvatarImage
               src={user.pictureUrl}
@@ -168,23 +393,20 @@ export function UserMenu({ user }: { user: User }) {
               referrerPolicy="no-referrer"
             />
           )}
-          <AvatarFallback>{initials(shown)}</AvatarFallback>
+          <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
+            {initials(shown)}
+          </AvatarFallback>
         </Avatar>
-        <span className="hidden min-w-0 flex-1 md:block">
-          <span className="block truncate text-sm font-medium">{shown}</span>
-          {user.name && (
-            <span className="block truncate text-xs text-muted-foreground">
-              {user.email}
-            </span>
-          )}
-        </span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate">
-            {user.email}
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
+      <DropdownMenuContent align="end" className="min-w-64">
+        <div className="px-2 py-2">
+          <p className="truncate text-[0.9375rem] font-semibold">{shown}</p>
+          {user.name && (
+            <p className="truncate text-sm text-muted-foreground">
+              {user.email}
+            </p>
+          )}
+        </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void signOut()}>
           <LogOut aria-hidden="true" />

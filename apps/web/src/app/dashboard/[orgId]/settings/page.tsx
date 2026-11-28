@@ -35,7 +35,14 @@ async function Settings({ params }: Props) {
 
   return (
     <>
-      <PageHeader title="Settings" description={`Organisation ID ${org.id}`} />
+      <PageHeader
+        title="Settings"
+        description={
+          <>
+            Organisation ID <code className="sb-code">{org.id}</code>
+          </>
+        }
+      />
       <Section title="General">
         <RenameOrg
           key={org.name}
@@ -47,11 +54,12 @@ async function Settings({ params }: Props) {
 
       {admin && (
         <Section
+          flush
           title="Audit log"
           description="Who changed what in this organisation, newest first."
         >
           {events.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="p-5 text-base text-muted-foreground">
               Nothing recorded yet.
             </p>
           ) : (
@@ -59,7 +67,7 @@ async function Settings({ params }: Props) {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>When</TableHead>
+                    <TableHead className="pl-5">When</TableHead>
                     <TableHead>Who</TableHead>
                     <TableHead>Action</TableHead>
                     <TableHead>Target</TableHead>
@@ -68,7 +76,7 @@ async function Settings({ params }: Props) {
                 <TableBody>
                   {events.map((event) => (
                     <TableRow key={event.id}>
-                      <TableCell>
+                      <TableCell className="pl-5">
                         <LocalTime iso={event.at} />
                       </TableCell>
                       <TableCell>
@@ -79,7 +87,7 @@ async function Settings({ params }: Props) {
                       <TableCell>
                         <code className="sb-code">{event.action}</code>
                       </TableCell>
-                      <TableCell className="max-w-56 truncate text-muted-foreground">
+                      <TableCell className="max-w-56 truncate pr-5 text-muted-foreground">
                         {event.target
                           ? Object.values(event.target).join(", ")
                           : "—"}

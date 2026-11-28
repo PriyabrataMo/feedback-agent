@@ -1,0 +1,91 @@
+import { DocPage } from "../_components/doc-page";
+import { Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
+import { docMetadata } from "../_lib/pages";
+
+export const metadata = docMetadata("/docs/team");
+
+const TOC = [
+  ["roles", "Roles"],
+  ["invite", "Inviting people"],
+  ["manage", "Changing roles and removing people"],
+  ["audit", "Audit log"],
+] as const;
+
+const yes = "Yes";
+const no = "No";
+
+export default function TeamPage() {
+  return (
+    <DocPage href="/docs/team" toc={TOC}>
+      <p>
+        People belong to an <strong>organisation</strong>. Everyone in it can
+        see all of its projects and sessions; their role decides what they can
+        change. One person can be in several organisations.
+      </p>
+
+      <Section id="roles" title="Roles">
+        <RefTable
+          head={["Can…", "Viewer", "Member", "Admin", "Owner"]}
+          rows={[
+            ["See projects, keys, sessions and members", yes, yes, yes, yes],
+            ["Leave the organisation", yes, yes, yes, yes],
+            ["Create projects; edit origins, limits; pause", no, no, yes, yes],
+            ["Create and revoke keys", no, no, yes, yes],
+            ["Invite people; change and remove non-owners", no, no, yes, yes],
+            ["Rename the organisation; see the audit log", no, no, yes, yes],
+            ["Retry a failed ticket", no, no, yes, yes],
+            ["Make, demote or remove owners", no, no, no, yes],
+          ]}
+        />
+        <p>
+          Member has the same access as viewer today. An organisation always has
+          at least one owner: the last owner cannot be demoted or removed.
+        </p>
+      </Section>
+
+      <Section id="invite" title="Inviting people">
+        <Ol>
+          <li>
+            Open <strong>Members</strong>, enter the person’s email address and
+            choose a role. Only owners can invite another owner.
+          </li>
+          <li>
+            Copy the invite link that appears and send it to them yourself.
+            Showbug does not email invites.
+          </li>
+          <li>
+            They open the link and sign in with the invited address. A link used
+            from a different account is refused, so a forwarded link is useless.
+          </li>
+        </Ol>
+        <Ul>
+          <li>An invite link works for 7 days.</li>
+          <li>Inviting the same address again replaces the earlier invite.</li>
+          <li>Admins can revoke a pending invite from the Members page.</li>
+        </Ul>
+        <Callout title="Limits">
+          <p>
+            Up to 200 members and 100 pending invites per organisation, and 20
+            organisations per person.
+          </p>
+        </Callout>
+      </Section>
+
+      <Section id="manage" title="Changing roles and removing people">
+        <p>
+          Admins can change the role of, or remove, anyone who is not an owner.
+          Only an owner can make someone an owner or change an owner’s role.
+          Anyone can leave an organisation, except its last owner.
+        </p>
+      </Section>
+
+      <Section id="audit" title="Audit log">
+        <p>
+          Admins and owners see the audit log under <strong>Settings</strong>:
+          who created or changed projects and keys, invited, accepted, changed
+          roles or removed members, and when.
+        </p>
+      </Section>
+    </DocPage>
+  );
+}

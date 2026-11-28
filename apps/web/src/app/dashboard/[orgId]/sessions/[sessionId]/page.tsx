@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
-import { PageHeader, PageSkeleton, Section } from "@/components/app/bits";
+import { ExternalLink } from "lucide-react";
+import {
+  PageHeader,
+  PageSkeleton,
+  Section,
+  SessionStatus,
+  TicketStatus,
+  duration,
+} from "@/components/app/bits";
 import { LocalTime } from "@/components/app/local-time";
 import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionPlayback } from "@/components/session-playback";
 import { normalizeSteps } from "@/components/session-playback/timeline";
-import { Badge } from "@/components/ui/badge";
 import { atLeast, type SessionDetail } from "@/lib/platform";
 import { orgContext } from "@/lib/server/data";
 import { load, seg } from "@/lib/server/session";
@@ -26,136 +32,158 @@ async function SessionView({ params }: Props) {
   const bff = `/api/bff/orgs/${seg(org.id)}/sessions/${seg(session.id)}`;
   const reporter = session.endUser;
 
+  const time = duration(session.startedAt, session.endedAt);
+
   return (
     <>
-      <Link
-        href={`/dashboard/${org.id}/sessions`}
-        className="text-sm text-muted-foreground underline underline-offset-2"
-      >
-        ← Sessions
-      </Link>
       <PageHeader
         title={session.summary || "Recorded session"}
-        description={session.url || undefined}
+        description={
+          session.url ? (
+            <span className="break-all">{session.url}</span>
+          ) : undefined
+        }
       >
-        <Badge variant={session.status === "ended" ? "default" : "secondary"}>
-          {session.status}
-        </Badge>
+        <SessionStatus status={session.status} />
       </PageHeader>
 
-      <dl className="grid gap-x-8 gap-y-3 rounded-xl border border-border bg-card p-5 text-sm sm:grid-cols-2">
-        <div>
-          <dt className="text-muted-foreground">Started</dt>
-          <dd>
-            <LocalTime iso={session.startedAt} />
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Ended</dt>
-          <dd>
-            {session.endedAt ? <LocalTime iso={session.endedAt} /> : "Not yet"}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Reporter</dt>
-          <dd>
-            {reporter?.userId ?? "Anonymous"}
-            {reporter?.accountId && ` · account ${reporter.accountId}`}
-            {reporter?.plan && ` · ${reporter.plan}`}
-          </dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-muted-foreground">Browser</dt>
-          <dd className="truncate" title={session.userAgent}>
-            {session.userAgent || "Unknown"}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Session ID</dt>
-          <dd>
-            <code className="sb-code">{session.id}</code>
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Stored</dt>
-          <dd>
-            {session.mediaChunks} video chunks, {session.replaySegments} replay
-            segments
-          </dd>
-        </div>
-      </dl>
-
-      {(session.ticketUrl || session.ticketStatus || steps.length > 0) && (
-        <Section
-          title="Ticket"
-          action={
-            session.ticketStatus && (
-              <Badge variant="secondary">{session.ticketStatus}</Badge>
-            )
-          }
-        >
-          <div className="space-y-3 text-sm">
-            {session.ticketStatus === "failed" && session.ticketError && (
-              <p className="text-destructive">{session.ticketError}</p>
-            )}
-            {session.ticketStatus === "skipped" && (
-              <p className="text-muted-foreground">
-                No issue tracker is connected, so no ticket was created.
-              </p>
-            )}
-            {(session.ticketStatus === "failed" ||
-              session.ticketStatus === "skipped") &&
-              atLeast(org.role, "admin") && (
-                <RetryTicket orgId={org.id} sessionId={session.id} />
+      <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <aside className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] 2xl:sticky 2xl:top-20 2xl:col-start-2 2xl:row-start-1 2xl:grid-cols-1">
+          <Section
+            title="Ticket"
+            action={
+              session.status !== "active" && (
+                <TicketStatus status={session.ticketStatus} />
+              )
+            }
+          >
+            <div className="space-y-3 text-[0.9375rem]">
+              {session.ticketUrl ? (
+                <a
+                  className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
+                  href={session.ticketUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  Open ticket
+                  <ExternalLink aria-hidden="true" className="size-4" />
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+              ) : session.ticketStatus === "failed" ? (
+                <p className="text-destructive">
+                  {session.ticketError || "The ticket could not be created."}
+                </p>
+              ) : session.ticketStatus === "skipped" ? (
+                <p className="text-muted-foreground">
+                  No issue tracker is connected, so no ticket was created.
+                </p>
+              ) : (
+                <p className="text-muted-foreground">
+                  {session.status === "active"
+                    ? "A ticket is drafted when the recording ends."
+                    : "The ticket is being drafted."}
+                </p>
               )}
-            {session.ticketUrl && (
-              <a
-                className="underline underline-offset-2"
-                href={session.ticketUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {session.ticketUrl}
-              </a>
-            )}
-            {steps.length > 0 && (
-              <div>
-                <p className="mb-1 font-medium">Steps to reproduce</p>
-                <ol className="list-decimal space-y-1 pl-5">
-                  {steps.map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ol>
-              </div>
-            )}
-          </div>
-        </Section>
-      )}
+              {(session.ticketStatus === "failed" ||
+                session.ticketStatus === "skipped") &&
+                atLeast(org.role, "admin") && (
+                  <RetryTicket orgId={org.id} sessionId={session.id} />
+                )}
+            </div>
+          </Section>
 
-      <SessionPlayback
-        key={session.id}
-        sessionId={session.id}
-        startedAt={session.startedAt}
-        eventsUrl={`${bff}/events`}
-        mediaUrl={session.mediaChunks > 0 ? `${bff}/media` : null}
-        transcript={session.transcript}
-        context={session.context}
-      />
+          <Section title="Details">
+            <dl className="grid gap-4 text-[0.9375rem] sm:grid-cols-2 2xl:grid-cols-1">
+              <Detail label="Reporter">
+                {reporter?.userId ?? "Anonymous"}
+                {reporter?.accountId && (
+                  <span className="block text-sm text-muted-foreground">
+                    Account {reporter.accountId}
+                    {reporter.plan && ` · ${reporter.plan}`}
+                  </span>
+                )}
+              </Detail>
+              <Detail label="Created">
+                <LocalTime iso={session.startedAt} />
+              </Detail>
+              <Detail label="Ended">
+                {session.endedAt ? (
+                  <LocalTime iso={session.endedAt} />
+                ) : (
+                  "Still recording"
+                )}
+              </Detail>
+              {time && <Detail label="Duration">{time}</Detail>}
+              <Detail label="Browser">
+                <span
+                  className="line-clamp-3 break-words"
+                  title={session.userAgent}
+                >
+                  {session.userAgent || "Unknown"}
+                </span>
+              </Detail>
+              <Detail label="Stored">
+                {session.mediaChunks} video chunks, {session.replaySegments}{" "}
+                replay segments
+              </Detail>
+              <Detail label="Session ID">
+                <code className="sb-code break-all">{session.id}</code>
+              </Detail>
+            </dl>
+          </Section>
+        </aside>
+        <div className="min-w-0 space-y-6 2xl:col-start-1 2xl:row-start-1">
+          {steps.length > 0 && (
+            <Section title="Steps to reproduce">
+              <ol className="list-decimal space-y-1.5 pl-5 text-base">
+                {steps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            </Section>
+          )}
 
-      <details className="rounded-xl border border-border bg-card">
-        <summary className="cursor-pointer px-5 py-4 text-base font-semibold">
-          Raw page context and model usage
-        </summary>
-        <div className="space-y-4 border-t border-border p-5">
-          <pre className="sb-code max-h-96 overflow-auto rounded-lg bg-muted p-3">
-            {JSON.stringify(session.context, null, 2) ?? "none"}
-          </pre>
-          <pre className="sb-code max-h-60 overflow-auto rounded-lg bg-muted p-3">
-            {JSON.stringify(session.usage, null, 2) ?? "none"}
-          </pre>
+          <SessionPlayback
+            key={session.id}
+            sessionId={session.id}
+            startedAt={session.startedAt}
+            eventsUrl={`${bff}/events`}
+            mediaUrl={session.mediaChunks > 0 ? `${bff}/media` : null}
+            transcript={session.transcript}
+            context={session.context}
+          />
+
+          <details className="group rounded-lg border border-border bg-card">
+            <summary className="cursor-pointer rounded-lg px-5 py-4 text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Raw page context and model usage
+            </summary>
+            <div className="space-y-4 border-t border-border p-5">
+              <pre className="sb-code max-h-96 overflow-auto rounded-md bg-muted p-3">
+                {JSON.stringify(session.context, null, 2) ?? "none"}
+              </pre>
+              <pre className="sb-code max-h-60 overflow-auto rounded-md bg-muted p-3">
+                {JSON.stringify(session.usage, null, 2) ?? "none"}
+              </pre>
+            </div>
+          </details>
         </div>
-      </details>
+      </div>
     </>
+  );
+}
+
+function Detail({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <dt className="text-sm font-semibold text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5">{children}</dd>
+    </div>
   );
 }
 

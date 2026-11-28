@@ -4,6 +4,8 @@
  * (if another library patched on top of ours in the meantime we cannot unwrap safely, so ours just goes inert).
  */
 
+import { redactCardNumbers } from "./privacy";
+
 export type NavigationEntry = { from: string; to: string; title: string; at: number };
 
 /**
@@ -17,7 +19,7 @@ export function maskUrl(href: string): string {
     const u = new URL(href, location.href);
     let out = u.origin + u.pathname;
     if (/^#!?\//.test(u.hash)) out += u.hash.split("?")[0];
-    return out.slice(0, 300);
+    return redactCardNumbers(out).slice(0, 300);
   } catch {
     return "";
   }

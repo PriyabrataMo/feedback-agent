@@ -10,7 +10,8 @@
     "dev": "bun run --parallel dev:loader dev:session",
     "dev:loader": "bun build src/loader.ts --outdir ../../apps/web/public/sdk --format iife --target browser --watch",
     "dev:session": "bun build src/session.ts --outdir ../../apps/web/public/sdk --format esm --target browser --watch",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "rrweb": "2.2.2"

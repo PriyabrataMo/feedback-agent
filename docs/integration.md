@@ -1,142 +1,77 @@
 # Add Showbug to your site
 
-The same guide is served at `/docs` (`apps/web/src/app/docs/page.tsx`). Keep the two in step.
+Short form of the in-app docs at `/docs` (`apps/web/src/app/docs/`). The docs site is the full reference; keep
+the two consistent.
 
-Showbug adds a "Report a problem" button to your product. When someone clicks it they share their tab,
-talk through the problem with a voice agent, and you get the recording, the transcript and what the page
-was doing.
+## Quick start
 
-## 1. Quick start
-
-1. Sign in at `/login` with Google and create an organisation.
-2. Create a project. Add every origin the widget will run on (`https://app.example.com`; add
-   `http://localhost:3000` to test locally). A key only works from origins on this list. An origin is
-   scheme, host and port, with no path.
-3. Copy the snippet from the project page (your key is filled in) and paste it before `</body>` on every
-   page where people should be able to report a problem:
+1. Sign in at `/login` and create an organisation.
+2. Create a project and list every origin the widget runs on, one per line (`https://app.example.com`, plus
+   `http://localhost:3000` to test locally). Scheme, host and port must match exactly; no paths, no wildcards.
+3. Copy the snippet from the project page (key and API address filled in) and paste it before `</body>`:
 
 ```html
 <script
   src="https://showbugai.com/sdk/loader.js"
-  data-key="pk_live_your_key"
+  data-key="pk_your_project_key"
   data-api="https://api.showbugai.com"
   async
 ></script>
 ```
 
-Reload. The button appears bottom-right. Record a test report; it shows under **Sessions** when you end it.
+4. Reload, click **Report a problem**, share this tab and the microphone, talk, click Done. The report is
+   under **Sessions**.
 
-| Attribute | Meaning |
-|---|---|
-| `src` | the loader, about 9 KB. It records nothing; the recorder downloads only after a click |
-| `data-key` | the project's public key. Safe to publish |
-| `data-api` | where reports are sent. Defaults to the origin of `src` |
+| Attribute | Required | Default | Meaning |
+|---|---|---|---|
+| `data-key` | yes | none | The project's public key. Not a secret; only works from allowed origins. |
+| `data-api` | no | the script's origin | Where reports are sent. Use the value from the project page. |
 
-## 2. Next.js
+The loader is about 5 KB compressed. The recorder (about 90 KB compressed) downloads only after Start.
 
-```tsx
-// app/layout.tsx
-import Script from "next/script";
+## React and Next.js
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        {children}
-        <Script
-          src="https://showbugai.com/sdk/loader.js"
-          data-key="pk_live_your_key"
-          data-api="https://api.showbugai.com"
-          strategy="afterInteractive"
-        />
-      </body>
-    </html>
-  );
-}
-```
+- React: copy the `Showbug` component from the project page (or `/docs/install`) and render it once near the
+  root. `@showbug/react` (`packages/react`) is the same component; it is not on npm yet.
+- Next.js App Router: load the script from `app/layout.tsx` with `next/script` and
+  `strategy="afterInteractive"`.
 
-## 3. React
-
-`packages/react` holds `@showbug/react`. It is not on npm yet, so copy `packages/react/src/index.tsx`
-into your app (it has no dependencies besides React), then:
-
-```tsx
-<Showbug
-  projectKey="pk_live_your_key"
-  apiUrl="https://api.showbugai.com"
-  user={{ userId: "u_123", accountId: "acme", plan: "pro" }}
-/>
-```
-
-Render it once near the root. The widget lives outside the React tree in its own shadow root: your
-styles do not reach it, it survives client-side navigation, and unmounting the component does not remove
-it.
-
-## 4. Identify your users
+## Identify users
 
 ```js
-window.Showbug?.identify({
-  userId: "u_123", // your id for the person
-  accountId: "acme", // the customer account they belong to
-  plan: "pro",
-});
+window.Showbug?.identify({ userId: "u_123", accountId: "acme", plan: "pro" }); // all optional, 200 chars each
 ```
 
-Call it after the script has loaded and again when the user changes. All fields are optional strings,
-cut at 200 characters. Send ids rather than names or email addresses unless you want those stored.
+## Privacy
 
-## 5. Hide sensitive content
+- Every form value is masked in the page replay. Network capture keeps method, URL without query, status
+  and timing; never headers or bodies. URLs lose their query strings.
+- `data-private` on an element leaves it out of the replay and the click log.
+- Being added by the privacy work (see `/docs/privacy`): `data-showbug-mask`, `data-showbug-block`
+  (alias of `data-private`), `data-showbug-unmask`, card-number redaction and video covering.
+- The tab video is a real screen recording. Until video covering ships, do not load the widget on pages
+  that show data that must never be recorded.
 
-Add `data-private` to any element that must not appear in the page replay. Password fields are always
-left out.
-
-**The tab video is a real screen recording. `data-private` does not blur it.** If a page shows data
-that must never be recorded, do not load the widget there.
-
-Network diagnostics keep the method, the address without its query string, the status and the timing.
-Headers and bodies are never collected.
-
-## 6. What your users need
-
-- Chrome on a desktop computer.
-- A page on HTTPS (or `localhost`).
-- To allow tab sharing and the microphone when the browser asks.
-
-## 7. Content Security Policy
-
-Only if your site sends one:
+## Content Security Policy
 
 ```
-script-src   https://showbugai.com
-connect-src  https://api.showbugai.com https://api.openai.com
+script-src   <loader origin>
+connect-src  <API origin> https://api.openai.com https://*.s3.ap-south-1.amazonaws.com
 style-src    'unsafe-inline'
 ```
 
-- `connect-src` also needs the storage bucket host when recordings go to S3.
-- `Permissions-Policy` must not deny `display-capture` or `microphone`.
-- Trusted Types enforcement is not supported.
+`Permissions-Policy` must not deny `display-capture` or `microphone`.
 
-This list is derived from the code and has not been tested against real policies. Ship it as
-`Content-Security-Policy-Report-Only` first.
+## Limits
 
-## 8. Limits and pausing
+Per project, set in the dashboard: longest report 180 s (30 to 600), 30 reports per hour (0 to 300), 1,000
+per 30 days (0 to 10,000). The per-IP limit (default 10 per hour) is saved but not enforced yet. Pausing the
+project or revoking a key stops new reports within 30 seconds.
 
-Per project, editable in its settings (platform range in brackets):
+## Troubleshooting
 
-| Limit | Default |
-|---|---|
-| Longest recording | 180 s (30–600) |
-| Reports per hour | 30 (0–300) |
-| Reports per month | 1000 (0–10000) |
-| Reports per visitor address per hour | 10 (0–60) |
-
-Pausing a project stops new reports without touching your site. Revoking a key takes up to 30 seconds.
-
-## 9. Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| No button | Console says "missing data-key": the tag has no `data-key`. Script blocked: add the `script-src` entry |
-| Button, but a report will not start | The page's exact origin is in the project's allowed origins; the key is active; the project is not paused |
-| "Try again later" | A project limit was reached |
-| Nothing under Sessions | The report must be ended; check you are looking at the right organisation |
+- No button: check the console for `[showbug]` messages (missing `data-key`, or no HTTPS / screen capture).
+- CORS error on `/api/v1/sessions`: the page's origin is not allowed, the key is wrong or revoked, or
+  `data-api` is wrong.
+- "Reporting is turned off on this site right now.": the project is paused or the key revoked.
+- "Too many reports right now.": the hourly or monthly limit was reached.

@@ -10,7 +10,6 @@ import {
   revokeKey,
   updateProject,
 } from "@/app/actions";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,10 +31,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { Limits, Project, ProjectKey } from "@/lib/platform";
-import { FormError } from "./bits";
+import { FormError, Lozenge } from "./bits";
 import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
+import { time, useSort } from "./sort";
 
 const parseOrigins = (value: string) =>
   value
@@ -111,7 +111,7 @@ export function NewProjectDialog({
             />
             <p
               id="project-origins-hint"
-              className="text-xs text-muted-foreground"
+              className="text-sm text-muted-foreground"
             >
               One per line. The widget only works on pages served from these
               origins. You can change them later.
@@ -220,7 +220,7 @@ export function ProjectSettings({
           />
           <p
             id="settings-origins-hint"
-            className="text-xs text-muted-foreground"
+            className="text-sm text-muted-foreground"
           >
             One per line, scheme and host only (https://app.example.com). A
             request from any other origin is refused.
@@ -243,7 +243,7 @@ export function ProjectSettings({
               />
               <p
                 id={`limit-${key}-hint`}
-                className="text-xs text-muted-foreground"
+                className="text-sm text-muted-foreground"
               >
                 {hint}
               </p>
@@ -316,27 +316,38 @@ export function KeysPanel({
 }) {
   const [pending, start] = useTransition();
   const [label, setLabel] = useState("");
+  const { sorted, head } = useSort(
+    keys,
+    {
+      key: (k) => k.publicKey,
+      label: (k) => k.label ?? "",
+      status: (k) => k.status,
+      created: (k) => time(k.createdAt),
+      used: (k) => time(k.lastUsedAt),
+    },
+    { key: "created", desc: true },
+  );
 
   return (
-    <div className="space-y-4">
+    <div>
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Key</TableHead>
-              <TableHead>Label</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead>
+              {head("key", "Key", "pl-5")}
+              {head("label", "Label")}
+              {head("status", "Status")}
+              {head("created", "Created")}
+              {head("used", "Last used")}
+              <TableHead className="pr-5">
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {keys.map((key) => (
+            {sorted.map((key) => (
               <TableRow key={key.id}>
-                <TableCell>
+                <TableCell className="pl-5">
                   <span className="flex items-center gap-2">
                     <code className="sb-code">{key.publicKey}</code>
                     {key.status === "active" && (
@@ -348,11 +359,11 @@ export function KeysPanel({
                   {key.label ?? "—"}
                 </TableCell>
                 <TableCell>
-                  <Badge
-                    variant={key.status === "active" ? "default" : "secondary"}
-                  >
-                    {key.status === "active" ? "Active" : "Revoked"}
-                  </Badge>
+                  {key.status === "active" ? (
+                    <Lozenge tone="green">Active</Lozenge>
+                  ) : (
+                    <Lozenge tone="red">Revoked</Lozenge>
+                  )}
                 </TableCell>
                 <TableCell>
                   <LocalTime iso={key.createdAt} dateOnly />
@@ -360,7 +371,7 @@ export function KeysPanel({
                 <TableCell>
                   <LocalTime iso={key.lastUsedAt} />
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="pr-5 text-right">
                   {canEdit && key.status === "active" && (
                     <ConfirmButton
                       label="Revoke"
@@ -379,7 +390,7 @@ export function KeysPanel({
       </div>
       {canEdit && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="flex flex-wrap items-end gap-2 border-t border-border px-5 py-4"
           action={() =>
             start(async () => {
               const result = await run(
@@ -430,7 +441,11 @@ export function InstallSnippets({
   const code = snippets(loaderUrl, apiUrl, publicKey);
   return (
     <div className="space-y-3">
-      <div role="tablist" aria-label="Framework" className="flex gap-1">
+      <div
+        role="tablist"
+        aria-label="Framework"
+        className="flex gap-4 border-b border-border"
+      >
         {TABS.map(({ id, label }) => (
           <button
             key={id}
@@ -440,11 +455,11 @@ export function InstallSnippets({
             aria-selected={tab === id}
             aria-controls="snippet-panel"
             onClick={() => setTab(id)}
-            className={
+            className={`-mb-px border-b-2 px-1 pb-2 text-[0.9375rem] font-semibold outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring ${
               tab === id
-                ? "rounded-lg bg-accent px-3 py-1.5 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                : "rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-            }
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:border-input/50 hover:text-foreground"
+            }`}
           >
             {label}
           </button>

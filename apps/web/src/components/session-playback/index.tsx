@@ -32,6 +32,7 @@ import {
   type ReplayEvent,
   type TimelineKind,
 } from "./timeline";
+import { PRIVACY_STYLES } from "./privacy-styles";
 
 type Props = {
   sessionId: string;
@@ -164,6 +165,7 @@ export function SessionPlayback({
             // Masked inputs and blocked elements are already neutralised at record time; never let a replay
             // warning (unknown node, failed style rule) surface as a console error.
             showWarning: false,
+            insertStyleRules: PRIVACY_STYLES,
             showDebug: false,
             mouseTail: { strokeStyle: "#ef4444" },
             triggerFocus: false,
@@ -395,8 +397,8 @@ export function SessionPlayback({
           <CardHeader>
             <CardTitle>Session replay</CardTitle>
             <CardDescription>
-              Reconstructed from recorded DOM events. Inputs and private content
-              stay masked.
+              Reconstructed from recorded DOM events. Form fields, card numbers
+              and private content show as &ldquo;Hidden for privacy&rdquo;.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

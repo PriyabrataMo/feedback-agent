@@ -24,14 +24,14 @@ async function Onboarding() {
     >
       <CreateOrgForm />
       {first ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Joining an existing team instead? Ask an admin there for an invite
           link and open it while signed in as {me.user.email}.
         </p>
       ) : (
         <Link
           href="/dashboard"
-          className="block text-center text-sm text-muted-foreground underline underline-offset-2"
+          className="block text-center text-sm font-medium text-primary hover:underline"
         >
           Back to the dashboard
         </Link>

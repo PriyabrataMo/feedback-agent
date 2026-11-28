@@ -449,3 +449,20 @@ def test_monthly_limit(tmp_path):
     ) as c:
         assert c.post("/api/v1/sessions", headers=H, json={}).status_code == 201
         assert c.post("/api/v1/sessions", headers=H, json={}).status_code == 429
+
+
+def test_end_redacts_card_numbers(client, session_id):
+    card = "4242 4242 4242 4242"
+    body = {
+        "transcript": [{"role": "user", "text": f"my card is {card}", "at": 1}],
+        "context": {
+            "consoleLogs": [{"level": "log", "message": f"pay {card}", "at": 1}],
+            "clicks": [{"selector": "#pay", "text": f"Pay with {card}"}],
+        },
+    }
+    assert (
+        client.post(f"/api/v1/sessions/{session_id}/end", headers=H, json=body).status_code == 200
+    )
+    detail = stored(client, session_id)
+    assert detail["transcript"][0]["text"] == "my card is [REDACTED]"
+    assert "4242" not in str(detail["context"])

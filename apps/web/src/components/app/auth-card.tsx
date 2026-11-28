@@ -4,13 +4,13 @@ import { Brand } from "./brand";
 /** The centred card used by sign-in, onboarding and invite pages. */
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="sb-app flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex items-center justify-between px-5 py-4 md:px-8">
-        <Brand />
-        <ThemeToggle />
+    <div className="sb-app flex min-h-screen flex-col bg-sidebar text-foreground">
+      <header className="flex justify-end px-5 py-4 md:px-8">
+        <ThemeToggle className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]" />
       </header>
-      <main className="flex flex-1 items-start justify-center px-5 pt-[8vh] pb-16">
-        <div className="w-full max-w-md">{children}</div>
+      <main className="flex flex-1 flex-col items-center px-5 pt-[4vh] pb-16">
+        <Brand className="mb-8 text-2xl [&_svg]:size-8" />
+        <div className="w-full max-w-[25rem]">{children}</div>
       </main>
     </div>
   );
@@ -26,12 +26,12 @@ export function AuthCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-2xl border border-border bg-card p-7 shadow-sm">
-      <h1 className="font-display text-2xl font-bold tracking-tight">
-        {title}
-      </h1>
+    <div className="rounded-lg border border-border bg-card px-8 py-9 shadow-[0_8px_24px_-6px_rgb(9_30_66/0.2)]">
+      <h1 className="text-center text-xl font-semibold">{title}</h1>
       {description && (
-        <p className="mt-2 text-sm text-muted-foreground">{description}</p>
+        <p className="mt-2 text-center text-[0.9375rem] text-muted-foreground">
+          {description}
+        </p>
       )}
       <div className="mt-6 space-y-5">{children}</div>
     </div>
@@ -41,7 +41,7 @@ export function AuthCard({
 export function AuthSkeleton() {
   return (
     <div
-      className="h-72 animate-pulse rounded-2xl border border-border bg-card"
+      className="h-72 animate-pulse rounded-lg border border-border bg-card"
       aria-busy="true"
       aria-label="Loading"
     />
@@ -53,7 +53,7 @@ export function GoogleButton({ next }: { next: string }) {
     // A plain link: the start route sets a cookie and redirects, which must be a full navigation.
     <a
       href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}
-      className="flex h-11 w-full items-center justify-center gap-3 rounded-lg border border-border bg-background text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex h-10 w-full items-center justify-center gap-3 rounded-[3px] border border-input/60 bg-background text-[0.9375rem] font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" className="size-[18px]">
         <path

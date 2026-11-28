@@ -18,6 +18,16 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  --color-lz-neutral: var(--lz-neutral);
+  --color-lz-neutral-fg: var(--lz-neutral-fg);
+  --color-lz-blue: var(--lz-blue);
+  --color-lz-blue-fg: var(--lz-blue-fg);
+  --color-lz-green: var(--lz-green);
+  --color-lz-green-fg: var(--lz-green-fg);
+  --color-lz-red: var(--lz-red);
+  --color-lz-red-fg: var(--lz-red-fg);
+  --color-lz-yellow: var(--lz-yellow);
+  --color-lz-yellow-fg: var(--lz-yellow-fg);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -319,33 +329,51 @@ html:has(.sb-page) {
 }
 
 /* ---- Showbug app (login, onboarding, dashboard, docs) ----
-   The shadcn tokens follow the brand tokens here, so the app shares the landing page's palette and its
-   light/dark switch. Set on <html> because dialogs and menus render in a portal outside the page. */
+   An Atlassian-style work-tool palette: blue primary, neutral greys, 4px radius. light-dark() follows the
+   same color-scheme switch as the landing page. Set on <html> because dialogs and menus render in a portal. */
 html:has(.sb-app) {
-  --background: var(--sb-paper);
-  --foreground: var(--sb-ink);
-  --card: var(--sb-surface);
-  --card-foreground: var(--sb-ink);
-  --popover: var(--sb-surface);
-  --popover-foreground: var(--sb-ink);
-  --primary: var(--sb-ink);
-  --primary-foreground: var(--sb-paper);
-  --secondary: color-mix(in oklch, var(--sb-ink) 7%, var(--sb-surface));
-  --secondary-foreground: var(--sb-ink);
-  --muted: color-mix(in oklch, var(--sb-ink) 5%, var(--sb-surface));
-  --muted-foreground: var(--sb-soft);
-  --accent: color-mix(in oklch, var(--sb-ink) 7%, var(--sb-surface));
-  --accent-foreground: var(--sb-ink);
-  --destructive: var(--sb-rec);
-  --border: var(--sb-line);
-  --input: var(--sb-line);
-  --ring: var(--sb-focus);
-  background-color: var(--sb-paper);
+  --background: light-dark(#ffffff, #1d2125);
+  --foreground: light-dark(#172b4d, #dee4ea);
+  --card: light-dark(#ffffff, #22272b);
+  --card-foreground: var(--foreground);
+  --popover: light-dark(#ffffff, #282e33);
+  --popover-foreground: var(--foreground);
+  --primary: light-dark(#0c66e4, #579dff);
+  --primary-foreground: light-dark(#ffffff, #1d2125);
+  --secondary: light-dark(#f1f2f4, #2c333a);
+  --secondary-foreground: var(--foreground);
+  --muted: light-dark(#f1f2f4, #2c333a);
+  --muted-foreground: light-dark(#44546f, #a9b6c4);
+  --accent: light-dark(#e9f2ff, #1c2b41);
+  --accent-foreground: light-dark(#0c66e4, #85b8ff);
+  --destructive: light-dark(#c9372c, #fd9891);
+  --border: light-dark(#dcdfe4, #38414a);
+  --input: light-dark(#8590a2, #738496);
+  --ring: light-dark(#388bfd, #85b8ff);
+  --sidebar: light-dark(#f7f8f9, #161a1d);
+  --radius: 0.25rem;
+  /* Lozenges: subtle background, bold text (AA on their own background in both themes). */
+  --lz-neutral: light-dark(#dcdfe4, #38414a);
+  --lz-neutral-fg: light-dark(#2c3e5d, #dee4ea);
+  --lz-blue: light-dark(#cce0ff, #09326c);
+  --lz-blue-fg: light-dark(#0055cc, #85b8ff);
+  --lz-green: light-dark(#baf3db, #164b35);
+  --lz-green-fg: light-dark(#164b35, #7ee2b8);
+  --lz-red: light-dark(#ffd5d2, #5d1f1a);
+  --lz-red-fg: light-dark(#ae2e24, #fd9891);
+  --lz-yellow: light-dark(#f8e6a0, #533f04);
+  --lz-yellow-fg: light-dark(#533f04, #f5cd47);
+  background-color: var(--background);
+}
+
+.sb-app {
+  font-size: 0.9375rem;
+  line-height: 1.5;
 }
 
 .sb-code {
   font-family: var(--font-geist-mono);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.6;
   tab-size: 2;
 }

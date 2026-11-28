@@ -1,0 +1,94 @@
+import { DocPage } from "../_components/doc-page";
+import { A, C, Section } from "../_components/prose";
+import { docMetadata } from "../_lib/pages";
+
+export const metadata = docMetadata("/docs/faq");
+
+const TOC = [
+  ["storage", "Where is the data stored?"],
+  ["retention", "How long is it kept?"],
+  ["delete", "Can we delete a session?"],
+  ["access", "Who can see recordings?"],
+  ["passive", "Does it record without a click?"],
+  ["accounts", "Do our users need an account?"],
+  ["performance", "Will it slow down our site?"],
+  ["browsers", "Which browsers work?"],
+  ["customise", "Can we change the button?"],
+] as const;
+
+export default function FaqPage() {
+  return (
+    <DocPage href="/docs/faq" toc={TOC}>
+      <Section id="storage" title="Where is the data stored?">
+        <p>
+          Video recordings and page replays are stored in Amazon S3 in the{" "}
+          <strong>Asia Pacific (Mumbai) region, ap-south-1</strong>, in a
+          private bucket encrypted at rest. Each organisation’s files sit under
+          their own prefix. Session details (transcript, diagnostics, summary
+          and ticket status) are kept in Showbug’s database.
+        </p>
+      </Section>
+
+      <Section id="retention" title="How long is it kept?">
+        <p>
+          Recordings and replays are deleted automatically{" "}
+          <strong>30 days</strong> after upload. After that the session’s page
+          still shows its summary, transcript and diagnostics, without video or
+          replay.
+        </p>
+      </Section>
+
+      <Section id="delete" title="Can we delete a session?">
+        <p>
+          Not from the dashboard yet. Ask your Showbug contact to delete
+          specific sessions or all of a project’s data.
+        </p>
+      </Section>
+
+      <Section id="access" title="Who can see recordings?">
+        <p>
+          Only signed-in members of your organisation, in any role. Ticket links
+          point back to the dashboard, so people who only have access to your
+          tracker see the ticket text but not the recording. See{" "}
+          <A href="/docs/team">Team</A>.
+        </p>
+      </Section>
+
+      <Section id="passive" title="Does it record without a click?">
+        <p>
+          No. Nothing is sent until the user clicks Start and allows tab sharing
+          and the microphone. Before that the loader only keeps recent console
+          and network activity in the page’s memory. See{" "}
+          <A href="/docs/privacy">Privacy and masking</A>.
+        </p>
+      </Section>
+
+      <Section id="accounts" title="Do our users need an account?">
+        <p>
+          No. Anyone on an allowed origin can report. Use{" "}
+          <C>Showbug.identify()</C> to attach your own user id.
+        </p>
+      </Section>
+
+      <Section id="performance" title="Will it slow down our site?">
+        <p>
+          The loader is about 5 KB compressed and loads asynchronously. The
+          recorder downloads only after a click on Start. While a report runs,
+          the tab is being recorded, which uses some CPU.
+        </p>
+      </Section>
+
+      <Section id="browsers" title="Which browsers work?">
+        <p>
+          Desktop Chrome. Other Chromium browsers that can share a single tab,
+          such as Edge, should work but are not tested. On phones, tablets and
+          browsers that cannot record, the button is hidden.
+        </p>
+      </Section>
+
+      <Section id="customise" title="Can we change the button?">
+        <p>Not yet. The button’s position, colours and text are fixed.</p>
+      </Section>
+    </DocPage>
+  );
+}

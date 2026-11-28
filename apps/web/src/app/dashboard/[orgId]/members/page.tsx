@@ -28,7 +28,7 @@ async function Members({ params }: Props) {
         title="Members"
         description="Viewers can watch sessions. Members work with them. Admins manage projects, keys and people. Owners can also make other owners."
       />
-      <Section title={`People (${members.length})`}>
+      <Section flush title={`People (${members.length})`}>
         <MembersTable
           orgId={org.id}
           members={members}

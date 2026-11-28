@@ -1,5 +1,13 @@
 import { EventType, record } from "rrweb";
+import { maskVideo } from "./mask-video";
 import { maskUrl } from "./nav";
+import {
+  BLOCK_SELECTOR,
+  MASK_TEXT_SELECTOR,
+  maskInput,
+  redactCardNumbers,
+  scrubEvent,
+} from "./privacy";
 import { connectMock } from "./realtime/mock";
 import { connectOpenAI } from "./realtime/openai";
 import type { RealtimeClient, RealtimeConnector } from "./realtime/types";
@@ -82,12 +90,14 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   }>("/sessions", { url: maskUrl(location.href), user: opts.user });
   const { sessionId } = created;
 
-  // ---- Recording: screen video + mic + agent voice mixed into one stream -------------------------
+  // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
+  // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.
+  const masked = maskVideo(screen.getVideoTracks()[0]);
   const audioCtx = new AudioContext();
   const mixDest = audioCtx.createMediaStreamDestination();
   audioCtx.createMediaStreamSource(mic).connect(mixDest);
   const recordStream = new MediaStream([
-    ...screen.getVideoTracks(),
+    ...masked.stream.getVideoTracks(),
     ...mixDest.stream.getAudioTracks(),
   ]);
 
@@ -154,11 +164,12 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       if (event.type === EventType.Meta) {
         event.data.href = maskUrl(event.data.href);
       }
-      pendingEvents.push(event);
+      pendingEvents.push(scrubEvent(event));
     },
     maskAllInputs: true,
-    blockSelector: "[data-private]",
-    maskTextSelector: "[data-private]",
+    maskInputFn: maskInput,
+    blockSelector: BLOCK_SELECTOR,
+    maskTextSelector: MASK_TEXT_SELECTOR,
   });
   // SPA route changes show up in the replay as custom events (tag "navigation"); torn down in end().
   const stopNav = opts.subscribeNavigation?.((n) => {
@@ -210,10 +221,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   // ---- Screen frames for the agent: downscaled, rate-limited, only when the view changed ---------
   // Set up before the agent connects so the very first frame can go out before the greeting.
-  const video = document.createElement("video");
-  video.muted = true;
-  video.srcObject = new MediaStream(screen.getVideoTracks());
-  void video.play().catch(() => {});
+  // Frames come from the masked canvas, so the agent never sees a covered field either.
+  const source = masked.canvas;
   const canvas = document.createElement("canvas");
   const probe = document.createElement("canvas");
   probe.width = 32;
@@ -223,9 +232,9 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   /** Returns a JPEG data URL if a frame is due and the view changed (or `force`), else null. */
   const grabFrame = (force: boolean): string | null => {
-    if (video.videoWidth === 0 || video.readyState < 2) return null;
+    if (!masked.ready()) return null;
     const pctx = probe.getContext("2d", { willReadFrequently: true })!;
-    pctx.drawImage(video, 0, 0, probe.width, probe.height);
+    pctx.drawImage(source, 0, 0, probe.width, probe.height);
     const data = pctx.getImageData(0, 0, probe.width, probe.height).data;
     let changed = 1;
     if (lastProbe) {
@@ -240,11 +249,11 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
     canvas.width = FRAME_WIDTH;
     canvas.height = Math.round(
-      (FRAME_WIDTH * video.videoHeight) / video.videoWidth,
+      (FRAME_WIDTH * source.height) / source.width,
     );
     canvas
       .getContext("2d")!
-      .drawImage(video, 0, 0, canvas.width, canvas.height);
+      .drawImage(source, 0, 0, canvas.width, canvas.height);
     lastFrameAt = Date.now();
     return canvas.toDataURL("image/jpeg", 0.6);
   };
@@ -276,7 +285,12 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       mic,
       {
         onTranscript: (s) => {
-          const seg = { ...s, at: Date.now() - startedAt };
+          // A spoken card number is cut from the transcript before it is shown, stored or sent.
+          const seg = {
+            ...s,
+            text: redactCardNumbers(s.text),
+            at: Date.now() - startedAt,
+          };
           transcript.push(seg);
           opts.onTranscript(seg);
         },
@@ -348,7 +362,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       }
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
       void audioCtx.close();
-      video.srcObject = null;
+      masked.stop();
 
       await Promise.race([flushEvents().then(() => uploadChain), sleep(DRAIN_MS)]);
       // /end is safe to repeat, so a dropped connection gets a few more tries.

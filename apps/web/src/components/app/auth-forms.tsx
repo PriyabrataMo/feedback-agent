@@ -93,7 +93,7 @@ export function CreateOrgForm() {
           placeholder="Acme Inc."
           aria-describedby="org-name-hint"
         />
-        <p id="org-name-hint" className="text-xs text-muted-foreground">
+        <p id="org-name-hint" className="text-sm text-muted-foreground">
           Usually your company. You can rename it later and invite your team
           next.
         </p>

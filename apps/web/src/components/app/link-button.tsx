@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cn } from "cn";
 import type { VariantProps } from "class-variance-authority";
 import { buttonVariants } from "@/components/ui/button";
 
@@ -15,7 +16,10 @@ export function LinkButton({
   children: React.ReactNode;
 } & VariantProps<typeof buttonVariants>) {
   return (
-    <Link href={href} className={buttonVariants({ variant, size, className })}>
+    <Link
+      href={href}
+      className={cn(buttonVariants({ variant, size }), className)}
+    >
       {children}
     </Link>
   );

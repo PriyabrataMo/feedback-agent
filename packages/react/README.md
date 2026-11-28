@@ -4,7 +4,7 @@ React component for the Showbug bug-report widget. It loads the same script as t
 plain `<script>` tag and keeps the signed-in user in sync.
 
 Not published to npm yet. Until it is, copy `src/index.tsx` into your app, or use the
-script tag (see `docs/integration.md`).
+script tag (see `/docs/install` in the app, or `docs/integration.md`).
 
 ```tsx
 import { Showbug } from "@showbug/react";
@@ -14,7 +14,7 @@ export function App() {
     <>
       {/* your app */}
       <Showbug
-        projectKey="pk_live_..."
+        projectKey="pk_your_project_key"
         apiUrl="https://api.showbugai.com"
         user={{ userId: "u_123", accountId: "acme", plan: "pro" }}
       />

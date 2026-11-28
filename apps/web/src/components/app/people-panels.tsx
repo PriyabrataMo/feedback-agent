@@ -31,6 +31,7 @@ import { FormError } from "./bits";
 import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
+import { time, useSort } from "./sort";
 
 const ROLE_LABEL: Record<Role, string> = {
   viewer: "Viewer",
@@ -89,22 +90,31 @@ export function MembersTable({
 }) {
   const [pending, start] = useTransition();
   const manages = atLeast(myRole, "admin");
+  const { sorted, head } = useSort(
+    members,
+    {
+      person: (m) => (m.name || m.email).toLowerCase(),
+      role: (m) => ROLES.indexOf(m.role),
+      joined: (m) => time(m.joinedAt),
+    },
+    { key: "role", desc: true },
+  );
 
   return (
     <div className="overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Person</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>Joined</TableHead>
-            <TableHead>
+            {head("person", "Person", "pl-5")}
+            {head("role", "Role")}
+            {head("joined", "Joined")}
+            <TableHead className="pr-5">
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {members.map((member) => {
+          {sorted.map((member) => {
             const shown = member.name || member.email;
             const self = member.userId === myId;
             // Admins manage everyone but owners; owners manage everyone.
@@ -114,9 +124,9 @@ export function MembersTable({
               (member.role !== "owner" || myRole === "owner");
             return (
               <TableRow key={member.userId}>
-                <TableCell>
-                  <span className="flex items-center gap-2.5">
-                    <Avatar size="sm">
+                <TableCell className="pl-5">
+                  <span className="flex items-center gap-3">
+                    <Avatar>
                       {member.pictureUrl && (
                         <AvatarImage
                           src={member.pictureUrl}
@@ -137,7 +147,7 @@ export function MembersTable({
                         )}
                       </span>
                       {member.name && (
-                        <span className="block truncate text-xs text-muted-foreground">
+                        <span className="block truncate text-sm text-muted-foreground">
                           {member.email}
                         </span>
                       )}
@@ -167,7 +177,7 @@ export function MembersTable({
                 <TableCell>
                   <LocalTime iso={member.joinedAt} dateOnly />
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="pr-5 text-right">
                   {editable && (
                     <ConfirmButton
                       label="Remove"
@@ -254,9 +264,9 @@ export function InvitePanel({
       {link && (
         <div
           role="status"
-          className="space-y-2 rounded-lg border border-border bg-muted/60 p-4"
+          className="space-y-2 rounded-md border-l-4 border-l-primary bg-accent p-4"
         >
-          <p className="text-sm">
+          <p className="text-[0.9375rem]">
             Send this link to <strong>{link.email}</strong>. It works once, for
             that address only, and expires in 7 days. It is shown only now.
           </p>
@@ -268,7 +278,10 @@ export function InvitePanel({
       )}
 
       {invites.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-md border border-border">
+          <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-[0.9375rem] font-semibold">
+            Pending invites ({invites.length})
+          </h3>
           <Table>
             <TableHeader>
               <TableRow>

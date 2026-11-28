@@ -54,22 +54,25 @@ async function SignIn({
       {google ? (
         <GoogleButton next={next} />
       ) : demo ? null : (
-        <p className="rounded-lg border border-border bg-muted/60 p-3 text-sm text-muted-foreground">
+        <p className="rounded-md bg-lz-yellow p-3 text-sm text-lz-yellow-fg">
           Google sign-in is not configured on this server. Set GOOGLE_CLIENT_ID
           and GOOGLE_CLIENT_SECRET (see docs/google-oauth.md).
         </p>
       )}
       {dev && (
         <div className="space-y-3 border-t border-border pt-5">
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          <p className="text-sm font-semibold text-muted-foreground">
             Local development only
           </p>
           <DevSignIn next={next} />
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
+      <p className="text-center text-sm text-muted-foreground">
         By continuing you agree to use Showbug only on sites you operate.{" "}
-        <Link href="/docs" className="underline underline-offset-2">
+        <Link
+          href="/docs"
+          className="font-medium text-primary underline-offset-2 hover:underline"
+        >
           Read the integration guide
         </Link>
         .

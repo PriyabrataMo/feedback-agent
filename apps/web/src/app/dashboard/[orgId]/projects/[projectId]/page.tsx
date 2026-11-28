@@ -36,12 +36,6 @@ async function ProjectView({ params }: { params: Params }) {
 
   return (
     <>
-      <Link
-        href={`/dashboard/${org.id}`}
-        className="text-sm text-muted-foreground underline underline-offset-2"
-      >
-        ← Projects
-      </Link>
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-3">
@@ -49,10 +43,14 @@ async function ProjectView({ params }: { params: Params }) {
             <StatusDot status={project.status} />
           </span>
         }
-        description={`Project ID ${project.id}`}
+        description={
+          <>
+            Project ID <code className="sb-code">{project.id}</code>
+          </>
+        }
       >
         <LinkButton
-          variant="outline"
+          variant="default"
           href={`/dashboard/${org.id}/sessions?project=${seg(project.id)}`}
         >
           View sessions
@@ -66,7 +64,10 @@ async function ProjectView({ params }: { params: Params }) {
             Paste this on every page where people should be able to report a
             problem. It adds a “Report a problem” button; nothing is recorded
             until someone clicks it and agrees to share their tab.{" "}
-            <Link href="/docs" className="underline underline-offset-2">
+            <Link
+              href="/docs"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
               Full guide
             </Link>
           </>
@@ -79,13 +80,14 @@ async function ProjectView({ params }: { params: Params }) {
             publicKey={activeKey.publicKey}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-base text-muted-foreground">
             This project has no active key. Create one below to get the snippet.
           </p>
         )}
       </Section>
 
       <Section
+        flush
         title="Keys"
         description="Public keys identify this project from the browser. They are safe to ship in your HTML: a key only works from the allowed origins below."
       >

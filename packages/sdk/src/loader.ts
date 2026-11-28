@@ -1,5 +1,6 @@
 import { installContextCollector, subscribeDiagnostics } from "./context";
 import { subscribeNavigation } from "./nav";
+import { WIDGET_CLASS } from "./privacy";
 import type {
   EndUser,
   SessionHandle,
@@ -51,6 +52,7 @@ if (!publicKey || !scriptUrl) {
 
   const host = document.createElement("div");
   host.setAttribute("data-private", "");
+  host.className = WIDGET_CLASS;
   host.style.cssText =
     "position:fixed;right:20px;bottom:20px;z-index:2147483647;";
   const root = host.attachShadow({ mode: "closed" });
@@ -80,7 +82,7 @@ if (!publicKey || !scriptUrl) {
     <div class="panel" role="dialog" aria-label="Report a problem" hidden>
       <div class="intro">
         <h4>Tell us what went wrong</h4>
-        <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. Your screen video, audio, a replay of the page, and recent console/network diagnostics are recorded so the team can fix the problem. Network bodies, headers, and URL query values are not recorded. Fields marked private are hidden from the replay only, not from the video.</p>
+        <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. Your screen video, audio, a replay of the page, and recent console/network diagnostics are recorded so the team can fix the problem. Network bodies, headers, and URL query values are not recorded. Card numbers, passwords and fields marked private are hidden from the video and the replay.</p>
         <p class="error" role="alert"></p>
         <div class="row"><button class="primary start">Start</button><button class="ghost cancel">Cancel</button></div>
       </div>
