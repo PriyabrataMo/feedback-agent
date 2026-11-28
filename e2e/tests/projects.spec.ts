@@ -1,6 +1,6 @@
 import { rand } from "../support/api";
 import { act } from "../support/act";
-import { API_URL, BASE_URL, UX_FIXES } from "../support/env";
+import { API_URL, BASE_URL } from "../support/env";
 import { expect, test } from "../support/fixtures";
 
 test("create a project, copy its snippet, edit its origins, create and revoke a key", async ({
@@ -61,43 +61,30 @@ test("create a project, copy its snippet, edit its origins, create and revoke a 
       "https://shop.test\nhttp://localhost:3000",
     );
 
-    if (UX_FIXES) {
-      // A pasted address is tidied up: a missing scheme is added and a path dropped, and the toast says so.
-      await origins.fill("https://shop.test/checkout\napp.shop.test");
-      await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(page.getByText("Project saved")).toBeVisible();
-      await expect(
-        page.getByText(
-          "https://shop.test/checkout was saved as https://shop.test (path removed).",
-        ),
-      ).toBeVisible();
-      await expect(
-        page.getByText("app.shop.test was saved as https://app.shop.test."),
-      ).toBeVisible();
+    // A pasted address is tidied up: a missing scheme is added and a path dropped, and the toast says so.
+    await origins.fill("https://shop.test/checkout\napp.shop.test");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Project saved")).toBeVisible();
+    await expect(
+      page.getByText(
+        "https://shop.test/checkout was saved as https://shop.test (path removed).",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("app.shop.test was saved as https://app.shop.test."),
+    ).toBeVisible();
 
-      await page.reload();
-      await expect(page.getByLabel("Allowed origins")).toHaveValue(
-        "https://shop.test\nhttps://app.shop.test",
-      );
+    await page.reload();
+    await expect(page.getByLabel("Allowed origins")).toHaveValue(
+      "https://shop.test\nhttps://app.shop.test",
+    );
 
-      // What is still not an origin (a wildcard here) is refused, beside the field.
-      await act.fill(page.getByLabel("Allowed origins"), "*.shop.test");
-      await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(
-        page.getByText(
-          /Each origin must look like https:\/\/app\.example\.com/,
-        ),
-      ).toBeVisible();
-    } else {
-      // Until the UX fixes an origin is saved as it is written.
-      await origins.fill("https://shop.test\nhttps://app.shop.test");
-      await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(page.getByText("Project saved")).toBeVisible();
-      await page.reload();
-      await expect(page.getByLabel("Allowed origins")).toHaveValue(
-        "https://shop.test\nhttps://app.shop.test",
-      );
-    }
+    // What is still not an origin (a wildcard here) is refused, beside the field.
+    await act.fill(page.getByLabel("Allowed origins"), "*.shop.test");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(
+      page.getByText(/Each origin must look like https:\/\/app\.example\.com/),
+    ).toBeVisible();
   });
 
   await test.step("create a labelled key", async () => {

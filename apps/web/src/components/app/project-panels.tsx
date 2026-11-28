@@ -4,9 +4,11 @@ import { snippets, type SnippetTab as Tab } from "@/lib/snippets";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -25,19 +27,22 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { Limits, Project, ProjectKey } from "@/lib/platform";
+import { normalizeOrigins } from "@/lib/origins";
 import { changes } from "@/lib/query/changes";
 import { FormError, Lozenge } from "./bits";
 import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
+import { Field } from "./field";
 import { LocalTime } from "./local-time";
+import { RelativeTime } from "./relative-time";
 import { time, useSort } from "./sort";
 import { Form } from "./until-hydrated";
 
-const parseOrigins = (value: string) =>
-  value
-    .split(/[\s,]+/)
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
+type Failure = { code?: string; message: string };
+const failure = (result: { error: string; code?: string }): Failure => ({
+  code: result.code,
+  message: result.error,
+});
 
 export function NewProjectDialog({
   orgId,
@@ -49,27 +54,42 @@ export function NewProjectDialog({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
+  // Each failure goes under the field it is about; the rest stays at the foot of the form.
+  const originsError = error?.code === "invalid_origins" ? error.message : null;
+  const nameError = error?.code === "slug_taken" ? error.message : null;
 
-  function submit(form: FormData) {
+  // onSubmit, not a form action: React empties a form once its action finishes, failed or not.
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const { origins, notes } = normalizeOrigins(
+      String(form.get("origins") ?? ""),
+    );
     setError(null);
     start(async () => {
       const result = await changes.createProject(
         orgId,
         String(form.get("name") ?? "").trim(),
-        parseOrigins(String(form.get("origins") ?? "")),
+        origins,
       );
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
+      if (!result.ok) return setError(failure(result));
       setOpen(false);
+      toast.success("Project created", {
+        description: notes.join(" ") || undefined,
+      });
       router.push(`/dashboard/${orgId}/projects/${result.data.id}`);
     });
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
       <DialogTrigger
         render={<Button variant={primary ? "default" : "outline"} />}
       >
@@ -77,7 +97,7 @@ export function NewProjectDialog({
         New project
       </DialogTrigger>
       <DialogContent>
-        <form action={submit} className="space-y-4">
+        <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
             <DialogDescription>
@@ -85,36 +105,40 @@ export function NewProjectDialog({
               allowed origins and limits.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="project-name">Name</Label>
-            <Input
-              id="project-name"
-              name="name"
-              required
-              maxLength={80}
-              placeholder="Acme web app"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="project-origins">Allowed origins</Label>
-            <textarea
-              id="project-origins"
-              name="origins"
-              required
-              className={textareaClass}
-              placeholder={"https://app.example.com\nhttp://localhost:3000"}
-              aria-describedby="project-origins-hint"
-            />
-            <p
-              id="project-origins-hint"
-              className="text-sm text-muted-foreground"
-            >
-              One per line. The widget only works on pages served from these
-              origins. You can change them later.
-            </p>
-          </div>
-          <FormError message={error} />
+          <Field id="project-name" label="Name" error={nameError}>
+            {(control) => (
+              <Input
+                {...control}
+                name="name"
+                required
+                maxLength={80}
+                placeholder="Acme web app"
+              />
+            )}
+          </Field>
+          <Field
+            id="project-origins"
+            label="Allowed origins"
+            error={originsError}
+            hint="One per line. The widget only works on pages served from these origins. A path is removed and a missing http(s):// is added. You can change them later."
+          >
+            {(control) => (
+              <textarea
+                {...control}
+                name="origins"
+                required
+                className={textareaClass}
+                placeholder={"https://app.example.com\nhttp://localhost:3000"}
+              />
+            )}
+          </Field>
+          <FormError
+            message={originsError || nameError ? null : error?.message}
+          />
           <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
             <Button type="submit" disabled={pending}>
               {pending ? "Creating…" : "Create project"}
             </Button>
@@ -172,80 +196,94 @@ export function ProjectSettings({
   canEdit: boolean;
 }) {
   const [pending, start] = useTransition();
+  const [error, setError] = useState<Failure | null>(null);
+  const originsError = error?.code === "invalid_origins" ? error.message : null;
+  const limitsError = error?.code === "invalid_limits" ? error.message : null;
+  const nameError = error?.code === "slug_taken" ? error.message : null;
 
-  function save(form: FormData) {
+  function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
     const limits = Object.fromEntries(
       LIMIT_FIELDS.map(({ key }) => [key, Number(form.get(key))]),
     ) as Limits;
+    const { origins, notes } = normalizeOrigins(
+      String(form.get("origins") ?? ""),
+    );
+    setError(null);
     start(async () => {
-      await run(
-        () =>
-          changes.updateProject(orgId, project.id, {
-            name: String(form.get("name") ?? "").trim(),
-            allowedOrigins: parseOrigins(String(form.get("origins") ?? "")),
-            limits,
-          }),
-        "Project saved",
-      );
+      const result = await changes.updateProject(orgId, project.id, {
+        name: String(form.get("name") ?? "").trim(),
+        allowedOrigins: origins,
+        limits,
+      });
+      if (!result.ok) return setError(failure(result));
+      toast.success("Project saved", {
+        description: notes.join(" ") || undefined,
+      });
     });
   }
 
   return (
-    <Form action={save} className="space-y-5">
+    <Form onSubmit={save} className="space-y-5">
       <fieldset disabled={!canEdit || pending} className="space-y-5">
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-name">Name</Label>
-          <Input
-            id="settings-name"
-            name="name"
-            required
-            maxLength={80}
-            defaultValue={project.name}
-            className="max-w-md"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-origins">Allowed origins</Label>
-          <textarea
-            id="settings-origins"
-            name="origins"
-            required
-            className={`${textareaClass} max-w-md`}
-            defaultValue={project.allowedOrigins.join("\n")}
-            aria-describedby="settings-origins-hint"
-          />
-          <p
-            id="settings-origins-hint"
-            className="text-sm text-muted-foreground"
-          >
-            One per line, scheme and host only (https://app.example.com). A
-            request from any other origin is refused.
-          </p>
-        </div>
+        <Field
+          id="settings-name"
+          label="Name"
+          error={nameError}
+          className="max-w-md"
+        >
+          {(control) => (
+            <Input
+              {...control}
+              name="name"
+              required
+              maxLength={80}
+              defaultValue={project.name}
+            />
+          )}
+        </Field>
+        <Field
+          id="settings-origins"
+          label="Allowed origins"
+          error={originsError}
+          className="max-w-md"
+          hint="One per line, scheme and host only (https://app.example.com). A path is removed and a missing http(s):// is added. A request from any other origin is refused."
+        >
+          {(control) => (
+            <textarea
+              {...control}
+              name="origins"
+              required
+              className={`${textareaClass} max-w-md`}
+              defaultValue={project.allowedOrigins.join("\n")}
+            />
+          )}
+        </Field>
         <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
           {LIMIT_FIELDS.map(({ key, label, hint, min, max }) => (
-            <div key={key} className="space-y-1.5">
-              <Label htmlFor={`limit-${key}`}>{label}</Label>
-              <Input
-                id={`limit-${key}`}
-                name={key}
-                type="number"
-                inputMode="numeric"
-                required
-                min={min}
-                max={max}
-                defaultValue={project.limits[key]}
-                aria-describedby={`limit-${key}-hint`}
-              />
-              <p
-                id={`limit-${key}-hint`}
-                className="text-sm text-muted-foreground"
-              >
-                {hint}
-              </p>
-            </div>
+            <Field key={key} id={`limit-${key}`} label={label} hint={hint}>
+              {(control) => (
+                <Input
+                  {...control}
+                  name={key}
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  min={min}
+                  max={max}
+                  defaultValue={project.limits[key]}
+                  aria-invalid={limitsError ? true : undefined}
+                />
+              )}
+            </Field>
           ))}
         </div>
+        <FormError
+          message={
+            limitsError || (originsError || nameError ? null : error?.message)
+          }
+        />
       </fieldset>
       {canEdit ? (
         <Button type="submit" disabled={pending}>
@@ -368,7 +406,7 @@ export function KeysPanel({
                   <LocalTime iso={key.createdAt} dateOnly />
                 </TableCell>
                 <TableCell>
-                  <LocalTime iso={key.lastUsedAt} />
+                  <RelativeTime iso={key.lastUsedAt} />
                 </TableCell>
                 <TableCell className="pr-5 text-right">
                   {canEdit && key.status === "active" && (
@@ -454,7 +492,7 @@ export function InstallSnippets({
             aria-selected={tab === id}
             aria-controls="snippet-panel"
             onClick={() => setTab(id)}
-            className={`-mb-px border-b-2 px-1 pb-2 text-[0.9375rem] font-semibold outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`-mb-px border-b-2 px-1 pb-2 text-body font-semibold outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring ${
               tab === id
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:border-input/50 hover:text-foreground"

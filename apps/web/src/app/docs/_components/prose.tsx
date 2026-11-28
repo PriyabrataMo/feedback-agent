@@ -89,7 +89,7 @@ export function Callout({
       className={cn("space-y-1 rounded-md border-l-4 border p-4", TONES[tone])}
     >
       <p className="font-semibold">{title}</p>
-      <div className="space-y-2 text-[15px] leading-7">{children}</div>
+      <div className="space-y-2 text-base leading-7">{children}</div>
     </div>
   );
 }

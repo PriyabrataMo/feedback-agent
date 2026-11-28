@@ -96,6 +96,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     realtime: ClientSessionInfo;
   }>("/sessions", { url: maskUrl(location.href), user: opts.user });
   const { sessionId } = created;
+  opts.onStarted?.({ maxSeconds: created.maxSessionSeconds });
 
   // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
   // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.

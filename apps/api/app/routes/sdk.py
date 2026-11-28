@@ -15,6 +15,7 @@ from ..http import (
     read_body,
     read_json,
 )
+from ..integrations import summary
 from ..privacy import redact_card_numbers
 from ..projects import Project
 from ..ratelimit import address_key, hash_ip
@@ -30,6 +31,7 @@ from ..tenancy.limits import (
 )
 from ..tenancy.media import media_extension
 from ..tenancy.recordings import LocalSessions, Recordings, recordings_for
+from ..tenancy.scope import ProjectScope
 from ..urls import mask_url
 
 router = APIRouter(prefix="/api/v1/sessions")
@@ -360,6 +362,9 @@ async def end_session(session_id: str, request: Request):
         worker.enqueue(session_id)  # never raises; ticket failures don't affect this response
     else:
         worker.wake()
+        # Whatever the project is connected to, the report gets a title and a summary.
+        if project.org_id:
+            summary.start(request.app.state, ProjectScope(project.org_id, project.id), session_id)
     return jsend({"ok": True}, 200, origin)
 
 

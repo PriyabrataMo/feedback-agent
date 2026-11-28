@@ -1,0 +1,284 @@
+import { CodeBlock } from "@/components/app/copy";
+import { DocPage } from "../_components/doc-page";
+import { A, C, Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
+import { docMetadata } from "../_lib/pages";
+
+export const metadata = docMetadata("/docs/integrations");
+
+const TOC = [
+  ["connect", "Connecting"],
+  ["log", "The delivery log"],
+  ["webhooks", "Webhooks"],
+  ["payload", "Events and payload"],
+  ["verify", "Verifying the signature"],
+  ["retries", "Retries and limits"],
+] as const;
+
+const PAYLOAD = `{
+  "id": "evt_0123456789abcdef",
+  "type": "session.completed",
+  "created_at": "2026-11-28T10:00:00.000Z",
+  "data": {
+    "session_id": "ses_…",
+    "project_id": "prj_…",
+    "org_id": "org_…",
+    "session": {
+      "url": "https://app.example.com/settings/billing",
+      "started_at": "2026-11-28T09:58:00.000Z",
+      "ended_at": "2026-11-28T10:00:00.000Z",
+      "recording_url": "https://showbugai.com/dashboard/org_…/sessions/ses_…"
+    },
+    "report": {
+      "title": "Save button does nothing on the billing page",
+      "summary": "The user changed the billing email and clicked Save…",
+      "expected": "A confirmation that the email was saved",
+      "actual": "Nothing happens; a 500 appears in the network log",
+      "repro_steps": ["Open /settings/billing", "Change the email", "Click Save"],
+      "severity": "high",
+      "area": "billing",
+      "frequency": "always",
+      "confidence": "medium",
+      "missing_info": [],
+      "body_markdown": "## Summary\\n…"
+    }
+  }
+}`;
+
+const VERIFY_NODE = `import crypto from "node:crypto";
+
+// rawBody: the exact bytes received (not re-serialised JSON).
+export function verifyShowbug(rawBody, header, secret) {
+  const parts = header.split(",").map((part) => part.split("="));
+  const t = parts.find(([key]) => key === "t")?.[1];
+  if (!t || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(\`\${t}.\`)
+    .update(rawBody)
+    .digest("hex");
+  // After a secret rotation the header carries two v1 values: either may match.
+  return parts.some(
+    ([key, value]) =>
+      key === "v1" &&
+      value.length === expected.length &&
+      crypto.timingSafeEqual(Buffer.from(value), Buffer.from(expected)),
+  );
+}`;
+
+const VERIFY_PY = `import hashlib, hmac, time
+
+def verify_showbug(raw_body: bytes, header: str, secret: str) -> bool:
+    parts = [p.split("=", 1) for p in header.split(",")]
+    t = next((v for k, v in parts if k == "t"), "")
+    if not t.isdigit() or abs(time.time() - int(t)) > 300:
+        return False
+    mac = hmac.new(secret.encode(), t.encode() + b"." + raw_body, hashlib.sha256)
+    # After a secret rotation the header carries two v1 values: either may match.
+    return any(k == "v1" and hmac.compare_digest(v, mac.hexdigest()) for k, v in parts)`;
+
+export default function IntegrationsPage() {
+  return (
+    <DocPage href="/docs/integrations" toc={TOC}>
+      <Section id="connect" title="Connecting">
+        <p>
+          Each project has its own destinations, on the project’s{" "}
+          <C>Integrations</C> page. A project can have up to 10. Owners and
+          admins can connect and change them; everyone else can see them and the
+          delivery log. Credentials are encrypted and never shown again.
+        </p>
+        <RefTable
+          head={["Destination", "How to connect", "What it does"]}
+          rows={[
+            [
+              "Linear",
+              "Connect Linear (OAuth), where the server offers it, or paste a personal API key from Linear → Settings → Security & access.",
+              "Creates an issue for every finished report, in the team you pick.",
+            ],
+            [
+              "GitHub Issues",
+              "Install the GitHub App, where the server offers it, or paste a fine-grained token with Issues: read and write on the repositories you want reports in.",
+              "Opens an issue in the repository you pick, with your labels.",
+            ],
+            [
+              "Webhook",
+              "Enter an https endpoint and choose the events. The signing secret is shown once.",
+              "Sends each event as signed JSON to your own system.",
+            ],
+          ]}
+        />
+        <p>
+          Each connect dialog links to the page where the key or token is made.
+          Use <C>Test connection</C> (Linear, GitHub) or <C>Send test event</C>{" "}
+          (webhook) to check one. A test also shows as a row in the delivery log
+          marked <C>Test</C>, and is never retried.
+        </p>
+        <p>
+          A destination can be paused and resumed while you fix something.
+          Removing a destination cancels its pending deliveries. Issues already
+          created stay where they are.
+        </p>
+      </Section>
+
+      <Section id="log" title="The delivery log">
+        <p>
+          Every report that finishes makes one delivery per destination. The
+          project’s Integrations page lists them, newest first, with the
+          report’s title linking to the session.
+        </p>
+        <RefTable
+          head={["Status", "Meaning"]}
+          rows={[
+            [
+              <C key="s">Pending</C>,
+              "Waiting for its first try, or for the next one after a failure.",
+            ],
+            [<C key="s">Sending</C>, "A worker has it right now."],
+            [
+              <C key="s">Delivered</C>,
+              "The tracker or your endpoint accepted it.",
+            ],
+            [
+              <C key="s">Failed</C>,
+              "Out of tries, or refused for good. Admins can retry it.",
+            ],
+            [<C key="s">Cancelled</C>, "The destination was removed first."],
+          ]}
+        />
+        <Ul>
+          <li>
+            <strong>1 of 12 tries</strong> counts the sends so far against the
+            most a delivery gets.
+          </li>
+          <li>
+            Expand a row for its ids, the HTTP status, how long it took and the
+            raw error. A destination only shows a red <C>Last error</C> while no
+            delivery has succeeded since.
+          </li>
+          <li>
+            Filter by status. A session’s own page lists its deliveries under
+            the Ticket section.
+          </li>
+        </Ul>
+      </Section>
+
+      <Section id="webhooks" title="Webhooks">
+        <p>
+          Showbug sends a <C>POST</C> with a JSON body to your endpoint for each
+          event you chose. Answer with any 2xx within 10 seconds. These headers
+          come with it:
+        </p>
+        <RefTable
+          head={["Header", "Value"]}
+          rows={[
+            [<C key="h">Content-Type</C>, <C key="v">application/json</C>],
+            [
+              <C key="h">Showbug-Event-Id</C>,
+              "The same on every retry of one event. Use it to ignore duplicates.",
+            ],
+            [
+              <C key="h">Showbug-Signature</C>,
+              <span key="v">
+                <C>t=&lt;unix&gt;,v1=&lt;hex&gt;</C>: the hex HMAC-SHA256 of{" "}
+                <C>{"{t}.{raw body}"}</C> with your <C>whsec_…</C> secret.
+              </span>,
+            ],
+          ]}
+        />
+        <p>
+          <C>Rotate secret</C> makes a new one. For 24 hours each delivery
+          carries two <C>v1=</C> values, so you can switch your receiver over
+          without dropping events.
+        </p>
+      </Section>
+
+      <Section id="payload" title="Events and payload">
+        <RefTable
+          head={["Event", "Sent when", "data"]}
+          rows={[
+            [
+              <C key="e">session.completed</C>,
+              "a session ends",
+              "session_id, project_id, org_id, session (url, started_at, ended_at, recording_url) and report (title, summary, expected, actual, repro_steps, severity…)",
+            ],
+            [
+              <C key="e">ticket.created</C>,
+              "a Linear or GitHub issue was made for the session",
+              "ticket (provider, externalId, url)",
+            ],
+            [
+              <C key="e">ping</C>,
+              "you press Send test event",
+              "destination_id and a short message",
+            ],
+          ]}
+        />
+        <CodeBlock code={PAYLOAD} />
+        <RefTable
+          head={["Field", "Values"]}
+          rows={[
+            [<C key="f">severity</C>, "low, medium, high, critical"],
+            [<C key="f">frequency</C>, "always, sometimes, once, unknown"],
+            [
+              <C key="f">confidence</C>,
+              "low, medium, high: could a developer act on it without asking the user?",
+            ],
+            [
+              <C key="f">body_markdown</C>,
+              "The full ticket text, ready to paste into any tracker.",
+            ],
+          ]}
+        />
+        <p>New fields may be added; ignore ones you do not know.</p>
+      </Section>
+
+      <Section id="verify" title="Verifying the signature">
+        <Ol>
+          <li>Take the raw request body, not re-serialised JSON.</li>
+          <li>
+            Compute the HMAC-SHA256 of <C>{"{t}.{raw body}"}</C> with your
+            secret and compare it, in constant time, with each <C>v1=</C> value.
+          </li>
+          <li>
+            Reject the request if <C>t</C> is more than 5 minutes old.
+          </li>
+        </Ol>
+        <p className="font-semibold">Node.js</p>
+        <CodeBlock code={VERIFY_NODE} />
+        <p className="font-semibold">Python</p>
+        <CodeBlock code={VERIFY_PY} />
+      </Section>
+
+      <Section id="retries" title="Retries and limits">
+        <Ul>
+          <li>
+            A timeout, a network error, 408, 425, 429 or a 5xx is retried, up to
+            12 times, with a growing wait (between 30 seconds and up to 6 hours;{" "}
+            <C>Retry-After</C> is respected). Any other 4xx, or a redirect, is
+            permanent and stops after 3 tries.
+          </li>
+          <li>
+            After 5 failures in a row a destination backs off for a while (1
+            minute, doubling, up to 1 hour) and its queued deliveries wait.
+            Other projects are not held up.
+          </li>
+          <li>
+            A webhook URL must be https, and its host must resolve only to
+            public addresses. Redirects are not followed.
+          </li>
+          <li>
+            Rate limits per destination, per minute: Linear 60, GitHub 30,
+            webhook 120.
+          </li>
+        </Ul>
+        <Callout title="Sent by hand">
+          <p>
+            Failed deliveries can be retried from the delivery log, or all of a
+            session’s at once with <C>Retry ticket</C> on its page. See{" "}
+            <A href="/docs/tickets">Tickets</A> for what a ticket contains.
+          </p>
+        </Callout>
+      </Section>
+    </DocPage>
+  );
+}

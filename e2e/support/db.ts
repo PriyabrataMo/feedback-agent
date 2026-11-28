@@ -36,6 +36,8 @@ export class TestDb {
       ageDays?: number;
       status?: "abandoned";
       summary?: string;
+      /** The title the summary wrote. Every ended session is drafted on its own, so seed a title to pin the one shown. */
+      title?: string;
       /** A tracker that refused the ticket: needs a live Linear or GitHub to happen for real. */
       ticketFailed?: string;
     },
@@ -47,6 +49,7 @@ export class TestDb {
     }
     if (fields.status) set.status = fields.status;
     if (fields.summary) set.summary = fields.summary;
+    if (fields.title) set["ticket_draft.title"] = fields.title;
     if (fields.ticketFailed) {
       Object.assign(set, {
         ticket_status: "failed",

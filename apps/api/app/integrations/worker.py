@@ -20,18 +20,17 @@ import httpx
 
 from ..mail import jobs as mail_jobs
 from ..state import Services
-from ..tenancy.recordings import iso, session_of
+from ..tenancy.recordings import iso
 from ..tenancy.scope import ProjectScope
 from ..tickets import TicketDraft, TicketError, TicketResult
 from ..tickets.linear import LinearSink
 from ..tickets.sanitize import clean_line
-from ..worker.render import build_draft
 from ..worker.settings import TicketSettings
-from ..worker.summarize import build_facts, summarize
 from . import github, linear, webhook
 from .destinations import RATE_PER_MINUTE, SECRETS, open_, seal
 from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
 from .ssrf import Resolver, system_resolver
+from .summary import ensure_draft
 
 log = logging.getLogger("showbug.deliveries")
 
@@ -353,35 +352,7 @@ class DeliveryWorker:
         return await self._github.token(str(config["installation_id"]), config.get("repo_id"))
 
     async def _draft(self, views: Any, row: dict[str, Any]) -> TicketDraft:
-        """Summarise once per session; every destination and retry reuses the stored draft."""
-        if row.get("ticket_draft"):
-            return TicketDraft.from_dict(row["ticket_draft"])
-        session = session_of(row)
-        facts = build_facts(session)
-        summary = await summarize(facts, self._tickets, self._client)
-        draft = build_draft(
-            project_id=row["project_id"],
-            org_id=row["org_id"],
-            session_id=row["_id"],
-            facts=facts,
-            summary=summary,
-            settings=self._tickets,
-        )
-        res = await views.coll("sessions").update_one(
-            {"_id": row["_id"], "ticket_draft": None},
-            {
-                "$set": {
-                    "ticket_draft": draft.to_dict(),
-                    "summary": draft.summary,
-                    "repro_steps": draft.repro_steps,
-                }
-            },
-        )
-        if res.matched == 0:  # another worker summarised first: use theirs
-            again = await views.coll("sessions").find_one({"_id": row["_id"]})
-            if again and again.get("ticket_draft"):
-                return TicketDraft.from_dict(again["ticket_draft"])
-        return draft
+        return await ensure_draft(views, row, self._tickets, self._client)
 
     # --- outcomes ----------------------------------------------------------------------------------
 

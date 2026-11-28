@@ -18,6 +18,7 @@ from .. import pagination
 from ..api_models import SessionDetail, Sessions, TicketRetry
 from ..db import Contains, Unavailable
 from ..http import parse_json
+from ..integrations import summary
 from ..integrations.manage import retry_session
 from ..sessions import Session
 from ..state import ServicesDep
@@ -26,6 +27,7 @@ from ..tenancy import deletion
 from ..tenancy import projects as projects_logic
 from ..tenancy.errors import Invalid, NotFound
 from ..tenancy.recordings import session_of
+from ..tenancy.scope import ProjectScope
 from .deps import ActorDep, IntegrationsWrite, SessionsDelete, SessionsPage, SessionsRead, no_store
 
 router = APIRouter(prefix="/api/v1/orgs/{org_id}/sessions", dependencies=[Depends(no_store)])
@@ -278,7 +280,14 @@ async def list_sessions(
 async def session_detail(
     session_id: str, request: Request, services: ServicesDep, access: SessionsRead
 ) -> dict[str, Any]:
-    return await detail_of(request, await _owned(services, access, session_id))
+    session = await _owned(services, access, session_id)
+    detail = await detail_of(request, session)
+    if session.summary_status == "pending":
+        # Ended without a draft (a restart lost it, or it predates this): make it now and say so.
+        summary.start(
+            request.app.state, ProjectScope(access.scope.org_id, session.project_id), session.id
+        )
+    return detail
 
 
 @router.get(

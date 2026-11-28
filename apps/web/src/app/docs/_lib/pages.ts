@@ -57,7 +57,13 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/tickets",
         title: "Tickets",
         description:
-          "How reports become tickets in Linear or your own webhook, and how to verify one.",
+          "What a report becomes in Linear or GitHub, and what is in the ticket.",
+      },
+      {
+        href: "/docs/integrations",
+        title: "Integrations",
+        description:
+          "Connect Linear, GitHub Issues or a webhook to a project, read the delivery log, and verify a webhook.",
       },
       {
         href: "/docs/team",

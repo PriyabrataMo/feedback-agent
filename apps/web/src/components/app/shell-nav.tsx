@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -15,6 +16,7 @@ import {
   Search,
   Settings,
   Users,
+  X,
 } from "lucide-react";
 import { cn } from "cn";
 import { signOut } from "@/app/actions";
@@ -30,6 +32,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { buildCrumbs } from "@/lib/crumbs";
+import { LAST_ORG_COOKIE } from "@/lib/last-org";
 import type { OrgSummary, User } from "@/lib/platform";
 import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
 import { useOrg, useProjects } from "@/lib/query/hooks";
@@ -77,7 +81,7 @@ export function OrgSwitcher({
       >
         <OrgTile name={current.name} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[0.9375rem] font-semibold">
+          <span className="block truncate text-body font-semibold">
             {current.name}
           </span>
           <span className="block text-sm text-muted-foreground capitalize">
@@ -169,7 +173,7 @@ function NavItem({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-2 text-[0.9375rem] font-medium",
+        "relative flex min-w-0 items-center gap-3 rounded-md px-2.5 py-2 text-body font-medium",
         focusRing,
         active
           ? "bg-accent text-accent-foreground before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary"
@@ -203,7 +207,7 @@ export function SideNav({
       </ul>
       {projects.length > 0 && (
         <div>
-          <h2 className="px-2.5 pb-1.5 text-[0.8125rem] font-bold tracking-wide text-muted-foreground uppercase">
+          <h2 className="px-2.5 pb-1.5 text-caption font-semibold tracking-wide text-muted-foreground uppercase">
             Your projects
           </h2>
           <ul className="flex flex-col gap-0.5">
@@ -286,14 +290,6 @@ export function MobileNav({
   );
 }
 
-const SECTION: Record<string, string> = {
-  "": "Projects",
-  projects: "Projects",
-  sessions: "Sessions",
-  members: "Members",
-  settings: "Settings",
-};
-
 export function Breadcrumbs({
   org,
   projects,
@@ -301,26 +297,11 @@ export function Breadcrumbs({
   org: { id: string; name: string };
   projects: ProjectLink[];
 }) {
-  const { base, rest } = useNav(org.id);
-  const [section = "", id] = (rest ?? "").split("/").filter(Boolean);
-  const crumbs: { label: string; href?: string }[] = [
-    { label: org.name, href: base },
-    {
-      label: SECTION[section] ?? "Projects",
-      href: section && section !== "projects" ? `${base}/${section}` : base,
-    },
-  ];
-  if (id) {
-    crumbs.push({
-      label:
-        section === "projects"
-          ? (projects.find((p) => p.id === id)?.name ?? "Project")
-          : `Session ${id.replace(/^ses_/, "").slice(0, 6).toUpperCase()}`,
-    });
-  }
+  const { rest } = useNav(org.id);
+  const crumbs = buildCrumbs(org, rest, projects);
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1 text-[0.9375rem]">
+      <ol className="flex min-w-0 items-center gap-1 text-body">
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1;
           return (
@@ -360,39 +341,108 @@ export function Breadcrumbs({
   );
 }
 
-/** Searches the sessions list (a plain GET form, so it works before hydration too). */
+const typing = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+/**
+ * Searches the sessions list (a plain GET form, so it works before hydration too). It shows what the address
+ * holds, takes the "/" key, and below the lg breakpoint is an icon that opens the box over the top bar.
+ */
 export function SearchBox({ orgId }: { orgId: string }) {
   const params = useSearchParams();
+  const q = params.get("q") ?? "";
   // The filters in the address travel with the search (hidden fields: it is still a plain form), so a search
   // narrows the list that is on screen instead of starting over.
   const kept = Object.entries(parseFilter((name) => params.get(name))).filter(
     ([name]) => name !== "q",
   );
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) input.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        typing(event.target)
+      )
+        return;
+      event.preventDefault();
+      setOpen(true);
+      input.current?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
-    <form
-      role="search"
-      action={`/dashboard/${orgId}/sessions`}
-      className="relative hidden w-72 lg:block"
-    >
-      {kept.map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={value} />
-      ))}
-      <label htmlFor="global-search" className="sr-only">
-        Search sessions
-      </label>
-      <Search
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-      <input
-        id="global-search"
-        name="q"
-        type="search"
-        placeholder="Search sessions"
-        autoComplete="off"
-        className="h-9 w-full rounded-md border border-input/70 bg-background pr-3 pl-8 text-[0.9375rem] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-      />
-    </form>
+    <>
+      <button
+        type="button"
+        aria-label="Search sessions"
+        onClick={() => setOpen(true)}
+        className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+      >
+        <Search aria-hidden="true" className="size-[18px]" />
+      </button>
+      <form
+        role="search"
+        action={`/dashboard/${orgId}/sessions`}
+        onKeyDown={(event) => event.key === "Escape" && setOpen(false)}
+        className={cn(
+          "items-center gap-2 lg:relative lg:flex lg:w-72",
+          open
+            ? "absolute inset-0 z-10 flex bg-background px-4 sm:px-6"
+            : "hidden",
+        )}
+      >
+        {kept.map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
+        <label htmlFor="global-search" className="sr-only">
+          Search sessions
+        </label>
+        <span className="relative min-w-0 flex-1">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <input
+            // A new address (Clear, another search) replaces what was typed.
+            key={q}
+            ref={input}
+            id="global-search"
+            name="q"
+            type="search"
+            defaultValue={q}
+            placeholder="Search sessions"
+            autoComplete="off"
+            className="h-9 w-full rounded-md border border-input/70 bg-background pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-border px-1.5 text-xs text-muted-foreground lg:block"
+          >
+            /
+          </kbd>
+        </span>
+        <button
+          type="button"
+          aria-label="Close search"
+          onClick={() => setOpen(false)}
+          className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+        >
+          <X aria-hidden="true" className="size-[18px]" />
+        </button>
+      </form>
+    </>
   );
 }
 
@@ -419,7 +469,7 @@ export function UserMenu({ user }: { user: User }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-64">
         <div className="px-2 py-2">
-          <p className="truncate text-[0.9375rem] font-semibold">{shown}</p>
+          <p className="truncate text-body font-semibold">{shown}</p>
           {user.name && (
             <p className="truncate text-sm text-muted-foreground">
               {user.email}
@@ -461,10 +511,19 @@ export function Sidebar({ orgId }: { orgId: string }) {
   );
 }
 
+/** Remembers the organisation you are in, so /dashboard opens it next time (app/dashboard/page.tsx). */
+function useRememberOrg(orgId: string) {
+  useEffect(() => {
+    const secure = location.protocol === "https:" ? "; secure" : "";
+    document.cookie = `${LAST_ORG_COOKIE}=${orgId}; path=/; max-age=31536000; samesite=lax${secure}`;
+  }, [orgId]);
+}
+
 /** The top bar: navigation on small screens, breadcrumbs, search, theme and the account menu. */
 export function TopBar({ orgId }: { orgId: string }) {
   const { me, org } = useOrg(orgId);
   const projects = useProjects(org.id);
+  useRememberOrg(org.id);
   return (
     <>
       <MobileNav orgId={org.id} projects={projects} />

@@ -5,7 +5,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -26,6 +25,7 @@ import { changes } from "@/lib/query/changes";
 import { FormError } from "./bits";
 import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
+import { Field } from "./field";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
 import { Form, useHydrated } from "./until-hydrated";
@@ -258,8 +258,16 @@ export function InvitePanel({
   const [pending, start] = useTransition();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ code?: string; message: string } | null>(
+    null,
+  );
   const [link, setLink] = useState<{ email: string; url: string } | null>(null);
+  const emailError = ["invalid_email", "already_member"].includes(
+    error?.code ?? "",
+  )
+    ? error!.message
+    : null;
+  const roleError = error?.code === "invalid_role" ? error.message : null;
 
   // The link is the fallback for an email that does not arrive. Built from where this dashboard is
   // open, so it works wherever it is hosted.
@@ -275,7 +283,7 @@ export function InvitePanel({
     start(async () => {
       const result = await changes.createInvite(orgId, email.trim(), role);
       if (!result.ok) {
-        setError(result.error);
+        setError({ code: result.code, message: result.error });
         return;
       }
       showLink(result.data);
@@ -285,41 +293,43 @@ export function InvitePanel({
 
   return (
     <div className="space-y-5">
-      <Form action={submit} className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="invite-email">Email</Label>
-          <Input
-            id="invite-email"
-            type="email"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="teammate@example.com"
-            className="w-64"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="invite-role">Role</Label>
-          <RoleSelect
-            id="invite-role"
-            label="Role"
-            value={role}
-            mine={myRole}
-            onChange={setRole}
-          />
-        </div>
-        <Button type="submit" disabled={pending}>
+      <Form action={submit} className="flex flex-wrap items-start gap-2">
+        <Field id="invite-email" label="Email" error={emailError}>
+          {(control) => (
+            <Input
+              {...control}
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="teammate@example.com"
+              className="w-64"
+            />
+          )}
+        </Field>
+        <Field id="invite-role" label="Role" error={roleError}>
+          {(control) => (
+            <RoleSelect
+              id={control.id}
+              label="Role"
+              value={role}
+              mine={myRole}
+              onChange={setRole}
+            />
+          )}
+        </Field>
+        <Button type="submit" disabled={pending} className="mt-6">
           {pending ? "Sending…" : "Send invite"}
         </Button>
       </Form>
-      <FormError message={error} />
+      <FormError message={emailError || roleError ? null : error?.message} />
 
       {link && (
         <div
           role="status"
           className="space-y-2 rounded-md border-l-4 border-l-primary bg-accent p-4"
         >
-          <p className="text-[0.9375rem]">
+          <p className="text-body">
             Invitation sent to <strong>{link.email}</strong>. It works once, for
             that address only, and expires in 7 days.
           </p>
@@ -336,7 +346,7 @@ export function InvitePanel({
 
       {invites.length > 0 && (
         <div className="overflow-x-auto rounded-md border border-border">
-          <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-[0.9375rem] font-semibold">
+          <h3 className="border-b border-border bg-muted/40 px-3 py-2 text-body font-semibold">
             Invites ({invites.length})
           </h3>
           <Table>

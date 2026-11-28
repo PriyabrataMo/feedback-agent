@@ -2,35 +2,20 @@
 
 import "rrweb/dist/style.css";
 import type { Replayer } from "rrweb";
-import {
-  AlertTriangle,
-  Globe,
-  Pause,
-  Play,
-  TerminalSquare,
-  Video as VideoIcon,
-} from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { TabList, TabPanel, type TabItem } from "@/components/app/tabs";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import type { TranscriptSegment } from "@/lib/api";
 import { cn } from "cn";
+import { ConsoleList, NetworkList, TranscriptList } from "./lists";
 import {
-  activeIndex,
   buildTimeline,
   formatTime,
   isReplayable,
   sanitizeEvents,
   type PageContext,
   type ReplayEvent,
-  type TimelineKind,
 } from "./timeline";
 import { PRIVACY_STYLES } from "./privacy-styles";
 
@@ -41,6 +26,9 @@ type Props = {
   mediaUrl: string | null;
   transcript: TranscriptSegment[];
   context: PageContext;
+  /** What the Summary and Details tabs hold (the page knows them; the player does not). */
+  summary: React.ReactNode;
+  details: React.ReactNode;
 };
 
 type Load =
@@ -49,39 +37,10 @@ type Load =
   | { state: "empty" }
   | { state: "ready" };
 
+type TabId = "summary" | "transcript" | "console" | "network" | "details";
+
 const SPEEDS = [0.5, 1, 2, 4] as const;
 const DEFAULT_VIEWPORT = { width: 1100, height: 800 };
-
-const KIND_META: Record<
-  TimelineKind,
-  { label: string; icon: typeof Globe; tone: string }
-> = {
-  navigation: {
-    label: "Navigation",
-    icon: Globe,
-    tone: "text-sky-700 dark:text-sky-400",
-  },
-  "console-log": {
-    label: "Console",
-    icon: TerminalSquare,
-    tone: "text-muted-foreground",
-  },
-  "console-error": {
-    label: "Console error",
-    icon: TerminalSquare,
-    tone: "text-destructive",
-  },
-  "network-request": {
-    label: "Network",
-    icon: Globe,
-    tone: "text-blue-700 dark:text-blue-400",
-  },
-  "failed-request": {
-    label: "Failed request",
-    icon: AlertTriangle,
-    tone: "text-amber-700 dark:text-amber-400",
-  },
-};
 
 export function SessionPlayback({
   sessionId,
@@ -90,6 +49,8 @@ export function SessionPlayback({
   mediaUrl,
   transcript,
   context,
+  summary,
+  details,
 }: Props) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [events, setEvents] = useState<ReplayEvent[]>([]);
@@ -100,10 +61,19 @@ export function SessionPlayback({
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [frameWidth, setFrameWidth] = useState(0);
   const [videoError, setVideoError] = useState(false);
+  // The events are loaded ("ready") a moment before the Replayer exists; a line or a key needs the Replayer.
+  const [mounted, setMounted] = useState(false);
+  const [view, setView] = useState<"replay" | "video">("replay");
+  const [tab, setTab] = useState<TabId>(
+    transcript.length > 0 ? "transcript" : "summary",
+  );
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const [maxHeight, setMaxHeight] = useState(480);
 
   const replayerRef = useRef<Replayer | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playingRef = useRef(false);
   const speedRef = useRef(1);
@@ -173,6 +143,7 @@ export function SessionPlayback({
           },
         );
         replayerRef.current = replayer;
+        setMounted(true);
         const meta = replayer.getMetaData();
         setTotalMs(meta.totalTime);
         const first = events.find((e) => e.type === 4);
@@ -226,24 +197,34 @@ export function SessionPlayback({
         /* already torn down */
       }
       replayerRef.current = null;
+      setMounted(false);
       root.replaceChildren();
       playingRef.current = false;
       setPlaying(false);
     };
   }, [load.state, events]);
 
-  // ---- scale the fixed-size replay viewport to the available width ----
+  // ---- fit the fixed-size replay viewport to the box: its width, and about 60% of the screen's height ----
   useEffect(() => {
     const el = frameRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(([entry]) =>
-      setFrameWidth(entry.contentRect.width),
-    );
+    const measure = () => {
+      setFrameWidth(el.clientWidth);
+      setMaxHeight(Math.round(window.innerHeight * 0.6));
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setFrameWidth(el.clientWidth);
-    return () => ro.disconnect();
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, [load.state]);
-  const scale = frameWidth > 0 ? frameWidth / viewport.width : 1;
+  const scale =
+    frameWidth > 0
+      ? Math.min(frameWidth / viewport.width, maxHeight / viewport.height)
+      : 1;
 
   // ---- transport ----
   const syncVideo = useCallback((ms: number, play: boolean | null) => {
@@ -371,59 +352,122 @@ export function SessionPlayback({
       fixVideoDuration();
   }, [fixVideoDuration, mediaUrl]);
 
-  // ---- derived lists ----
-  const transcriptOffsets = useMemo(
-    () => transcript.map((t) => t.at),
-    [transcript],
-  );
-  const activeLine = activeIndex(transcriptOffsets, currentMs);
-  const timelineOffsets = useMemo(
-    () => timeline.map((t) => t.offset),
-    [timeline],
-  );
-  const activeEvent = activeIndex(timelineOffsets, currentMs);
-  const canSeek = load.state === "ready" || mediaUrl !== null;
+  // ---- derived ----
   const heightPx = viewport.height * scale;
+  const ready = load.state === "ready";
+  const hasReplay = ready && mounted;
+  // With no replay to show, the video is the player, and its own controls are the transport.
+  const noReplay = load.state === "empty" || load.state === "error";
+  // A line moves the replay and the video together, so it waits for the replay (or for there to be none).
+  const canSeek = hasReplay || (noReplay && mediaUrl !== null);
+  const shown = mediaUrl && (view === "video" || noReplay) ? "video" : "replay";
+  const nativeControls = mediaUrl !== null && noReplay;
+  const consoleCount = timeline.filter((t) =>
+    ["navigation", "console-log", "console-error"].includes(t.kind),
+  ).length;
+  const networkCount = timeline.length - consoleCount;
+  const tabs: TabItem<TabId>[] = [
+    { id: "summary", label: "Summary" },
+    { id: "transcript", label: "Transcript", count: transcript.length },
+    { id: "console", label: "Console", count: consoleCount },
+    { id: "network", label: "Network", count: networkCount },
+    { id: "details", label: "Details" },
+  ];
+
+  // A line in a list moves the player. When the lists sit below it (narrow screens), bring it back into view.
+  const jump = (ms: number, play: boolean) => {
+    seek(ms, { autoplay: play });
+    if (!window.matchMedia("(min-width: 1280px)").matches)
+      playerRef.current?.scrollIntoView({
+        block: "nearest",
+        behavior: "smooth",
+      });
+  };
+  const playhead = { currentMs, playing, canSeek, onJump: jump };
+
+  // Space plays and pauses, the arrow keys skip 5 s: while the picture itself has focus.
+  function onPlayerKey(event: React.KeyboardEvent) {
+    if (event.target !== event.currentTarget || !hasReplay) return;
+    if (event.key === " ") togglePlay();
+    else if (event.key === "ArrowRight") seek(currentMs + 5000);
+    else if (event.key === "ArrowLeft") seek(currentMs - 5000);
+    else return;
+    event.preventDefault();
+  }
 
   return (
-    <div className="space-y-6">
-      <div
-        className={cn(
-          "grid gap-6",
-          mediaUrl ? "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : "",
-        )}
-      >
-        <Card>
-          <CardHeader>
-            <CardTitle>Session replay</CardTitle>
-            <CardDescription>
-              Reconstructed from recorded DOM events. Form fields, card numbers
-              and private content show as &ldquo;Hidden for privacy&rdquo;.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
+      <div ref={playerRef} className="min-w-0 xl:sticky xl:top-[4.5rem]">
+        <div className="space-y-3 rounded-card border border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {mediaUrl ? (
+              <div
+                role="group"
+                aria-label="What to play"
+                className="inline-flex rounded-md border border-border p-0.5"
+              >
+                {(["replay", "video"] as const).map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={shown === id}
+                    disabled={id === "replay" && noReplay}
+                    onClick={() => setView(id)}
+                    className={cn(
+                      "rounded-[3px] px-3 py-1 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                      shown === id
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {id === "replay" ? "Replay" : "Video"}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <h2 className="text-lg font-semibold">Replay</h2>
+            )}
+            <p className="text-sm text-muted-foreground">
+              {shown === "replay"
+                ? "Form fields, card numbers and private content are hidden."
+                : "Tab video and microphone audio as captured."}
+            </p>
+          </div>
+
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label="Player. Space plays or pauses; the arrow keys skip 5 seconds."
+            onKeyDown={onPlayerKey}
+            className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <div
               ref={frameRef}
-              className="relative w-full overflow-hidden rounded-md border bg-muted"
-              style={{ height: load.state === "ready" ? heightPx : 240 }}
+              className={cn(
+                "relative w-full overflow-hidden rounded-md border bg-muted",
+                shown !== "replay" && "hidden",
+              )}
+              style={{ height: ready ? heightPx : 240 }}
               aria-busy={load.state === "loading"}
             >
               <div
                 ref={rootRef}
-                className="absolute top-0 left-0 origin-top-left [&_iframe]:pointer-events-none"
+                className="absolute top-0 origin-top-left [&_iframe]:pointer-events-none"
                 style={{
                   transform: `scale(${scale})`,
+                  left: Math.max(0, (frameWidth - viewport.width * scale) / 2),
                   width: viewport.width,
                   height: viewport.height,
                 }}
-                hidden={load.state !== "ready"}
+                hidden={!ready}
               />
-              {load.state !== "ready" && (
+              {!hasReplay && (
                 <div
                   className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground"
                   role={load.state === "error" ? "alert" : "status"}
                 >
-                  {load.state === "loading" && "Loading replay events…"}
+                  {(load.state === "loading" || (ready && !mounted)) &&
+                    "Loading replay events…"}
                   {load.state === "empty" &&
                     "No replay was recorded for this session (fewer than two DOM events or no page snapshot)."}
                   {load.state === "error" &&
@@ -431,7 +475,43 @@ export function SessionPlayback({
                 </div>
               )}
             </div>
+            {mediaUrl &&
+              (videoError ? (
+                <p
+                  role="alert"
+                  className={cn(
+                    "text-sm text-muted-foreground",
+                    shown !== "video" && "hidden",
+                  )}
+                >
+                  The recording could not be loaded.
+                </p>
+              ) : (
+                <video
+                  ref={videoRef}
+                  controls={nativeControls}
+                  preload="metadata"
+                  className={cn(
+                    "max-h-[60vh] w-full rounded-md border bg-black",
+                    shown !== "video" && "hidden",
+                  )}
+                  src={mediaUrl}
+                  aria-label={`Screen recording of session ${sessionId}`}
+                  onLoadedMetadata={fixVideoDuration}
+                  onPlay={onVideoPlay}
+                  onPause={onVideoPause}
+                  onSeeked={onVideoSeeked}
+                  onError={() => setVideoError(true)}
+                />
+              ))}
+            {!mediaUrl && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                No screen recording was uploaded for this session.
+              </p>
+            )}
+          </div>
 
+          {!nativeControls && (
             <div
               className="flex flex-wrap items-center gap-3"
               role="group"
@@ -440,7 +520,7 @@ export function SessionPlayback({
               <Button
                 size="sm"
                 onClick={togglePlay}
-                disabled={load.state !== "ready"}
+                disabled={!hasReplay}
                 aria-label={playing ? "Pause replay" : "Play replay"}
               >
                 {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
@@ -456,7 +536,7 @@ export function SessionPlayback({
                 max={Math.max(totalMs, 1)}
                 step={100}
                 value={Math.min(currentMs, Math.max(totalMs, 1))}
-                disabled={load.state !== "ready"}
+                disabled={!hasReplay}
                 onChange={(e) => seek(Number(e.target.value))}
                 aria-label="Replay position"
                 aria-valuetext={`${formatTime(currentMs)} of ${formatTime(totalMs)}`}
@@ -472,7 +552,7 @@ export function SessionPlayback({
                     size="xs"
                     variant={speed === s ? "default" : "outline"}
                     aria-pressed={speed === s}
-                    disabled={load.state !== "ready"}
+                    disabled={!hasReplay}
                     onClick={() => changeSpeed(s)}
                   >
                     {s}×
@@ -480,155 +560,41 @@ export function SessionPlayback({
                 ))}
               </div>
             </div>
-          </CardContent>
-        </Card>
-
-        {mediaUrl && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <VideoIcon className="size-4" aria-hidden /> Screen recording
-              </CardTitle>
-              <CardDescription>
-                Tab video and microphone audio as captured.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {videoError ? (
-                <p role="alert" className="text-sm text-muted-foreground">
-                  The recording could not be loaded.
-                </p>
-              ) : (
-                <video
-                  ref={videoRef}
-                  controls
-                  preload="metadata"
-                  className="w-full rounded-md border bg-black"
-                  src={mediaUrl}
-                  aria-label={`Screen recording of session ${sessionId}`}
-                  onLoadedMetadata={fixVideoDuration}
-                  onPlay={onVideoPlay}
-                  onPause={onVideoPause}
-                  onSeeked={onVideoSeeked}
-                  onError={() => setVideoError(true)}
-                />
-              )}
-            </CardContent>
-          </Card>
-        )}
+          )}
+        </div>
       </div>
 
-      {!mediaUrl && (
-        <p className="text-sm text-muted-foreground">
-          No screen recording was uploaded for this session.
-        </p>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Transcript</CardTitle>
-            <CardDescription>
-              Select a line to jump the replay and recording to that moment.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {transcript.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No transcript captured.
-              </p>
-            ) : (
-              <ol
-                className="max-h-96 space-y-1 overflow-auto"
-                aria-label="Transcript"
-              >
-                {transcript.map((t, i) => (
-                  <li key={i}>
-                    <button
-                      type="button"
-                      disabled={!canSeek}
-                      onClick={() => seek(t.at, { autoplay: true })}
-                      aria-current={i === activeLine ? "true" : undefined}
-                      aria-label={`${t.role === "agent" ? "Agent" : "User"} at ${formatTime(t.at)}: ${t.text}. Jump to this moment.`}
-                      className={cn(
-                        "flex w-full gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:hover:bg-transparent",
-                        i === activeLine && "bg-muted",
-                      )}
-                    >
-                      <span className="w-10 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                        {formatTime(t.at)}
-                      </span>
-                      <span>
-                        <strong>{t.role === "agent" ? "Agent" : "User"}</strong>{" "}
-                        {t.text}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Timeline</CardTitle>
-            <CardDescription>
-              Navigations, console output and fetch/XHR requests.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {timeline.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {load.state === "loading"
-                  ? "Loading…"
-                  : "No navigations, console output or network requests were captured."}
-              </p>
-            ) : (
-              <ol
-                className="max-h-96 space-y-1 overflow-auto"
-                aria-label="Session timeline"
-              >
-                {timeline.map((item, i) => {
-                  const meta = KIND_META[item.kind];
-                  const Icon = meta.icon;
-                  return (
-                    <li key={i}>
-                      <button
-                        type="button"
-                        disabled={!canSeek}
-                        onClick={() => seek(item.offset, { autoplay: false })}
-                        aria-current={i === activeEvent ? "true" : undefined}
-                        aria-label={`${meta.label} at ${formatTime(item.offset)}: ${item.title}. Jump to this moment.`}
-                        className={cn(
-                          "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:hover:bg-transparent",
-                          i === activeEvent && "bg-muted",
-                        )}
-                      >
-                        <span className="w-10 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
-                          {formatTime(item.offset)}
-                        </span>
-                        <Icon
-                          className={cn("mt-0.5 size-4 shrink-0", meta.tone)}
-                          aria-hidden
-                        />
-                        <span className="min-w-0">
-                          <span className="block break-words">
-                            {item.title}
-                          </span>
-                          <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <Badge variant="outline">{meta.label}</Badge>
-                            {item.detail}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </CardContent>
-        </Card>
+      <div className="min-w-0 rounded-card border border-border bg-card">
+        <TabList
+          label="Report"
+          tabs={tabs}
+          value={tab}
+          onChange={setTab}
+          className="px-2"
+        />
+        <TabPanel id={tab} className="p-4">
+          {tab === "summary" && <div className="space-y-6">{summary}</div>}
+          {tab === "transcript" && (
+            <TranscriptList transcript={transcript} {...playhead} />
+          )}
+          {tab === "console" && (
+            <ConsoleList
+              timeline={timeline}
+              errorsOnly={errorsOnly}
+              onErrorsOnly={setErrorsOnly}
+              {...playhead}
+            />
+          )}
+          {tab === "network" && (
+            <NetworkList
+              timeline={timeline}
+              errorsOnly={errorsOnly}
+              onErrorsOnly={setErrorsOnly}
+              {...playhead}
+            />
+          )}
+          {tab === "details" && <div className="space-y-6">{details}</div>}
+        </TabPanel>
       </div>
     </div>
   );

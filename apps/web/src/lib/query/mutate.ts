@@ -6,7 +6,8 @@ import {
 import { getQueryClient } from "./client";
 
 /** What a server action answers (app/actions.ts). */
-export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };
+export type Outcome<T> =
+  { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 type Change<T> = {
   /** Shown under "Mutations" in the devtools. */

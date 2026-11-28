@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Field } from "@/components/app/field";
+import { friendlyError, lastErrorIsCurrent } from "@/lib/delivery-text";
 import { changes, reloadIntegrations } from "@/lib/query/changes";
 import { SecretOnce } from "./connect";
 import { KIND_LABEL, type Destination, type Options } from "./types";
@@ -241,38 +243,54 @@ function WebhookSettings({
 }) {
   const [pending, start] = useTransition();
   const [secret, setSecret] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
   return (
     <div className="space-y-3">
       <form
-        className="flex flex-wrap items-end gap-2"
-        action={(form) =>
+        className="flex flex-wrap items-start gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const url = String(
+            new FormData(event.currentTarget).get("url") ?? "",
+          ).trim();
+          setUrlError(null);
           start(async () => {
             const result = await changes.updateDestination(
               ids.orgId,
               ids.projectId,
               dest.id,
-              {
-                url: String(form.get("url") ?? ""),
-              },
+              { url },
             );
             if (result.ok) toast.success("Saved");
-            else toast.error(result.error);
-          })
-        }
+            else setUrlError(result.error);
+          });
+        }}
       >
-        <div className="min-w-64 flex-1 space-y-1.5">
-          <Label htmlFor={`${dest.id}-url`}>Endpoint URL</Label>
-          <Input
-            id={`${dest.id}-url`}
-            name="url"
-            type="url"
-            defaultValue={dest.config.url}
-            disabled={!canEdit || pending}
-            required
-          />
-        </div>
+        <Field
+          id={`${dest.id}-url`}
+          label="Endpoint URL"
+          error={urlError}
+          className="min-w-64 flex-1"
+        >
+          {(control) => (
+            <Input
+              {...control}
+              name="url"
+              type="url"
+              defaultValue={dest.config.url}
+              disabled={!canEdit || pending}
+              required
+            />
+          )}
+        </Field>
         {canEdit && (
-          <Button type="submit" size="sm" variant="outline" disabled={pending}>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            className="mt-5"
+          >
             Save URL
           </Button>
         )}
@@ -282,6 +300,7 @@ function WebhookSettings({
             size="sm"
             variant="outline"
             disabled={pending}
+            className="mt-5"
             onClick={() =>
               start(async () => {
                 const result = await changes.rotateSecret(
@@ -379,7 +398,7 @@ function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
   return (
     <Button
       size="sm"
-      variant="ghost"
+      variant="outline"
       disabled={pending}
       onClick={() =>
         start(async () => {
@@ -392,6 +411,7 @@ function PauseButton({ ids, dest }: { ids: Ids; dest: Destination }) {
             },
           );
           if (!result.ok) toast.error(result.error);
+          else toast.success(next === "paused" ? "Paused" : "Resumed");
         })
       }
     >
@@ -412,7 +432,7 @@ export function DestinationCard({
   const [tone, label] = STATUS[dest.status];
   const health = dest.health;
   return (
-    <div className="space-y-4 rounded-lg border border-border p-4">
+    <div className="space-y-4 rounded-card border border-border p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -430,9 +450,13 @@ export function DestinationCard({
             · {AUTH[dest.auth]} · Last success{" "}
             <LocalTime iso={health.lastOkAt} />
           </p>
-          {health.lastError && (
-            <p className="text-sm text-destructive">
-              Last error: {health.lastError}
+          {lastErrorIsCurrent(health) && (
+            <p
+              className="text-sm text-destructive"
+              title={health.lastError ?? ""}
+            >
+              Last error <LocalTime iso={health.lastErrorAt} />:{" "}
+              {friendlyError(health.lastError)}
             </p>
           )}
         </div>
@@ -444,6 +468,7 @@ export function DestinationCard({
           {canEdit && (
             <ConfirmButton
               label="Remove"
+              variant="destructive-outline"
               title={`Remove this ${KIND_LABEL[dest.kind]} integration?`}
               body="Pending deliveries to it are cancelled. Issues already created stay where they are."
               confirm="Remove"

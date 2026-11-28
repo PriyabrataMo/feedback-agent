@@ -72,4 +72,6 @@ def delivery_view(row: dict[str, Any]) -> dict[str, Any]:
         "externalUrl": row.get("external_url"),
         "createdAt": row["created_at"],
         "updatedAt": row.get("updated_at"),
+        # A "Send test event" or "Test connection": in the log so it can be seen, never retried.
+        "test": bool(row.get("test")),
     }

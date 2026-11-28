@@ -1,0 +1,33 @@
+/** What a delivery failure means, in words. The raw text stays available as a tooltip. */
+export function friendlyError(raw: string | null | undefined): string {
+  const text = (raw ?? "").trim();
+  if (!text) return "";
+  if (/webhook request failed: \w*(Timeout|ReadError|WriteError)/i.test(text))
+    return "The endpoint did not answer in time.";
+  if (
+    /webhook request failed: \w*(Connect|Connection|Protocol|Network)/i.test(
+      text,
+    )
+  )
+    return "Showbug could not reach the endpoint.";
+  if (/webhook request failed/i.test(text))
+    return "The request to the endpoint failed.";
+  const http = /webhook returned HTTP (\d{3})/i.exec(text);
+  if (http) return `The endpoint answered with an error (HTTP ${http[1]}).`;
+  if (/destination is not connected/i.test(text))
+    return "This destination is not connected. Reconnect it.";
+  if (/the session no longer exists/i.test(text))
+    return "The session was deleted before this was sent.";
+  return text;
+}
+
+/** A destination's "last error" is news only if nothing has gone through since. */
+export function lastErrorIsCurrent(health: {
+  lastError: string | null;
+  lastErrorAt: string | null;
+  lastOkAt: string | null;
+}): boolean {
+  if (!health.lastError) return false;
+  if (!health.lastOkAt) return true;
+  return Date.parse(health.lastErrorAt ?? "") > Date.parse(health.lastOkAt);
+}

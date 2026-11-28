@@ -22,7 +22,7 @@ function Problem({
   return (
     <div className="space-y-2 rounded-md border border-border p-4">
       <h3 className="font-semibold">{title}</h3>
-      <div className="space-y-2 text-[15px] leading-7">{children}</div>
+      <div className="space-y-2 text-base leading-7">{children}</div>
     </div>
   );
 }

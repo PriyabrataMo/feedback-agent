@@ -10,6 +10,7 @@ output is validated and sanitised again before it reaches a tracker.
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -29,6 +30,13 @@ MAX_STEPS = 12
 MAX_BEHAVIOUR = 500
 MAX_MISSING = 4
 MAX_MISSING_ITEM = 200
+
+_NUMBERING = re.compile(r"^\s*\d{1,3}[.)]\s+")
+
+
+def _step(text: object) -> str:
+    """A repro step without a list number of its own: a ticket and the dashboard number the list."""
+    return clean_line(_NUMBERING.sub("", text) if isinstance(text, str) else text, MAX_STEP)
 
 
 @dataclass
@@ -191,7 +199,7 @@ def fallback_summary(facts: Facts) -> Summary:
     return Summary(
         title=clean_line(title, MAX_TITLE),
         summary=clean_line(" ".join(parts), MAX_SUMMARY),
-        repro_steps=[clean_line(s, MAX_STEP) for s in steps][:MAX_STEPS],
+        repro_steps=[_step(s) for s in steps][:MAX_STEPS],
         severity=severity,
         area=_area(facts.page_url),
         source="fallback",
@@ -278,7 +286,7 @@ def parse_llm_output(content: object) -> Summary:
         data.get("frequency"),
         data.get("confidence"),
     )
-    repro_steps = [s for s in (clean_line(x, MAX_STEP) for x in steps[:MAX_STEPS]) if s]
+    repro_steps = [s for s in (_step(x) for x in steps[:MAX_STEPS]) if s]
     expected = clean_line(data.get("expected"), MAX_BEHAVIOUR)
     actual = clean_line(data.get("actual"), MAX_BEHAVIOUR)
     missing = data.get("missing_info")

@@ -53,6 +53,10 @@ export type Delivery = {
   externalId: string | null;
   externalUrl: string | null;
   createdAt: string;
+  /** A test event made from the dashboard, not a report. */
+  test: boolean;
+  /** What the session is called; null for a test or a session with no summary. */
+  sessionTitle: string | null;
 };
 
 export type Option = {

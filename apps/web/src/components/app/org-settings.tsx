@@ -1,13 +1,14 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
+import { toast } from "sonner";
 import { leaveOrg } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { clearQueries } from "@/lib/query/client";
 import { changes } from "@/lib/query/changes";
-import { ConfirmButton, run } from "./confirm";
+import { ConfirmButton } from "./confirm";
+import { Field } from "./field";
 import { Form } from "./until-hydrated";
 
 export function RenameOrg({
@@ -20,34 +21,39 @@ export function RenameOrg({
   canEdit: boolean;
 }) {
   const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
   return (
     <Form
-      className="flex flex-wrap items-end gap-2"
-      action={(form) =>
+      className="flex flex-wrap items-start gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = String(
+          new FormData(event.currentTarget).get("name") ?? "",
+        ).trim();
+        setError(null);
         start(async () => {
-          await run(
-            () =>
-              changes.renameOrg(orgId, String(form.get("name") ?? "").trim()),
-            "Organisation renamed",
-          );
-        })
-      }
+          const result = await changes.renameOrg(orgId, next);
+          if (!result.ok) return setError(result.error);
+          toast.success("Organisation renamed");
+        });
+      }}
     >
-      <div className="space-y-1.5">
-        <Label htmlFor="org-rename">Organisation name</Label>
-        <Input
-          id="org-rename"
-          name="name"
-          required
-          minLength={2}
-          maxLength={80}
-          defaultValue={name}
-          disabled={!canEdit || pending}
-          className="w-72"
-        />
-      </div>
+      <Field id="org-rename" label="Organisation name" error={error}>
+        {(control) => (
+          <Input
+            {...control}
+            name="name"
+            required
+            minLength={2}
+            maxLength={80}
+            defaultValue={name}
+            disabled={!canEdit || pending}
+            className="w-72"
+          />
+        )}
+      </Field>
       {canEdit && (
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" disabled={pending} className="mt-6">
           {pending ? "Saving…" : "Save"}
         </Button>
       )}
@@ -66,7 +72,7 @@ export function LeaveOrg({
 }) {
   return (
     <ConfirmButton
-      variant="outline"
+      variant="destructive-outline"
       size="default"
       label="Leave organisation"
       title={`Leave ${name}?`}

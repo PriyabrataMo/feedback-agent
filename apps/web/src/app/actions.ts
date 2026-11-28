@@ -28,7 +28,7 @@ import {
  * checks live there, so nothing here trusts what the page chose to render.
  */
 export type Result<T = null> =
-  { ok: true; data: T } | { ok: false; error: string };
+  { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
@@ -36,7 +36,7 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   } catch (error) {
     // A redirect (an ended session) is not a PlatformError and passes straight through.
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
@@ -75,7 +75,7 @@ export async function devSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
@@ -100,7 +100,7 @@ export async function demoSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code) };
+      return { ok: false, error: messageFor(error.code), code: error.code };
     }
     throw error;
   }
