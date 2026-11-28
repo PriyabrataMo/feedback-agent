@@ -1,4 +1,7 @@
-"""A project's integrations (Linear, GitHub, webhooks) and its delivery log. Logic: app/integrations/manage.py."""
+"""
+An organisation's connections to Linear and GitHub (logic: app/integrations/connections.py) and a project's
+destinations and delivery log (app/integrations/manage.py).
+"""
 
 from typing import Annotated, Any, Literal
 
@@ -8,7 +11,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import api_docs as docs
 from ..api_models import (
     ConnectGithubBody,
+    Connection,
+    Connections,
     ConnectLinearBody,
+    CreateIntegrationBody,
     CreateWebhookBody,
     Deliveries,
     Delivery,
@@ -16,10 +22,12 @@ from ..api_models import (
     IntegrationOptions,
     Integrations,
     OAuthStart,
+    StartConnectionBody,
     TestResult,
     UpdateIntegrationBody,
     WebhookSecret,
 )
+from ..integrations import connections as links
 from ..integrations import manage
 from ..state import ServicesDep
 from ..tenancy.errors import NotFound, Unauthenticated
@@ -47,6 +55,9 @@ router = APIRouter(
     prefix="/api/v1/orgs/{org_id}/projects/{project_id}/integrations",
     dependencies=[Depends(no_store)],
 )
+connections = APIRouter(
+    prefix="/api/v1/orgs/{org_id}/connections", dependencies=[Depends(no_store)]
+)
 public = APIRouter(prefix="/api/v1/integrations", dependencies=[Depends(no_store)])
 MAX_WEBHOOK_BYTES = 1_000_000
 
@@ -58,8 +69,9 @@ MAX_WEBHOOK_BYTES = 1_000_000
         "List a project's integrations",
         tag=docs.INTEGRATIONS,
         ok=Integrations,
-        description="Also says which connection methods this server offers (`providers`). Secrets are "
-        "never returned: an integration shows who it is connected as.",
+        description="A project's destinations: each Linear or GitHub one with the connection it sends "
+        "through, and each webhook. Also says which connection methods this server offers (`providers`). "
+        "Secrets are never returned.",
     ),
 )
 async def overview(
@@ -118,80 +130,30 @@ async def retry_delivery(
 
 
 @router.post(
-    "/{provider}/oauth",
+    "",
     **docs.op(
-        "startIntegrationOAuth",
-        "Start connecting Linear or GitHub in a browser",
-        tag=docs.INTEGRATIONS,
-        ok=OAuthStart,
-        description="Returns a URL a person opens to authorise. The dashboard finishes the flow, so an "
-        "agent can only hand the URL over. For a fully automatic setup use an API key or token instead.",
-        mcp=False,
-    ),
-)
-async def start_oauth(
-    services: ServicesDep,
-    actor: ActorDep,
-    access: IntegrationsWrite,
-    project_id: str,
-    provider: str,
-) -> dict[str, str]:
-    if provider not in ("linear", "github"):
-        raise NotFound()
-    return await manage.start_oauth(services, actor, access, project_id, provider)
-
-
-@router.post(
-    "/linear/api-key",
-    **docs.op(
-        "connectLinearApiKey",
-        "Connect Linear with an API key",
+        "createIntegration",
+        "Send a project's reports to Linear or GitHub",
         tag=docs.INTEGRATIONS,
         status=201,
         ok=Destination,
-        body=ConnectLinearBody,
-        description="The key is checked against Linear, then stored encrypted and never shown again. "
-        "Pick the team afterwards with `updateIntegration`.",
+        body=CreateIntegrationBody,
+        description="Creates a Linear or GitHub destination that sends through one of the org's connections "
+        "(`listConnections`; connect one first if there is none). With the Linear team or the GitHub "
+        "repository given it is active at once; without, it waits in `setup`. Pick them from "
+        "`listConnectionOptions`.",
     ),
 )
-async def linear_key(
+async def create_integration(
     services: ServicesDep,
     actor: ActorDep,
     access: IntegrationsWrite,
     project_id: str,
     body: Body,
-    http: Http,
     idem: IdemDep,
 ) -> dict[str, Any]:
     return await idem.run(
-        access, lambda: manage.connect_linear_key(services, actor, access, project_id, body, http)
-    )
-
-
-@router.post(
-    "/github/pat",
-    **docs.op(
-        "connectGithubToken",
-        "Connect GitHub with a personal access token",
-        tag=docs.INTEGRATIONS,
-        status=201,
-        ok=Destination,
-        body=ConnectGithubBody,
-        description="The token is checked against GitHub, then stored encrypted and never shown again. "
-        "Pick the repository afterwards with `updateIntegration`.",
-    ),
-)
-async def github_pat(
-    services: ServicesDep,
-    actor: ActorDep,
-    access: IntegrationsWrite,
-    project_id: str,
-    body: Body,
-    http: Http,
-    idem: IdemDep,
-) -> dict[str, Any]:
-    return await idem.run(
-        access, lambda: manage.connect_github_pat(services, actor, access, project_id, body, http)
+        access, lambda: manage.create_tracker(services, actor, access, project_id, body)
     )
 
 
@@ -232,7 +194,8 @@ async def webhook(
         ok=Destination,
         body=UpdateIntegrationBody,
         description="Send only what changes; which fields apply depends on the integration's `kind`. "
-        "Setting a Linear team or a GitHub repository activates an integration that was in `setup`.",
+        "Setting a Linear team or a GitHub repository activates an integration that was in `setup`. "
+        "A paused integration holds its reports and sends them when it is resumed.",
     ),
 )
 async def update(
@@ -246,32 +209,6 @@ async def update(
     return await manage.update(services, actor, access, project_id, destination_id, body)
 
 
-@router.get(
-    "/{destination_id}/options",
-    **docs.op(
-        "listIntegrationOptions",
-        "List what an integration can target",
-        tag=docs.INTEGRATIONS,
-        ok=IntegrationOptions,
-        description="Live from the provider: Linear teams, labels and projects (`?team=`), or GitHub "
-        "repositories and labels (`?repo=owner/name`).",
-    ),
-)
-async def options(
-    services: ServicesDep,
-    access: IntegrationsLookup,
-    project_id: str,
-    destination_id: str,
-    http: Http,
-    team: Annotated[str | None, Query(description="Linear: the team whose labels to list.")] = None,
-    repo: Annotated[
-        str | None, Query(description="GitHub: `owner/name`, to list its labels.")
-    ] = None,
-) -> dict[str, Any]:
-    picked = {k: v for k, v in (("team", team), ("repo", repo)) if v}
-    return await manage.options(services, access, project_id, destination_id, picked, http)
-
-
 @router.post(
     "/{destination_id}/test",
     **docs.op(
@@ -280,7 +217,8 @@ async def options(
         tag=docs.INTEGRATIONS,
         ok=TestResult,
         description="A webhook gets a signed `ping`; Linear and GitHub are checked for reachability "
-        "with the stored credentials. A failure is reported in the answer, not as an HTTP error.",
+        "with the connection's credentials. The answer is kept on the integration (`health.lastTest`). "
+        "A failure is reported in the answer, not as an HTTP error.",
     ),
 )
 async def test(
@@ -324,8 +262,8 @@ async def rotate(
         tag=docs.INTEGRATIONS,
         status=204,
         destructive=True,
-        description="Deletes the integration and its stored credentials and cancels its pending "
-        "deliveries. Reports stop reaching that destination.",
+        description="Deletes the integration and cancels its pending deliveries. Reports stop reaching "
+        "that destination. The connection it sent through stays, for the org's other projects.",
     ),
 )
 async def remove(
@@ -334,18 +272,183 @@ async def remove(
     access: IntegrationsWrite,
     project_id: str,
     destination_id: str,
+) -> Response:
+    await manage.remove(services, actor, access, project_id, destination_id)
+    return Response(status_code=204)
+
+
+@connections.get(
+    "",
+    **docs.op(
+        "listConnections",
+        "List the organisation's connections",
+        tag=docs.INTEGRATIONS,
+        ok=Connections,
+        description="The Linear workspaces and GitHub accounts connected once for the whole organisation, "
+        "each with the projects whose integrations send through it, and which connection methods this "
+        "server offers. Secrets are never returned: a connection shows who it is connected as.",
+    ),
+)
+async def list_connections(services: ServicesDep, access: IntegrationsRead) -> dict[str, Any]:
+    return await links.overview(services, access)
+
+
+@connections.post(
+    "/linear/api-key",
+    **docs.op(
+        "connectLinearApiKey",
+        "Connect Linear with an API key",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=Connection,
+        body=ConnectLinearBody,
+        description="The key is checked against Linear, then stored encrypted and never shown again. "
+        "Then send a project's reports to a team with `createIntegration`.",
+    ),
+)
+async def linear_key(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    body: Body,
+    http: Http,
+    idem: IdemDep,
+) -> dict[str, Any]:
+    return await idem.run(
+        access, lambda: links.connect_linear_key(services, actor, access, body, http)
+    )
+
+
+@connections.post(
+    "/github/pat",
+    **docs.op(
+        "connectGithubToken",
+        "Connect GitHub with a personal access token",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=Connection,
+        body=ConnectGithubBody,
+        description="The token is checked against GitHub, then stored encrypted and never shown again. "
+        "Then send a project's reports to a repository with `createIntegration`.",
+    ),
+)
+async def github_pat(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    body: Body,
+    http: Http,
+    idem: IdemDep,
+) -> dict[str, Any]:
+    return await idem.run(
+        access, lambda: links.connect_github_pat(services, actor, access, body, http)
+    )
+
+
+@connections.post(
+    "/{provider}/oauth",
+    **docs.op(
+        "startConnectionOAuth",
+        "Start connecting Linear or GitHub in a browser",
+        tag=docs.INTEGRATIONS,
+        ok=OAuthStart,
+        body=StartConnectionBody,
+        description="Returns a URL a person opens to authorise Linear or install the GitHub App. The "
+        "dashboard finishes the flow, so an agent can only hand the URL over. For a fully automatic setup "
+        "use an API key or token instead.",
+        mcp=False,
+    ),
+)
+async def start_oauth(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    provider: str,
+    body: Body,
+) -> dict[str, str]:
+    if provider not in links.KINDS:
+        raise NotFound()
+    return await links.start_oauth(services, actor, access, provider, body.get("projectId"))
+
+
+@connections.get(
+    "/{connection_id}/options",
+    **docs.op(
+        "listConnectionOptions",
+        "List what a connection can target",
+        tag=docs.INTEGRATIONS,
+        ok=IntegrationOptions,
+        description="Live from the provider: Linear teams, labels and projects (`?team=`), or GitHub "
+        "repositories and labels (`?repo=owner/name`).",
+    ),
+)
+async def connection_options(
+    services: ServicesDep,
+    access: IntegrationsLookup,
+    connection_id: str,
+    http: Http,
+    team: Annotated[str | None, Query(description="Linear: the team whose labels to list.")] = None,
+    repo: Annotated[
+        str | None, Query(description="GitHub: `owner/name`, to list its labels.")
+    ] = None,
+) -> dict[str, Any]:
+    picked = {k: v for k, v in (("team", team), ("repo", repo)) if v}
+    return await links.options(services, access, connection_id, picked, http)
+
+
+@connections.post(
+    "/{connection_id}/test",
+    **docs.op(
+        "testConnection",
+        "Test a connection",
+        tag=docs.INTEGRATIONS,
+        ok=TestResult,
+        description="Checks the stored credentials with the provider and keeps the answer "
+        "(`health.lastTest`). Credentials the provider refuses make the connection `error`; a passing "
+        "test makes it `active` again. A failure is reported in the answer, not as an HTTP error.",
+    ),
+)
+async def test_connection(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    connection_id: str,
+    http: Http,
+) -> dict[str, Any]:
+    return await links.test(services, actor, access, connection_id, http)
+
+
+@connections.delete(
+    "/{connection_id}",
+    **docs.op(
+        "disconnectConnection",
+        "Disconnect Linear or GitHub",
+        tag=docs.INTEGRATIONS,
+        status=204,
+        destructive=True,
+        description="Removes the connection and its stored credentials, and removes every project's "
+        "integration that sends through it, cancelling what they had queued. Linear is told to revoke an "
+        "OAuth grant; a key or a token is only forgotten here, so revoke it at the provider too. Issues "
+        "already created stay where they are.",
+    ),
+)
+async def disconnect(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    connection_id: str,
     http: Http,
 ) -> Response:
-    await manage.remove(services, actor, access, project_id, destination_id, http)
+    await links.disconnect(services, actor, access, connection_id, http)
     return Response(status_code=204)
 
 
 @public.post("/oauth/complete", include_in_schema=False)
 async def complete(
     services: ServicesDep, actor: SessionActorDep, body: Body, http: Http
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """The dashboard's callback page forwards the provider's redirect here, with the user's session."""
-    return await manage.complete_oauth(services, actor, body, http)
+    return await links.complete_oauth(services, actor, body, http)
 
 
 @public.post("/github/webhook", status_code=204, include_in_schema=False)
@@ -353,7 +456,7 @@ async def github_webhook(request: Request, services: ServicesDep) -> Response:
     # Read with a cap, before the signature check: this endpoint is open to the internet.
     body = await capped_body(request, MAX_WEBHOOK_BYTES)
     secret = services.settings.github_app_webhook_secret
-    if not manage.github_signature_ok(secret, body, request.headers.get("x-hub-signature-256")):
+    if not links.github_signature_ok(secret, body, request.headers.get("x-hub-signature-256")):
         raise Unauthenticated()
-    await manage.github_event(services, request.headers.get("x-github-event"), body)
+    await links.github_event(services, request.headers.get("x-github-event"), body)
     return Response(status_code=204)

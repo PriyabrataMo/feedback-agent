@@ -124,7 +124,10 @@ test.describe("session detail", () => {
       ticket.getByRole("link", { name: "Connect a tracker" }),
     ).toHaveCount(0);
     await act.click(ticket.getByRole("button", { name: "Retry ticket" }));
-    await expect(page.getByText("Ticket queued")).toBeVisible();
+    // The failure was made up in the database, so there is no delivery to queue and no destination to send to.
+    await expect(
+      page.getByText(/There is nothing to send it to/),
+    ).toBeVisible();
   });
 
   test("replays the page the reporter saw, and plays it @local", async ({

@@ -24,8 +24,11 @@ test("a delivery failure is put in words", () => {
   expect(friendlyError("Linear access expired; reconnect Linear")).toBe(
     "Linear access expired; reconnect Linear",
   );
-  expect(friendlyError("destination is not connected")).toBe(
-    "This destination is not connected. Reconnect it.",
+  expect(friendlyError("destination is not connected to an account")).toBe(
+    "This destination has no connection. Remove it and add it again.",
+  );
+  expect(friendlyError("the linear connection needs to be reconnected")).toBe(
+    "The connection needs to be reconnected in Settings → Integrations.",
   );
   expect(friendlyError(null)).toBe("");
 });

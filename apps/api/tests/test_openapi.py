@@ -17,7 +17,7 @@ import pytest
 import pytest_asyncio
 from app_kit import api_client, assert_error, bearer, make_platform_app, make_settings
 from pydantic import TypeAdapter
-from tenancy_kit import World, add_member
+from tenancy_kit import NOW, World, add_member
 
 from app import api_models as m
 from app.main import create_app
@@ -29,6 +29,28 @@ from app.tenancy.dashboard_auth import ROLES
 ORG = "/api/v1/orgs/{org_id}"
 PROJECT = f"{ORG}/projects/{{project_id}}"
 INTEGRATIONS = f"{PROJECT}/integrations"
+CONNECTIONS = f"{ORG}/connections"
+
+
+async def seed_connection(world: World) -> str:
+    """A Linear connection, seeded with the raw driver (the fake provider answers 500 to everything)."""
+    from app.tenancy.ids import new_id
+
+    row = {
+        "_id": new_id("con"),
+        "org_id": world.a.org_id,
+        "kind": "linear",
+        "auth": "api_key",
+        "status": "active",
+        "account": {"id": "o1", "name": "Acme"},
+        "config": {},
+        "health": {},
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    await world.raw["connections"].insert_one(row)
+    return str(row["_id"])
+
 
 # (method, path, operationId): the published contract.
 CONTRACT = {
@@ -60,13 +82,17 @@ CONTRACT = {
     ("GET", INTEGRATIONS, "listIntegrations"),
     ("GET", f"{INTEGRATIONS}/deliveries", "listDeliveries"),
     ("POST", f"{INTEGRATIONS}/deliveries/{{delivery_id}}/retry", "retryDelivery"),
-    ("POST", f"{INTEGRATIONS}/{{provider}}/oauth", "startIntegrationOAuth"),
-    ("POST", f"{INTEGRATIONS}/linear/api-key", "connectLinearApiKey"),
-    ("POST", f"{INTEGRATIONS}/github/pat", "connectGithubToken"),
+    ("GET", CONNECTIONS, "listConnections"),
+    ("POST", f"{CONNECTIONS}/{{provider}}/oauth", "startConnectionOAuth"),
+    ("POST", f"{CONNECTIONS}/linear/api-key", "connectLinearApiKey"),
+    ("POST", f"{CONNECTIONS}/github/pat", "connectGithubToken"),
+    ("GET", f"{CONNECTIONS}/{{connection_id}}/options", "listConnectionOptions"),
+    ("POST", f"{CONNECTIONS}/{{connection_id}}/test", "testConnection"),
+    ("DELETE", f"{CONNECTIONS}/{{connection_id}}", "disconnectConnection"),
+    ("POST", INTEGRATIONS, "createIntegration"),
     ("POST", f"{INTEGRATIONS}/webhook", "createWebhook"),
     ("PATCH", f"{INTEGRATIONS}/{{destination_id}}", "updateIntegration"),
     ("DELETE", f"{INTEGRATIONS}/{{destination_id}}", "removeIntegration"),
-    ("GET", f"{INTEGRATIONS}/{{destination_id}}/options", "listIntegrationOptions"),
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/test", "testIntegration"),
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/rotate-secret", "rotateWebhookSecret"),
     ("GET", f"{ORG}/sessions", "listSessions"),
@@ -83,6 +109,7 @@ DESTRUCTIVE = {
     "removeAllowedOrigin",
     "revokeProjectKey",
     "removeIntegration",
+    "disconnectConnection",
     "rotateWebhookSecret",
     "deleteSession",
 }
@@ -168,6 +195,7 @@ BODY_OPERATIONS = {
     "createProjectKey",
     "connectLinearApiKey",
     "connectGithubToken",
+    "createIntegration",
     "createWebhook",
     "updateIntegration",
 }
@@ -242,6 +270,7 @@ async def test_creates_document_the_idempotency_header(client: httpx.AsyncClient
         "createProjectKey",
         "createInvite",
         "createWebhook",
+        "createIntegration",
         "connectLinearApiKey",
         "connectGithubToken",
     } <= takes_key
@@ -357,6 +386,18 @@ async def test_real_answers_parse_with_the_models_that_describe_them(
     )
     check(m.ProjectKey, await client.delete(f"{project}/keys/{key.id}", headers=auth))
     check(m.Integrations, await get(hooks))
+    conn = await seed_connection(world)
+    check(m.Connections, await get(f"{org}/connections"))
+    check(m.TestResult, await client.post(f"{org}/connections/{conn}/test", headers=auth))
+    created = await client.post(
+        hooks,
+        json={"kind": "linear", "connectionId": conn, "teamId": "team-1", "teamName": "Core"},
+        headers=auth,
+    )
+    check(m.Destination, created, 201)
+    check(m.Connections, await get(f"{org}/connections"))  # now used by the project
+    assert (await client.delete(f"{hooks}/{created.json()['id']}", headers=auth)).status_code == 204
+    assert (await client.delete(f"{org}/connections/{conn}", headers=auth)).status_code == 204
     hook = await client.post(
         hooks + "/webhook", json={"url": "https://127.0.0.1:9/in"}, headers=auth
     )

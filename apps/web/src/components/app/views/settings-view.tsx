@@ -191,6 +191,18 @@ export function SettingsView({ orgId }: { orgId: string }) {
         </Section>
       )}
 
+      <Section
+        title="Integrations"
+        description="Connect Linear and GitHub once for the organisation; each project chooses where its reports go."
+      >
+        <LinkButton
+          variant="outline"
+          href={`/dashboard/${org.id}/settings/integrations`}
+        >
+          {admin ? "Manage connections" : "View connections"}
+        </LinkButton>
+      </Section>
+
       {admin && (
         <Suspense fallback={<ListSkeleton />}>
           <AuditLog orgId={org.id} />

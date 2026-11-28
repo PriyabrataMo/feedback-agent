@@ -259,11 +259,13 @@ export async function revokeKey(
   });
 }
 
+/** Sends the session again to what failed, and to each destination it has not reached; says how many were queued. */
 export async function retryTicket(orgId: string, sessionId: string) {
   return attempt(() =>
-    authed(`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/ticket/retry`, {
-      method: "POST",
-    }),
+    authed<{ ticketStatus: string | null; queued: number }>(
+      `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/ticket/retry`,
+      { method: "POST" },
+    ),
   );
 }
 

@@ -4,6 +4,7 @@ import type {
   TokenScope,
 } from "@/app/dashboard/[orgId]/settings/tokens/actions";
 import type {
+  Connection,
   Delivery,
   Destination,
   Providers,
@@ -147,6 +148,13 @@ export const Q = {
       `${project(o, p)}/keys`,
       STALE.detail,
     ),
+  /** The organisation's connections to Linear and GitHub, and which connection methods this server offers. */
+  connections: (o: string) =>
+    query<{ connections: Connection[]; providers: Providers }>(
+      ["org", o, "connections"],
+      `${org(o)}/connections`,
+      STALE.detail,
+    ),
   integrations: (o: string, p: string) =>
     query<{ destinations: Destination[]; providers: Providers }>(
       ["org", o, "project", p, "integrations"],
@@ -179,7 +187,9 @@ export const pageQueries = {
     Q.project(o, p),
     Q.integrations(o, p),
     Q.deliveries(o, p),
+    Q.connections(o),
   ],
+  connections: (o: string) => [Q.me(), Q.projects(o), Q.connections(o)],
   tokens: (o: string) => [Q.me(), Q.tokens(o)],
 };
 
@@ -197,7 +207,9 @@ export function queriesForHref(href: string): Query<unknown>[] {
     case "settings":
       return sub === "tokens"
         ? pageQueries.tokens(orgId)
-        : pageQueries.settings(orgId);
+        : sub === "integrations"
+          ? pageQueries.connections(orgId)
+          : pageQueries.settings(orgId);
     case "projects":
       return id ? pageQueries.project(orgId, id) : [];
     default:
@@ -212,7 +224,9 @@ export function queriesForHref(href: string): Query<unknown>[] {
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
-  new RegExp(`^/orgs/${ID}/(projects|members|invites|audit|tokens)$`),
+  new RegExp(
+    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections)$`,
+  ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(
     `^/orgs/${ID}/projects/${ID}(/keys|/integrations|/integrations/deliveries)?$`,

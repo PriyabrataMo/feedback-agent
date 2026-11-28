@@ -233,22 +233,8 @@ test("with nothing connected the integrations page offers each way in, and says 
     0,
   );
 
-  // Each way in is there: Linear, GitHub and a webhook.
-  const empty = page.locator("div").filter({
-    has: page.getByRole("heading", { name: "Nothing connected yet." }),
-  });
-  for (const name of ["Linear", "GitHub Issues", "Webhook"])
-    await expect(
-      empty.getByRole("heading", { level: 3, name, exact: true }),
-    ).toBeVisible();
-  await expect(
-    empty.getByRole("button", { name: "Add webhook" }),
-  ).toBeVisible();
-
-  // The key dialog says where to find the key.
-  await act.click(
-    page.getByRole("button", { name: "Connect with an API key" }),
-  );
+  // With no connection yet the dialog connects one right there, and says where to find the key.
+  await act.click(page.getByRole("button", { name: "Add Linear destination" }));
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByRole("link", { name: /Where do I find this/ }),

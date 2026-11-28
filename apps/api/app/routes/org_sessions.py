@@ -19,7 +19,7 @@ from ..api_models import SessionDetail, Sessions, TicketRetry
 from ..db import Contains, Unavailable
 from ..http import parse_json
 from ..integrations import summary
-from ..integrations.manage import retry_session
+from ..integrations.manage import retry_session, tickets_of
 from ..sessions import Session
 from ..state import ServicesDep
 from ..storage import StorageProvider, storage_for
@@ -282,6 +282,7 @@ async def session_detail(
 ) -> dict[str, Any]:
     session = await _owned(services, access, session_id)
     detail = await detail_of(request, session)
+    detail["tickets"] = await tickets_of(services, access, session)
     if session.summary_status == "pending":
         # Ended without a draft (a restart lost it, or it predates this): make it now and say so.
         summary.start(
@@ -330,18 +331,20 @@ async def session_media(
         "Retry a session's failed ticket deliveries",
         tag=docs.SESSIONS,
         ok=TicketRetry,
-        description="Queues the session's dead deliveries again. The saved draft is reused, so nothing "
-        "is re-summarised.",
+        description="Queues the session's dead deliveries again, and a first delivery to each active or "
+        "paused integration it was never sent to (it ended before that was connected). The saved draft is "
+        "reused, so nothing is re-summarised.",
     ),
 )
 async def retry_ticket(
     session_id: str, services: ServicesDep, access: IntegrationsWrite
 ) -> dict[str, Any]:
-    """Queue the session's dead deliveries again. The saved draft is reused, so nothing is re-summarised."""
+    """Queue what this session has not reached. The saved draft is reused, so nothing is re-summarised."""
     session = await _owned(services, access, session_id)
-    await retry_session(services, access, session)
+    queued = await retry_session(services, access, session)
     services.worker.wake()
-    return {"ticketStatus": (await _owned(services, access, session_id)).ticket_status}
+    status = (await _owned(services, access, session_id)).ticket_status
+    return {"ticketStatus": status, "queued": queued}
 
 
 @router.delete(

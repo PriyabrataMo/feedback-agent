@@ -14,6 +14,12 @@ test("settings/tokens reads 'API tokens', not a session id", () => {
   ).toEqual(["Acme", "Settings", "API tokens"]);
 });
 
+test("settings/integrations reads 'Integrations'", () => {
+  expect(
+    buildCrumbs(org, "/settings/integrations", projects).map((c) => c.label),
+  ).toEqual(["Acme", "Settings", "Integrations"]);
+});
+
 test("integrations is a fourth crumb and the project crumb is a link", () => {
   const crumbs = buildCrumbs(org, "/projects/prj_1/integrations", projects);
   expect(crumbs.map((c) => c.label)).toEqual([

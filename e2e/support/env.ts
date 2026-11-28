@@ -7,6 +7,9 @@ const port = (name: string, fallback: number) =>
 export const WEB_PORT = port("E2E_WEB_PORT", 3115);
 export const API_PORT = port("E2E_API_PORT", 8115);
 export const MONGO_PORT = port("E2E_MONGO_PORT", 27115);
+/** The fake Linear and GitHub the API is pointed at (scripts/providers.ts), so tickets can be made without either. */
+export const LINEAR_PORT = port("E2E_LINEAR_PORT", 8116);
+export const GITHUB_PORT = port("E2E_GITHUB_PORT", 8117);
 
 /** Without BASE_URL the suite starts its own stack (playwright.config.ts). With it, it runs against one that is up. */
 export const OWN_STACK = !process.env.BASE_URL;

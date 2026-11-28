@@ -9,6 +9,7 @@ from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Unavailable
 from .http import ApiError, cors_headers, origin_known
+from .integrations.providers import provider_client
 from .integrations.queue import Queue
 from .integrations.worker import DeliveryWorker
 from .openapi import install_openapi
@@ -36,7 +37,7 @@ def create_app(
     settings = settings or Settings.from_env()
     http_client = httpx.AsyncClient(timeout=15)
     # Separate client for Linear / webhooks / the summary LLM. Tests inject one on httpx.MockTransport.
-    ticket_http = ticket_client or httpx.AsyncClient(timeout=20)
+    ticket_http = ticket_client or provider_client(settings)
 
     # With a database configured this is the whole platform: accounts, organisations, projects and
     # their keys (routes/dashboard.py) next to the widget's data plane. Without one it is the data
@@ -147,6 +148,7 @@ def create_app(
         app.include_router(dashboard.router)
         app.include_router(org_sessions.router)
         app.include_router(integrations.router)
+        app.include_router(integrations.connections)
         app.include_router(integrations.public)
         app.include_router(tokens.router)
         app.include_router(mcp.router)

@@ -1,26 +1,35 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { loadOptions } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
 import { Lozenge } from "@/components/app/bits";
-import { ConfirmButton, selectClass } from "@/components/app/confirm";
+import { ConfirmButton } from "@/components/app/confirm";
 import { LocalTime } from "@/components/app/local-time";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Field } from "@/components/app/field";
 import { friendlyError, lastErrorIsCurrent } from "@/lib/delivery-text";
 import { changes, reloadIntegrations } from "@/lib/query/changes";
-import { SecretOnce } from "./connect";
-import { KIND_LABEL, type Destination, type Options } from "./types";
+import { EVENT_LABEL, SecretOnce } from "./connect";
+import {
+  TargetPicker,
+  hasTarget,
+  targetBody,
+  type Target,
+} from "./target-picker";
+import { TestLine } from "./test-result";
+import { AUTH_LABEL, KIND_LABEL, type Destination } from "./types";
 
 type Ids = { orgId: string; projectId: string };
 
@@ -34,78 +43,6 @@ const STATUS: Record<
   error: ["red", "Reconnect"],
 };
 
-const AUTH: Record<Destination["auth"], string> = {
-  oauth: "OAuth",
-  api_key: "API key",
-  app: "GitHub App",
-  pat: "Token",
-  secret: "Signed",
-};
-
-function useOptions(
-  ids: Ids,
-  dest: Destination,
-  query: { team?: string; repo?: string },
-) {
-  const [options, setOptions] = useState<Options | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const key = `${query.team ?? ""}|${query.repo ?? ""}`;
-  useEffect(() => {
-    if (dest.kind === "webhook") return;
-    let live = true;
-    loadOptions(ids.orgId, ids.projectId, dest.id, query).then((result) => {
-      if (!live) return;
-      if (result.ok) {
-        setOptions(result.data);
-        setError(null);
-      } else setError(result.error);
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids.orgId, ids.projectId, dest.id, dest.kind, key]);
-  return { options, error };
-}
-
-function Multi({
-  id,
-  label,
-  items,
-  value,
-  onChange,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  items: { id: string; name?: string }[];
-  value: string[];
-  onChange: (next: string[]) => void;
-  disabled: boolean;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <select
-        id={id}
-        multiple
-        className={`${selectClass} h-28`}
-        value={value}
-        disabled={disabled || items.length === 0}
-        onChange={(e) =>
-          onChange(Array.from(e.target.selectedOptions, (o) => o.value))
-        }
-      >
-        {items.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name ?? item.id}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 function TrackerSettings({
   ids,
   dest,
@@ -117,118 +54,135 @@ function TrackerSettings({
 }) {
   const [pending, start] = useTransition();
   const linear = dest.kind === "linear";
-  const [team, setTeam] = useState(dest.config.team_id ?? "");
-  const [repo, setRepo] = useState(dest.config.repo ?? "");
-  const [labels, setLabels] = useState<string[]>(
-    (linear ? dest.config.label_ids : dest.config.labels) ?? [],
-  );
-  const [project, setProject] = useState(dest.config.linear_project_id ?? "");
-  const { options, error } = useOptions(
-    ids,
-    dest,
-    linear ? { team } : { repo },
-  );
-  const disabled = !canEdit || pending;
-
-  function save() {
-    const patch: Record<string, unknown> = linear
-      ? {
-          teamId: team,
-          teamName: options?.teams?.find((t) => t.id === team)?.name ?? team,
-          labelIds: labels,
-          linearProjectId: project || null,
-        }
-      : {
-          repo,
-          repoId: options?.repos?.find((r) => r.name === repo)?.id ?? null,
-          labels,
-        };
-    start(async () => {
-      const result = await changes.updateDestination(
-        ids.orgId,
-        ids.projectId,
-        dest.id,
-        patch,
-      );
-      if (result.ok) toast.success("Saved");
-      else toast.error(result.error);
-    });
+  const connection = dest.connection;
+  const [target, setTarget] = useState<Target>({
+    team: dest.config.team_id ?? "",
+    teamName: dest.config.team_name ?? "",
+    repo: dest.config.repo ?? "",
+    repoId: dest.config.repo_id ?? null,
+    labels: (linear ? dest.config.label_ids : dest.config.labels) ?? [],
+    project: dest.config.linear_project_id ?? "",
+  });
+  if (!connection) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        This destination is not connected to an account. Remove it and add it
+        again.
+      </p>
+    );
   }
-
   return (
     <div className="space-y-3">
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="space-y-1.5">
-          <Label htmlFor={`${dest.id}-target`}>
-            {linear ? "Team" : "Repository"}
-          </Label>
-          <select
-            id={`${dest.id}-target`}
-            className={selectClass}
-            value={linear ? team : repo}
-            disabled={disabled}
-            onChange={(e) => {
-              setLabels([]);
-              if (linear) {
-                setTeam(e.target.value);
-                setProject("");
-              } else setRepo(e.target.value);
-            }}
-          >
-            <option value="">Choose…</option>
-            {(linear ? options?.teams : options?.repos)?.map((item) => (
-              <option key={item.id} value={linear ? item.id : item.name}>
-                {item.name}
-              </option>
-            ))}
-            {!options && (linear ? team : repo) && (
-              <option value={linear ? team : repo}>
-                {linear ? (dest.config.team_name ?? team) : repo}
-              </option>
-            )}
-          </select>
-        </div>
-        <Multi
-          id={`${dest.id}-labels`}
-          label="Labels (optional)"
-          items={options?.labels ?? []}
-          value={labels}
-          onChange={setLabels}
-          disabled={disabled}
-        />
-        {linear && (
-          <div className="space-y-1.5">
-            <Label htmlFor={`${dest.id}-project`}>
-              Linear project (optional)
-            </Label>
-            <select
-              id={`${dest.id}-project`}
-              className={selectClass}
-              value={project}
-              disabled={disabled || !team}
-              onChange={(e) => setProject(e.target.value)}
-            >
-              <option value="">None</option>
-              {options?.projects?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
+      <TargetPicker
+        idPrefix={dest.id}
+        orgId={ids.orgId}
+        connectionId={connection.id}
+        kind={dest.kind as "linear" | "github"}
+        value={target}
+        onChange={setTarget}
+        disabled={!canEdit || pending}
+      />
       {canEdit && (
         <Button
           size="sm"
-          disabled={pending || !(linear ? team : repo)}
-          onClick={save}
+          disabled={
+            pending || !hasTarget(dest.kind as "linear" | "github", target)
+          }
+          onClick={() =>
+            start(async () => {
+              const result = await changes.updateDestination(
+                ids.orgId,
+                ids.projectId,
+                dest.id,
+                targetBody(dest.kind as "linear" | "github", target),
+              );
+              if (result.ok) toast.success("Saved");
+              else toast.error(result.error);
+            })
+          }
         >
           {pending ? "Saving…" : "Save"}
         </Button>
       )}
     </div>
+  );
+}
+
+/** Which events this webhook is sent. Changes apply to the reports that finish after it. */
+function EditEvents({ ids, dest }: { ids: Ids; dest: Destination }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
+      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+        Change events
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Events this webhook is sent</DialogTitle>
+          <DialogDescription>
+            Reports that finish from now on are sent for the events you tick.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const events = new FormData(event.currentTarget)
+              .getAll("events")
+              .map(String);
+            setError(null);
+            start(async () => {
+              const result = await changes.updateDestination(
+                ids.orgId,
+                ids.projectId,
+                dest.id,
+                { events },
+              );
+              if (!result.ok) return setError(result.error);
+              toast.success("Saved");
+              setOpen(false);
+            });
+          }}
+        >
+          <fieldset className="space-y-2">
+            <legend className="sr-only">Events</legend>
+            {Object.entries(EVENT_LABEL).map(([event, label]) => (
+              <label key={event} className="flex items-center gap-2 text-body">
+                <input
+                  type="checkbox"
+                  name="events"
+                  value={event}
+                  defaultChecked={(dest.config.events ?? []).includes(event)}
+                />
+                {label}
+                <code className="sb-code text-muted-foreground">{event}</code>
+              </label>
+            ))}
+          </fieldset>
+          {error && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button type="submit" disabled={pending}>
+              {pending ? "Saving…" : "Save events"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -289,7 +243,7 @@ function WebhookSettings({
             size="sm"
             variant="outline"
             disabled={pending}
-            className="mt-5"
+            className="mt-6"
           >
             Save URL
           </Button>
@@ -300,7 +254,7 @@ function WebhookSettings({
             size="sm"
             variant="outline"
             disabled={pending}
-            className="mt-5"
+            className="mt-6"
             onClick={() =>
               start(async () => {
                 const result = await changes.rotateSecret(
@@ -319,6 +273,7 @@ function WebhookSettings({
       </form>
       <p className="text-sm text-muted-foreground">
         Events: {(dest.config.events ?? []).join(", ")}
+        {canEdit && <EditEvents ids={ids} dest={dest} />}
         {dest.previousSecretUntil && (
           <>
             {" "}
@@ -431,6 +386,8 @@ export function DestinationCard({
 }) {
   const [tone, label] = STATUS[dest.status];
   const health = dest.health;
+  const connection = dest.connection;
+  const settings = `/dashboard/${ids.orgId}/settings/integrations`;
   return (
     <div className="space-y-4 rounded-card border border-border p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -443,13 +400,45 @@ export function DestinationCard({
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Connected as{" "}
+            {connection ? "Sends through " : "Connected as "}
             <span className="font-medium text-foreground">
               {dest.account.name || "—"}
             </span>{" "}
-            · {AUTH[dest.auth]} · Last success{" "}
-            <LocalTime iso={health.lastOkAt} />
+            · {AUTH_LABEL[dest.auth]}
+            {connection && (
+              <>
+                {" "}
+                ·{" "}
+                <Link
+                  href={settings}
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  Manage connection
+                </Link>
+              </>
+            )}{" "}
+            · Last success <LocalTime iso={health.lastOkAt} />
           </p>
+          {dest.status === "paused" && (
+            <p className="text-sm text-muted-foreground">
+              Paused: new reports are held and sent when you resume.
+            </p>
+          )}
+          {dest.status === "error" && connection && (
+            <p className="text-sm text-destructive">
+              The {connection.kind === "linear" ? "Linear" : "GitHub"}{" "}
+              connection needs attention
+              {connection.health.lastError
+                ? `: ${friendlyError(connection.health.lastError)}`
+                : "."}{" "}
+              <Link
+                href={settings}
+                className="font-medium underline underline-offset-2"
+              >
+                Open Integrations settings
+              </Link>
+            </p>
+          )}
           {lastErrorIsCurrent(health) && (
             <p
               className="text-sm text-destructive"
@@ -459,6 +448,7 @@ export function DestinationCard({
               {friendlyError(health.lastError)}
             </p>
           )}
+          {dest.status !== "setup" && <TestLine test={health.lastTest} />}
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {canEdit && dest.status !== "setup" && (
@@ -470,7 +460,11 @@ export function DestinationCard({
               label="Remove"
               variant="destructive-outline"
               title={`Remove this ${KIND_LABEL[dest.kind]} integration?`}
-              body="Pending deliveries to it are cancelled. Issues already created stay where they are."
+              body={
+                connection
+                  ? "Reports stop going to it and pending deliveries are cancelled. Issues already created stay where they are. The connection stays in Settings → Integrations, for your other projects."
+                  : "Pending deliveries to it are cancelled."
+              }
               confirm="Remove"
               done="Removed"
               action={() =>
@@ -482,10 +476,6 @@ export function DestinationCard({
       </div>
       {dest.kind === "webhook" ? (
         <WebhookSettings ids={ids} dest={dest} canEdit={canEdit} />
-      ) : dest.status === "error" ? (
-        <p className="text-sm text-muted-foreground">
-          This connection no longer works. Remove it and connect again.
-        </p>
       ) : (
         <TrackerSettings ids={ids} dest={dest} canEdit={canEdit} />
       )}

@@ -1,7 +1,6 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
 import {
   ListSkeleton,
   PageHeader,
@@ -18,7 +17,10 @@ import { LocalTime } from "@/components/app/local-time";
 import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionChips, SummaryCard } from "@/components/app/session-summary";
 import { SessionDeliveries } from "@/components/integrations/session-deliveries";
-import { buttonVariants } from "@/components/ui/button";
+import {
+  TicketLinks,
+  hasTickets,
+} from "@/components/integrations/ticket-links";
 import { SessionPlayback } from "@/components/session-playback";
 import { normalizeSteps } from "@/components/session-playback/timeline";
 import { describeBrowser } from "@/lib/browser";
@@ -50,18 +52,25 @@ export function SessionView({
   sessionId: string;
 }) {
   const { org } = useOrg(orgId);
-  // While the summary is being written, look again every few seconds, for two minutes at most.
+  // While the summary is being written or the ticket is on its way, look again every few seconds, for two minutes
+  // at most (a report held by a paused destination stays pending for as long as it is paused).
   const [gaveUp, setGaveUp] = useState(false);
   const session = useApi(Q.session(org.id, sessionId), {
     refetchInterval: (query) =>
-      query.state.data?.summaryStatus === "pending" && !gaveUp ? 3000 : false,
+      (query.state.data?.summaryStatus === "pending" ||
+        query.state.data?.ticketStatus === "pending") &&
+      !gaveUp
+        ? 3000
+        : false,
   });
   const waiting = session.summaryStatus === "pending" && !gaveUp;
+  const busy =
+    session.summaryStatus === "pending" || session.ticketStatus === "pending";
   useEffect(() => {
-    if (session.summaryStatus !== "pending") return;
+    if (!busy) return;
     const timer = setTimeout(() => setGaveUp(true), 120_000);
     return () => clearTimeout(timer);
-  }, [session.summaryStatus]);
+  }, [busy]);
   const steps = normalizeSteps(session.reproSteps);
   // Replay data comes through this site, which adds the signed-in user's credentials server-side.
   const bff = `/api/bff/orgs/${seg(org.id)}/sessions/${seg(session.id)}`;
@@ -82,17 +91,10 @@ export function SessionView({
       }
     >
       <div className="space-y-3">
-        {session.ticketUrl ? (
-          <a
-            className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
-            href={session.ticketUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            Open ticket
-            <ExternalLink aria-hidden="true" className="size-4" />
-            <span className="sr-only">(opens in a new tab)</span>
-          </a>
+        {hasTickets(session) ? (
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            <TicketLinks session={session} variant="inline" />
+          </div>
         ) : session.ticketStatus === "failed" ? (
           <p className="text-destructive">
             {session.ticketError || "The ticket could not be created."}
@@ -112,12 +114,19 @@ export function SessionView({
           <RetryTicket orgId={org.id} sessionId={session.id} />
         )}
         {session.ticketStatus === "skipped" && admin && (
-          <LinkButton
-            variant="outline"
-            href={`/dashboard/${org.id}/projects/${seg(session.projectId)}/integrations`}
-          >
-            Connect a tracker
-          </LinkButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <RetryTicket
+              orgId={org.id}
+              sessionId={session.id}
+              label="Send to connected trackers"
+            />
+            <LinkButton
+              variant="outline"
+              href={`/dashboard/${org.id}/projects/${seg(session.projectId)}/integrations`}
+            >
+              Connect a tracker
+            </LinkButton>
+          </div>
         )}
         {session.status !== "active" && (
           <Suspense fallback={<ListSkeleton rows={1} />}>
@@ -219,18 +228,7 @@ export function SessionView({
       >
         <SessionStatus status={session.status} />
         <CopyButton value={() => window.location.href} label="Copy link" />
-        {session.ticketUrl && (
-          <a
-            href={session.ticketUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            className={buttonVariants({ variant: "outline" })}
-          >
-            Open ticket
-            <ExternalLink aria-hidden="true" />
-            <span className="sr-only">(opens in a new tab)</span>
-          </a>
-        )}
+        <TicketLinks session={session} variant="header" />
         {admin && <DeleteSession orgId={org.id} sessionId={session.id} />}
       </PageHeader>
       <SessionChips session={session} />

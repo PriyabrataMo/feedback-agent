@@ -7,8 +7,8 @@ checksum is computed from: editing an applied migration changes the checksum and
 """
 
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from pymongo.errors import OperationFailure
@@ -46,13 +46,30 @@ class DropIndex:
     name: str
 
 
-type Step = CreateCollection | CreateIndex | DropIndex
+@dataclass(frozen=True, slots=True)
+class Backfill:
+    """
+    Data the new schema expects, written by `run` against the raw database. It must be safe to repeat (an
+    interrupted migration runs again) and must only add: the build that is still running keeps reading the
+    old fields. Only its `name` is part of the checksum.
+    """
+
+    name: str
+    run: Callable[[Database], Awaitable[None]] = field(compare=False, repr=False)
+
+
+type Step = CreateCollection | CreateIndex | DropIndex | Backfill
 
 
 def describe(steps: Sequence[Step]) -> str:
     """Canonical text of a migration's steps, the input to its checksum."""
     return json.dumps(
-        [{type(s).__name__: asdict(s)} for s in steps], sort_keys=True, separators=(",", ":")
+        [
+            {type(s).__name__: {"name": s.name} if isinstance(s, Backfill) else asdict(s)}
+            for s in steps
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
     )
 
 
@@ -86,3 +103,5 @@ async def apply_step(db: Database, step: Step) -> None:
             except OperationFailure as exc:
                 if exc.code not in (_INDEX_NOT_FOUND, _NAMESPACE_NOT_FOUND):
                     raise
+        case Backfill():
+            await step.run(db)

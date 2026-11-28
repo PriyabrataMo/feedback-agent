@@ -178,7 +178,7 @@ class MongoSessions:
         async def body(tx: Any) -> bool:
             views = tx.project(self._scope)
             destinations = await views.coll("destinations").find(
-                {"status": "active"}, limit=MAX_DESTINATIONS
+                {"status": {"$in": ["active", "paused"]}}, limit=MAX_DESTINATIONS
             )
             targets = [d for d in destinations if wants(d, "session.completed")]
             trackers = any(d["kind"] in TRACKERS for d in targets)

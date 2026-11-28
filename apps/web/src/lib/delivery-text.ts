@@ -14,6 +14,10 @@ export function friendlyError(raw: string | null | undefined): string {
     return "The request to the endpoint failed.";
   const http = /webhook returned HTTP (\d{3})/i.exec(text);
   if (http) return `The endpoint answered with an error (HTTP ${http[1]}).`;
+  if (/not connected to an account/i.test(text))
+    return "This destination has no connection. Remove it and add it again.";
+  if (/connection needs to be reconnected/i.test(text))
+    return "The connection needs to be reconnected in Settings → Integrations.";
   if (/destination is not connected/i.test(text))
     return "This destination is not connected. Reconnect it.";
   if (/the session no longer exists/i.test(text))
