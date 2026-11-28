@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { signOut } from "@/app/actions";
+import { ThemeToggle } from "@/components/landing/theme-toggle";
+import { PrefetchLink } from "@/components/app/prefetch-link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -29,6 +31,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { OrgSummary, User } from "@/lib/platform";
+import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
+import { useOrg, useProjects } from "@/lib/query/hooks";
 
 type ProjectLink = { id: string; name: string };
 
@@ -90,7 +94,12 @@ export function OrgSwitcher({
           {orgs.map((org) => (
             <DropdownMenuItem
               key={org.id}
-              render={<Link href={`/dashboard/${org.id}`} />}
+              render={
+                <Link
+                  href={`/dashboard/${org.id}`}
+                  onClick={() => keepOnlyOrg(org.id)}
+                />
+              }
             >
               <span className="min-w-0 flex-1 truncate">{org.name}</span>
               {org.id === current.id && <Check aria-hidden="true" />}
@@ -155,7 +164,7 @@ function NavItem({
   children: React.ReactNode;
 }) {
   return (
-    <Link
+    <PrefetchLink
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
@@ -167,7 +176,7 @@ function NavItem({
       )}
     >
       {children}
-    </Link>
+    </PrefetchLink>
   );
 }
 
@@ -408,11 +417,53 @@ export function UserMenu({ user }: { user: User }) {
           )}
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void signOut()}>
+        <DropdownMenuItem
+          onClick={() => {
+            clearQueries();
+            void signOut();
+          }}
+        >
           <LogOut aria-hidden="true" />
           Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The left column: organisation, its status, the navigation. Reads who you are and the projects from the cache. */
+export function Sidebar({ orgId }: { orgId: string }) {
+  const { me, org } = useOrg(orgId);
+  const projects = useProjects(org.id);
+  return (
+    <>
+      <OrgSwitcher orgs={me.orgs} current={org} />
+      {org.status === "suspended" && (
+        <p
+          role="status"
+          className="rounded-md bg-lz-red px-3 py-2 text-sm font-medium text-lz-red-fg"
+        >
+          This organisation is suspended. Its widgets do not accept reports.
+        </p>
+      )}
+      <SideNav orgId={org.id} projects={projects} />
+    </>
+  );
+}
+
+/** The top bar: navigation on small screens, breadcrumbs, search, theme and the account menu. */
+export function TopBar({ orgId }: { orgId: string }) {
+  const { me, org } = useOrg(orgId);
+  const projects = useProjects(org.id);
+  return (
+    <>
+      <MobileNav orgId={org.id} projects={projects} />
+      <Breadcrumbs org={org} projects={projects} />
+      <div className="ml-auto flex items-center gap-2">
+        <SearchBox orgId={org.id} />
+        <ThemeToggle className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]" />
+        <UserMenu user={me.user} />
+      </div>
+    </>
   );
 }

@@ -1,0 +1,47 @@
+"use client";
+
+import { notFound } from "next/navigation";
+import {
+  useQueryClient,
+  useSuspenseQuery,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { fetchApi } from "./fetcher";
+import { Q, queriesForHref, type Query } from "./queries";
+
+const options = <T>(q: Query<T>) => ({
+  queryKey: q.key,
+  queryFn: ({ signal }: { signal: AbortSignal }) => fetchApi<T>(q.path, signal),
+  staleTime: q.staleTime,
+});
+
+/**
+ * Reads a dashboard query, suspending until it has data: from the server's streamed answer or the cache the
+ * browser already holds. A refetch later keeps showing the data it has. A failure goes to the error boundary.
+ */
+export function useApi<T>(q: Query<T>): T {
+  return useSuspenseQuery(options(q)).data;
+}
+
+/** The signed-in user, and the organisation in the URL as they see it. An organisation they are not in is a 404. */
+export function useOrg(orgId: string) {
+  const me = useApi(Q.me());
+  const org = me.orgs.find((candidate) => candidate.id === orgId);
+  if (!org) notFound();
+  return { me, org };
+}
+
+export const useProjects = (orgId: string) =>
+  useApi(Q.projects(orgId)).projects;
+
+/** Warms the data behind a dashboard link; it costs nothing when the cache is fresh. */
+export function prefetchHref(client: QueryClient, href: string): void {
+  for (const q of queriesForHref(href)) {
+    void client.prefetchQuery(options(q));
+  }
+}
+
+export const usePrefetchHref = () => {
+  const client = useQueryClient();
+  return (href: string) => prefetchHref(client, href);
+};

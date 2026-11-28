@@ -1,0 +1,253 @@
+import {
+  changeRole,
+  createInvite,
+  createKey,
+  createProject,
+  removeMember,
+  renameOrg,
+  retryTicket,
+  revokeInvite,
+  revokeKey,
+  updateProject,
+  type ProjectPatch,
+} from "@/app/actions";
+import {
+  connectGitHubToken,
+  connectLinearKey,
+  createWebhook,
+  removeDestination,
+  retryDelivery,
+  rotateSecret,
+  testDestination,
+  updateDestination,
+} from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
+import type {
+  Invite,
+  Me,
+  Member,
+  Project,
+  ProjectKey,
+  Role,
+} from "@/lib/platform";
+import { getQueryClient } from "./client";
+import { change, patch } from "./mutate";
+import { Q } from "./queries";
+
+/**
+ * Every change the dashboard makes: the server action, which reads does it make stale, and where the answer can
+ * be shown before the server confirms. Components call these, never the actions, so a page is never left
+ * showing what is no longer true. Any change to an organisation is also an entry in its audit log.
+ */
+const audit = (o: string) => Q.audit(o).key;
+const integration = (o: string, p: string) => [
+  Q.integrations(o, p).key,
+  Q.deliveries(o, p).key,
+];
+
+export const changes = {
+  renameOrg: (o: string, name: string) =>
+    change({
+      name: "renameOrg",
+      work: () => renameOrg(o, name),
+      optimistic: (client) =>
+        patch<Me>(client, Q.me().key, (me) => ({
+          ...me,
+          orgs: me.orgs.map((x) => (x.id === o ? { ...x, name } : x)),
+        })),
+      invalidate: [Q.me().key, audit(o)],
+    }),
+
+  // ---- people ----
+  changeRole: (o: string, userId: string, role: Role) =>
+    change({
+      name: "changeRole",
+      work: () => changeRole(o, userId, role),
+      optimistic: (client) =>
+        patch<{ members: Member[] }>(client, Q.members(o).key, (d) => ({
+          members: d.members.map((m) =>
+            m.userId === userId ? { ...m, role } : m,
+          ),
+        })),
+      invalidate: [Q.members(o).key, audit(o)],
+    }),
+  removeMember: (o: string, userId: string) =>
+    change({
+      name: "removeMember",
+      work: () => removeMember(o, userId),
+      optimistic: (client) =>
+        patch<{ members: Member[] }>(client, Q.members(o).key, (d) => ({
+          members: d.members.filter((m) => m.userId !== userId),
+        })),
+      invalidate: [Q.members(o).key, audit(o)],
+    }),
+  createInvite: (o: string, email: string, role: Role) =>
+    change({
+      name: "createInvite",
+      work: () => createInvite(o, email, role),
+      invalidate: [Q.invites(o).key, audit(o)],
+    }),
+  revokeInvite: (o: string, inviteId: string) =>
+    change({
+      name: "revokeInvite",
+      work: () => revokeInvite(o, inviteId),
+      optimistic: (client) =>
+        patch<{ invites: Invite[] }>(client, Q.invites(o).key, (d) => ({
+          invites: d.invites.filter((i) => i.id !== inviteId),
+        })),
+      invalidate: [Q.invites(o).key, audit(o)],
+    }),
+
+  // ---- projects and keys ----
+  /** The new project and its first key go straight into the cache, so the page it opens on needs no wait. */
+  createProject: async (o: string, name: string, origins: string[]) => {
+    const result = await change({
+      name: "createProject",
+      work: () => createProject(o, name, origins),
+      invalidate: [Q.projects(o).key, audit(o)],
+      quiet: true,
+    });
+    if (result.ok) {
+      const { keys, ...created } = result.data;
+      const client = getQueryClient();
+      client.setQueryData<Project>(Q.project(o, created.id).key, created);
+      client.setQueryData(Q.keys(o, created.id).key, { keys });
+      client.setQueryData<{ projects: Project[] }>(
+        Q.projects(o).key,
+        (d) => d && { projects: [...d.projects, created] },
+      );
+    }
+    return result;
+  },
+  updateProject: (o: string, p: string, body: ProjectPatch) => {
+    const status = body.status;
+    const only = Object.keys(body).length === 1 && status !== undefined;
+    return change({
+      name: "updateProject",
+      work: () => updateProject(o, p, body),
+      // Pausing and resuming flip one word; a form of settings is checked by the API first.
+      optimistic:
+        only && status
+          ? (client) => {
+              const undo = [
+                patch<Project>(client, Q.project(o, p).key, (x) => ({
+                  ...x,
+                  status,
+                })),
+                patch<{ projects: Project[] }>(
+                  client,
+                  Q.projects(o).key,
+                  (d) => ({
+                    projects: d.projects.map((x) =>
+                      x.id === p ? { ...x, status } : x,
+                    ),
+                  }),
+                ),
+              ];
+              return () => undo.forEach((fn) => fn());
+            }
+          : undefined,
+      invalidate: [Q.project(o, p).key, Q.projects(o).key, audit(o)],
+    });
+  },
+  createKey: async (o: string, p: string, label: string) => {
+    const result = await change({
+      name: "createKey",
+      work: () => createKey(o, p, label),
+      invalidate: [Q.keys(o, p).key, audit(o)],
+      quiet: true,
+    });
+    if (result.ok) {
+      const key = result.data;
+      getQueryClient().setQueryData<{ keys: ProjectKey[] }>(
+        Q.keys(o, p).key,
+        (d) => d && { keys: [...d.keys, key] },
+      );
+    }
+    return result;
+  },
+  revokeKey: (o: string, p: string, keyId: string) =>
+    change({
+      name: "revokeKey",
+      work: () => revokeKey(o, p, keyId),
+      optimistic: (client) =>
+        patch<{ keys: ProjectKey[] }>(client, Q.keys(o, p).key, (d) => ({
+          keys: d.keys.map((k) =>
+            k.id === keyId
+              ? { ...k, status: "revoked", revokedAt: new Date().toISOString() }
+              : k,
+          ),
+        })),
+      invalidate: [Q.keys(o, p).key, audit(o)],
+    }),
+  retryTicket: (o: string, s: string) =>
+    change({
+      name: "retryTicket",
+      work: () => retryTicket(o, s),
+      invalidate: [Q.session(o, s).key, ["org", o, "sessions"]],
+    }),
+
+  // ---- integrations ----
+  connectLinearKey: (o: string, p: string, apiKey: string) =>
+    change({
+      name: "connectLinearKey",
+      work: () => connectLinearKey(o, p, apiKey),
+      invalidate: [...integration(o, p), audit(o)],
+    }),
+  connectGitHubToken: (o: string, p: string, token: string) =>
+    change({
+      name: "connectGitHubToken",
+      work: () => connectGitHubToken(o, p, token),
+      invalidate: [...integration(o, p), audit(o)],
+    }),
+  /** The signing secret comes back once; the list is refreshed when the dialog that shows it closes. */
+  createWebhook: (o: string, p: string, url: string, events: string[]) =>
+    change({
+      name: "createWebhook",
+      work: () => createWebhook(o, p, url, events),
+      invalidate: [],
+    }),
+  updateDestination: (
+    o: string,
+    p: string,
+    destinationId: string,
+    body: Record<string, unknown>,
+  ) =>
+    change({
+      name: "updateDestination",
+      work: () => updateDestination(o, p, destinationId, body),
+      invalidate: [...integration(o, p), audit(o)],
+    }),
+  testDestination: (o: string, p: string, destinationId: string) =>
+    change({
+      name: "testDestination",
+      work: () => testDestination(o, p, destinationId),
+      invalidate: integration(o, p),
+      quiet: true,
+    }),
+  rotateSecret: (o: string, p: string, destinationId: string) =>
+    change({
+      name: "rotateSecret",
+      work: () => rotateSecret(o, p, destinationId),
+      invalidate: [],
+    }),
+  removeDestination: (o: string, p: string, destinationId: string) =>
+    change({
+      name: "removeDestination",
+      work: () => removeDestination(o, p, destinationId),
+      invalidate: [...integration(o, p), audit(o)],
+    }),
+  retryDelivery: (o: string, p: string, deliveryId: string) =>
+    change({
+      name: "retryDelivery",
+      work: () => retryDelivery(o, p, deliveryId),
+      invalidate: [Q.deliveries(o, p).key],
+    }),
+};
+
+/** For the flows that show a one-time secret first and refresh the list when its dialog closes. */
+export const reloadIntegrations = (o: string, p: string) =>
+  Promise.all(
+    [...integration(o, p), audit(o)].map((queryKey) =>
+      getQueryClient().invalidateQueries({ queryKey }),
+    ),
+  );

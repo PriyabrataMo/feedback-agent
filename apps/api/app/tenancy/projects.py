@@ -18,7 +18,7 @@ from .errors import Conflict, Invalid, NotFound
 from .ids import is_id, new_id, slugify, with_suffix
 from .limits import check_limits_patch, effective_limits
 from .origins import check_allowed_origins
-from .scope import ProjectScope, narrow
+from .scope import ProjectScope
 
 MAX_PROJECTS: Final = 50
 MAX_ACTIVE_KEYS: Final = 10
@@ -142,10 +142,14 @@ async def _project(services: Services, access: OrgAccess, project_id: object) ->
     return row
 
 
+def _scope(access: OrgAccess, row: dict[str, Any]) -> ProjectScope:
+    """The scope of a project row `_project` just read from this org: proven, so no second read."""
+    return ProjectScope(access.scope.org_id, row["_id"])
+
+
 async def get_project(services: Services, access: OrgAccess, project_id: object) -> dict[str, Any]:
     row = await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
-    return {**project_view(row), "keys": await _keys(services, scope)}
+    return {**project_view(row), "keys": await _keys(services, _scope(access, row))}
 
 
 async def update_project(
@@ -154,7 +158,7 @@ async def update_project(
     if not isinstance(patch, dict):
         raise Invalid()
     row = await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, row)
     changes: dict[str, Any] = {}
     if "name" in patch:
         changes["name"] = check_name(patch["name"])
@@ -213,15 +217,14 @@ async def _keys(services: Services, scope: ProjectScope) -> list[dict[str, Any]]
 async def list_keys(
     services: Services, access: OrgAccess, project_id: object
 ) -> list[dict[str, Any]]:
-    await _project(services, access, project_id)
-    return await _keys(services, await narrow(services.mongo, access.scope, project_id))
+    row = await _project(services, access, project_id)
+    return await _keys(services, _scope(access, row))
 
 
 async def create_key(
     services: Services, actor: Actor, access: OrgAccess, project_id: object, label: object = None
 ) -> dict[str, Any]:
-    await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, await _project(services, access, project_id))
     name = _label(label)
     keys = services.mongo.project(scope).coll("project_keys")
     if await keys.count({"status": "active"}) >= MAX_ACTIVE_KEYS:
@@ -247,8 +250,7 @@ async def create_key(
 async def revoke_key(
     services: Services, actor: Actor, access: OrgAccess, project_id: object, key_id: object
 ) -> dict[str, Any]:
-    await _project(services, access, project_id)
-    scope = await narrow(services.mongo, access.scope, project_id)
+    scope = _scope(access, await _project(services, access, project_id))
     if not is_id(key_id):
         raise NotFound()
     now = services.clock.now()

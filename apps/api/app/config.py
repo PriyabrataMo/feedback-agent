@@ -62,6 +62,9 @@ class Settings:
     github_app_client_id: str | None = None
     github_app_client_secret: str | None = field(default=None, repr=False)
     github_app_webhook_secret: str | None = field(default=None, repr=False)
+    # Connections kept open to MongoDB. A new one costs several round trips (TLS and sign-in), which is
+    # about a second to a distant Atlas cluster, so a burst of requests must not wait for them.
+    mongodb_min_pool: int = 10
     # Concurrent jobs per worker process, and whether the API process runs one (development only).
     worker_concurrency: int = 8
     delivery_worker_in_api: bool = True
@@ -117,6 +120,7 @@ class Settings:
             github_app_client_id=_opt("GITHUB_APP_CLIENT_ID"),
             github_app_client_secret=_opt("GITHUB_APP_CLIENT_SECRET"),
             github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
+            mongodb_min_pool=max(0, int(os.environ.get("MONGODB_MIN_POOL") or 10)),
             worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"

@@ -9,6 +9,7 @@ an invite or by the operator) is linked instead of duplicated.
 Signing in mints a dashboard token: random, shown once, stored only as a hash, dead after a week.
 """
 
+import asyncio
 import hmac
 import re
 import time
@@ -203,8 +204,11 @@ async def me(services: Services, actor: Actor) -> dict[str, Any]:
         {"user_id": actor.user_id}, limit=MAX_ORGS_SHOWN, sort=[("created_at", 1)]
     )
     orgs: list[dict[str, Any]] = []
-    for membership in memberships:
-        org = await system.coll("orgs").find_one({"_id": membership["org_id"]})
+    # One round trip for all the org rows, not one each.
+    rows = await asyncio.gather(
+        *(system.coll("orgs").find_one({"_id": m["org_id"]}) for m in memberships)
+    )
+    for membership, org in zip(memberships, rows, strict=True):
         if org is None or org.get("status") == "deleting":
             continue
         orgs.append(

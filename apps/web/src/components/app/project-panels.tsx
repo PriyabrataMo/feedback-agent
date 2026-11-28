@@ -4,12 +4,6 @@ import { snippets, type SnippetTab as Tab } from "@/lib/snippets";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
-import {
-  createKey,
-  createProject,
-  revokeKey,
-  updateProject,
-} from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -31,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { Limits, Project, ProjectKey } from "@/lib/platform";
+import { changes } from "@/lib/query/changes";
 import { FormError, Lozenge } from "./bits";
 import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
@@ -58,7 +53,7 @@ export function NewProjectDialog({
   function submit(form: FormData) {
     setError(null);
     start(async () => {
-      const result = await createProject(
+      const result = await changes.createProject(
         orgId,
         String(form.get("name") ?? "").trim(),
         parseOrigins(String(form.get("origins") ?? "")),
@@ -184,7 +179,7 @@ export function ProjectSettings({
     start(async () => {
       await run(
         () =>
-          updateProject(orgId, project.id, {
+          changes.updateProject(orgId, project.id, {
             name: String(form.get("name") ?? "").trim(),
             allowedOrigins: parseOrigins(String(form.get("origins") ?? "")),
             limits,
@@ -282,7 +277,9 @@ export function PauseProject({
         body="The widget stops accepting new reports on every site that uses this project's keys. Recorded sessions stay. You can resume at any time."
         confirm="Pause project"
         done="Project paused"
-        action={() => updateProject(orgId, project.id, { status: "suspended" })}
+        action={() =>
+          changes.updateProject(orgId, project.id, { status: "suspended" })
+        }
       />
     );
   }
@@ -292,7 +289,8 @@ export function PauseProject({
       onClick={() =>
         start(async () => {
           await run(
-            () => updateProject(orgId, project.id, { status: "active" }),
+            () =>
+              changes.updateProject(orgId, project.id, { status: "active" }),
             "Project resumed",
           );
         })
@@ -379,7 +377,7 @@ export function KeysPanel({
                       body="Every site still using it stops being able to send reports within about 30 seconds. This cannot be undone; you would create a new key."
                       confirm="Revoke key"
                       done="Key revoked"
-                      action={() => revokeKey(orgId, projectId, key.id)}
+                      action={() => changes.revokeKey(orgId, projectId, key.id)}
                     />
                   )}
                 </TableCell>
@@ -394,7 +392,7 @@ export function KeysPanel({
           action={() =>
             start(async () => {
               const result = await run(
-                () => createKey(orgId, projectId, label.trim()),
+                () => changes.createKey(orgId, projectId, label.trim()),
                 "Key created",
               );
               if (result?.ok) setLabel("");

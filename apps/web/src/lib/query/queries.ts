@@ -1,0 +1,178 @@
+import type { QueryKey } from "@tanstack/react-query";
+import type {
+  Delivery,
+  Destination,
+  Providers,
+} from "@/components/integrations/types";
+import type {
+  AuditEvent,
+  Invite,
+  Me,
+  Member,
+  Project,
+  ProjectKey,
+  Session,
+  SessionDetail,
+} from "@/lib/platform";
+
+/** How long an answer is trusted before the next use asks again. */
+const STALE = {
+  /** Who you are, your organisations and projects: changed only by the person at this screen. */
+  meta: 5 * 60_000,
+  /** Lists other people add to. */
+  list: 30_000,
+  /** One thing, opened on purpose. */
+  detail: 60_000,
+  /** Things that move on their own (deliveries going out). */
+  live: 15_000,
+} as const;
+
+/** One path segment. "." and ".." would be resolved away by fetch and re-target the call (as in lib/server/session.ts). */
+export const seg = (value: string) =>
+  /^\.{1,2}$/.test(value) ? "_" : encodeURIComponent(value);
+
+/**
+ * A dashboard read: its cache key, the API path it is fetched from, and how long it stays fresh. The server
+ * prefetches these (lib/server/prefetch.tsx) and the browser reads and prefetches the very same ones, so
+ * a page opens from the cache. Every key under an organisation starts with ["org", orgId].
+ */
+export type Query<T> = {
+  readonly key: QueryKey;
+  readonly path: string;
+  readonly staleTime: number;
+  /** Type only; never set. */
+  readonly _type?: T;
+};
+
+const query = <T>(
+  key: QueryKey,
+  path: string,
+  staleTime: number,
+): Query<T> => ({
+  key,
+  path,
+  staleTime,
+});
+
+const org = (orgId: string) => `/orgs/${seg(orgId)}`;
+const project = (orgId: string, projectId: string) =>
+  `${org(orgId)}/projects/${seg(projectId)}`;
+
+export const Q = {
+  me: () => query<Me>(["me"], "/me", STALE.meta),
+  projects: (o: string) =>
+    query<{ projects: Project[] }>(
+      ["org", o, "projects"],
+      `${org(o)}/projects`,
+      STALE.meta,
+    ),
+  /** `projectId` narrows to one project; the key still sits under "sessions", so one invalidation covers both. */
+  sessions: (o: string, projectId?: string) =>
+    query<{ sessions: Session[] }>(
+      ["org", o, "sessions", projectId ?? "all"],
+      `${org(o)}/sessions${projectId ? `?project=${seg(projectId)}` : ""}`,
+      STALE.list,
+    ),
+  session: (o: string, s: string) =>
+    query<SessionDetail>(
+      ["org", o, "session", s],
+      `${org(o)}/sessions/${seg(s)}`,
+      STALE.detail,
+    ),
+  members: (o: string) =>
+    query<{ members: Member[] }>(
+      ["org", o, "members"],
+      `${org(o)}/members`,
+      STALE.list,
+    ),
+  invites: (o: string) =>
+    query<{ invites: Invite[] }>(
+      ["org", o, "invites"],
+      `${org(o)}/invites`,
+      STALE.list,
+    ),
+  audit: (o: string) =>
+    query<{ events: AuditEvent[] }>(
+      ["org", o, "audit"],
+      `${org(o)}/audit`,
+      STALE.list,
+    ),
+  project: (o: string, p: string) =>
+    query<Project>(["org", o, "project", p], project(o, p), STALE.meta),
+  keys: (o: string, p: string) =>
+    query<{ keys: ProjectKey[] }>(
+      ["org", o, "project", p, "keys"],
+      `${project(o, p)}/keys`,
+      STALE.detail,
+    ),
+  integrations: (o: string, p: string) =>
+    query<{ destinations: Destination[]; providers: Providers }>(
+      ["org", o, "project", p, "integrations"],
+      `${project(o, p)}/integrations`,
+      STALE.detail,
+    ),
+  deliveries: (o: string, p: string) =>
+    query<{ deliveries: Delivery[] }>(
+      ["org", o, "project", p, "deliveries"],
+      `${project(o, p)}/integrations/deliveries`,
+      STALE.live,
+    ),
+};
+
+/** Everything a page reads, so the server can start all of it at once and a link can warm it before the click. */
+export const pageQueries = {
+  shell: (o: string) => [Q.me(), Q.projects(o)],
+  projects: (o: string) => [Q.me(), Q.projects(o), Q.sessions(o)],
+  sessions: (o: string, projectId?: string) => [
+    Q.me(),
+    Q.projects(o),
+    Q.sessions(o, projectId),
+  ],
+  session: (o: string, s: string) => [Q.me(), Q.session(o, s)],
+  members: (o: string) => [Q.me(), Q.members(o), Q.invites(o)],
+  settings: (o: string) => [Q.me(), Q.audit(o), Q.members(o)],
+  project: (o: string, p: string) => [Q.me(), Q.project(o, p), Q.keys(o, p)],
+  integrations: (o: string, p: string) => [
+    Q.me(),
+    Q.project(o, p),
+    Q.integrations(o, p),
+    Q.deliveries(o, p),
+  ],
+};
+
+/** The page behind a dashboard link, for warming its data on hover or focus. Unknown links return nothing. */
+export function queriesForHref(href: string): Query<unknown>[] {
+  const [, dash, orgId, section, id] = href.split("?")[0]!.split("/");
+  if (dash !== "dashboard" || !orgId) return [];
+  switch (section) {
+    case undefined:
+      return pageQueries.projects(orgId);
+    case "sessions":
+      return id ? pageQueries.session(orgId, id) : pageQueries.sessions(orgId);
+    case "members":
+      return pageQueries.members(orgId);
+    case "settings":
+      return pageQueries.settings(orgId);
+    case "projects":
+      return id ? pageQueries.project(orgId, id) : [];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The API reads the browser may ask for through /api/bff/v1: the ones above, nothing else. The site adds the
+ * user's token, so an open pass-through would hand a script on the page every route.
+ */
+const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
+export const READABLE: readonly RegExp[] = [
+  /^\/me$/,
+  new RegExp(`^/orgs/${ID}/(projects|members|invites|audit)$`),
+  new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
+  new RegExp(
+    `^/orgs/${ID}/projects/${ID}(/keys|/integrations|/integrations/deliveries)?$`,
+  ),
+];
+
+/** The one query-string key a read may carry: which project's sessions. */
+export const READABLE_PARAMS = ["project"] as const;

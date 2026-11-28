@@ -202,7 +202,11 @@ async def open_services(
     async with AsyncExitStack() as stack:
         secrets = SecretBox.from_settings(settings)
         if mongo is None:
-            mongo = await Mongo.connect(cast(str, settings.mongodb_uri), settings.mongodb_db)
+            mongo = await Mongo.connect(
+                cast(str, settings.mongodb_uri),
+                settings.mongodb_db,
+                minPoolSize=settings.mongodb_min_pool,
+            )
             stack.push_async_callback(mongo.close)
         if settings.is_production:
             if not await mongo.schema_is_current():
