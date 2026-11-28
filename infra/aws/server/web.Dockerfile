@@ -7,10 +7,13 @@ FROM oven/bun:1.3.10 AS bun
 FROM node:22-slim AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /repo
+# Every workspace's package.json must be here, or `bun install --frozen-lockfile` refuses the lockfile.
 COPY package.json bun.lock ./
 COPY apps/web/package.json apps/web/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/react/package.json packages/react/
+COPY packages/cli/package.json packages/cli/
+COPY packages/mcp/package.json packages/mcp/
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY apps/web apps/web
 COPY packages packages
