@@ -1,0 +1,194 @@
+"""
+Session storage for the SDK routes. A dashboard project's sessions live in MongoDB (`MongoSessions`), so
+ending one and queueing its deliveries is one transaction: the transactional outbox. The built-in dev
+project (no org) keeps the sqlite store (`LocalSessions`).
+"""
+
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+from ..db import Mongo
+from ..integrations.queue import TRACKERS, new_delivery, wants
+from ..sessions import Session, SessionStore
+from .scope import ProjectScope
+
+MAX_DESTINATIONS = 20
+COUNTERS = ("event_segments", "media_urls")
+
+
+def iso(value: datetime | str | None) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    return value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def session_of(row: dict[str, Any]) -> Session:
+    return Session(
+        id=row["_id"],
+        project_id=row["project_id"],
+        status=row["status"] if row["status"] != "cancelled" else "abandoned",
+        url=row.get("url") or "",
+        user_agent=row.get("user_agent") or "",
+        end_user=row.get("end_user"),
+        realtime_provider=row.get("realtime_provider") or "",
+        started_at=iso(row["started_at"]) or "",
+        ended_at=iso(row.get("ended_at")),
+        prefix=row["prefix"],
+        transcript=row.get("transcript") or [],
+        context=row.get("context"),
+        usage=row.get("usage"),
+        ticket_status=row.get("ticket_status"),
+        ticket_url=row.get("ticket_url"),
+        ticket_external_id=row.get("ticket_external_id"),
+        ticket_error=row.get("ticket_error"),
+        summary=row.get("summary"),
+        repro_steps=row.get("repro_steps"),
+        ticket_draft=row.get("ticket_draft"),
+    )
+
+
+class Recordings(Protocol):
+    async def create(
+        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+    ) -> Session: ...
+    async def delete(self, id: str) -> None: ...
+    async def get(self, id: str) -> Session | None: ...
+    async def recent_count(self, since: timedelta) -> int: ...
+    async def count_up(self, id: str, counter: str, limit: int) -> bool: ...
+    async def end(
+        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+    ) -> bool: ...
+
+
+class MongoSessions:
+    def __init__(self, mongo: Mongo, scope: ProjectScope, now: datetime, max_seconds: int):
+        self._mongo, self._scope, self._now, self._max = mongo, scope, now, max_seconds
+        self._rows = mongo.project(scope).coll("sessions")
+
+    async def create(
+        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+    ) -> Session:
+        row: dict[str, Any] = {
+            "_id": id,
+            "prefix": self._scope.session_prefix(id),
+            "status": "active",
+            "started_at": self._now,
+            "deadline_at": self._now + timedelta(seconds=self._max),
+            "ended_at": None,
+            "url": url,
+            "user_agent": user_agent,
+            "end_user": end_user,
+            "realtime_provider": realtime_provider,
+            "transcript": [],
+            "context": None,
+            "usage": None,
+            "event_segments": 0,
+            "media_urls": 0,
+        }
+        await self._rows.insert_one(row)
+        return session_of({**row, "project_id": self._scope.project_id})
+
+    async def delete(self, id: str) -> None:
+        await self._rows.delete_one({"_id": id, "status": "active"})
+
+    async def get(self, id: str) -> Session | None:
+        row = await self._rows.find_one({"_id": id})
+        return session_of(row) if row else None
+
+    async def recent_count(self, since: timedelta) -> int:
+        return await self._rows.count({"started_at": {"$gte": self._now - since}})
+
+    async def count_up(self, id: str, counter: str, limit: int) -> bool:
+        if counter not in COUNTERS:
+            raise ValueError(f"unknown counter {counter!r}")
+        row = await self._rows.find_one_and_update(
+            {"_id": id, counter: {"$lt": limit}}, {"$inc": {counter: 1}}, projection={"_id": 1}
+        )
+        return row is not None
+
+    async def end(
+        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+    ) -> bool:
+        """Mark the session ended and queue one delivery per active destination, atomically."""
+        now = self._now
+
+        async def body(tx: Any) -> bool:
+            views = tx.project(self._scope)
+            destinations = await views.coll("destinations").find(
+                {"status": "active"}, limit=MAX_DESTINATIONS
+            )
+            targets = [d for d in destinations if wants(d, "session.completed")]
+            trackers = any(d["kind"] in TRACKERS for d in targets)
+            res = await views.coll("sessions").update_one(
+                {"_id": id, "status": "active"},
+                {
+                    "$set": {
+                        "status": "ended",
+                        "ended_at": now,
+                        "transcript": transcript,
+                        "context": context,
+                        "usage": usage,
+                        "ticket_status": "pending" if trackers else "skipped",
+                    }
+                },
+            )
+            if res.matched == 0:
+                return False
+            for destination in targets:
+                await views.coll("deliveries").insert_one(
+                    new_delivery(destination, id, "session.completed", now)
+                )
+            return True
+
+        return await self._mongo.transaction(body)
+
+
+class LocalSessions:
+    """The dev project's sqlite store behind the same async interface."""
+
+    def __init__(self, store: SessionStore, project_id: str, prefix_base: str):
+        self._store, self._project_id, self._base = store, project_id, prefix_base
+
+    async def create(
+        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+    ) -> Session:
+        return self._store.create(
+            id=id,
+            project_id=self._project_id,
+            url=url,
+            user_agent=user_agent,
+            end_user=end_user,
+            realtime_provider=realtime_provider,
+            prefix=f"{self._base}/{id}",
+        )
+
+    async def delete(self, id: str) -> None:
+        self._store.delete(id)
+
+    async def get(self, id: str) -> Session | None:
+        return self._store.get(id)
+
+    async def recent_count(self, since: timedelta) -> int:
+        return self._store.recent_count(self._project_id, since)
+
+    async def count_up(self, id: str, counter: str, limit: int) -> bool:
+        return self._store.count_up(id, counter, limit)
+
+    async def end(
+        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+    ) -> bool:
+        return self._store.end(id, transcript=transcript, context=context, usage=usage) is not None
+
+
+def recordings_for(state: Any, project: Any) -> Recordings:
+    """Mongo for an organisation's project, sqlite for the built-in dev project."""
+    services = getattr(state, "services", None)
+    if project.org_id and services is not None:
+        return MongoSessions(
+            services.mongo,
+            ProjectScope(project.org_id, project.id),
+            services.clock.now(),
+            project.max_session_seconds,
+        )
+    base = f"{project.org_id}/{project.id}" if project.org_id else project.id
+    return LocalSessions(state.store, project.id, base)

@@ -33,7 +33,7 @@ export type PageContext = {
   navigations: { url: string; from: string; title: string; at: number }[];
 };
 
-/** Shape returned by POST /api/v1/sessions (mirrors apps/web ClientSession). */
+/** Shape returned by POST /api/v1/sessions (RealtimeClientSession.to_api in apps/api). */
 export type ClientSessionInfo = {
   provider: "openai" | "mock";
   model: string;
@@ -66,6 +66,8 @@ export type SessionOptions = {
   subscribeDiagnostics?: (
     listener: (event: DiagnosticEvent) => void,
   ) => () => void;
+  /** Tells the loader a URL is the SDK's own (uploads, the agent handshake), so it stays out of the diagnostics. */
+  markOwn?: (url: string) => void;
   onStatus: (status: SessionStatus, detail?: string) => void;
   onTranscript: (segment: TranscriptSegment) => void;
 };

@@ -1,0 +1,75 @@
+"""What a destination row holds, how its secrets are sealed, and the shape the dashboard sees."""
+
+from typing import Any, Final
+
+from ..tenancy.secretbox import SecretBox
+
+# Data-layer secret fields (app/db/specs.py): hidden from every read that does not name them.
+SECRETS: Final = ("secret_enc", "refresh_enc", "previous_secret_enc")
+MAX_PER_PROJECT: Final = 10
+# Deliveries per destination per minute. GitHub's secondary limit for content creation is 80/min.
+RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120}
+
+
+def context(row: dict[str, Any], purpose: str) -> str:
+    return f"{row['org_id']}/{row['project_id']}/{row['_id']}/{purpose}"
+
+
+def seal(box: SecretBox, row: dict[str, Any], purpose: str, secret: str) -> str:
+    return box.seal(secret, context=context(row, purpose))
+
+
+def open_(box: SecretBox, row: dict[str, Any], field: str, purpose: str) -> str | None:
+    sealed = row.get(field)
+    return box.open(sealed, context=context(row, purpose)) if sealed else None
+
+
+def storable(row: dict[str, Any]) -> dict[str, Any]:
+    """The scoped view supplies org_id and project_id itself; the row carries them only for sealing."""
+    return {k: v for k, v in row.items() if k not in ("org_id", "project_id")}
+
+
+def view(row: dict[str, Any]) -> dict[str, Any]:
+    """Never a secret: `account` is who it is connected as, `config` what the admin picked."""
+    config = dict(row.get("config") or {})
+    health = row.get("health") or {}
+    return {
+        "id": row["_id"],
+        "kind": row["kind"],
+        "status": row["status"],
+        "auth": row["auth"],
+        "account": row.get("account") or {},
+        "config": config,
+        "health": {
+            "failures": health.get("failures", 0),
+            "openUntil": health.get("open_until"),
+            "lastError": health.get("last_error"),
+            "lastErrorAt": health.get("last_error_at"),
+            "lastOkAt": health.get("last_ok_at"),
+        },
+        "previousSecretUntil": row.get("previous_secret_until"),
+        "createdAt": row["created_at"],
+        "updatedAt": row.get("updated_at"),
+    }
+
+
+def delivery_view(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["_id"],
+        "destinationId": row["destination_id"],
+        "kind": row["kind"],
+        "sessionId": row["session_id"],
+        "event": row["event"],
+        "eventId": row["event_id"],
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "maxAttempts": row["max_attempts"],
+        "nextAttemptAt": row.get("next_attempt_at") if row["status"] == "pending" else None,
+        "lastError": row.get("last_error"),
+        "lastCode": row.get("last_code"),
+        "lastLatencyMs": row.get("last_latency_ms"),
+        "externalId": row.get("external_id"),
+        "externalUrl": row.get("external_url"),
+        "createdAt": row["created_at"],
+        "updatedAt": row.get("updated_at"),
+    }

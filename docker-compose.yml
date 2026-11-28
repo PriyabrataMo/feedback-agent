@@ -1,0 +1,84 @@
+# Local development only. Nothing here is meant for production: MongoDB runs without authentication.
+#
+#   docker compose up -d mongo                  MongoDB, as a one-node replica set (what scripts/dev-mongo.sh
+#                                               does without Docker)
+#   docker compose --profile full up --build    MongoDB and the API in a container
+#   docker compose down                         stop (the data stays in the volumes)
+#   docker compose down -v                      stop and delete the data
+#
+# Two addresses for the same database, because a replica set tells its clients the host name it was
+# initiated with ("mongo", which only exists inside the compose network):
+#
+#   from your machine   mongodb://127.0.0.1:27017/?directConnection=true
+#   from a container    mongodb://mongo:27017/?replicaSet=rs0
+#
+# The first one is what MONGODB_URI is in apps/api/.env and apps/web/.env.local. directConnection=true is
+# what makes it work: without it the driver follows the replica set's own host name and fails to find "mongo".
+#
+# scripts/dev-mongo.sh (no Docker) and this file both use port 27017 by default: run one of them, or move
+# one with MONGO_PORT=27018 docker compose up -d mongo (then use that port in the address above).
+#
+# The AWS box does not use this file (infra/aws/server/deploy.sh, docs/deploy.md).
+
+name: showbug
+
+services:
+  mongo:
+    image: mongo:8
+    # The API uses multi-document transactions, which MongoDB only runs on a replica set, even with one member.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    # The health check also does the one-time setup: while the node has no replica set configuration,
+    # rs.status() throws and the check initiates it. It passes once the node is the primary.
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - 'try { rs.status() } catch (e) { try { rs.initiate({_id: "rs0", members: [{_id: 0, host: "mongo:27017"}]}) } catch (e2) {} } quit(db.hello().isWritablePrimary ? 0 : 1)'
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  api:
+    # Only with --profile full: `docker compose up -d mongo` does not build or start it.
+    profiles: ["full"]
+    build:
+      context: apps/api
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: development
+      DATA_DIR: /data
+      MONGODB_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGODB_DB: showbug_dev
+      # Passed on from the shell that runs `docker compose` (or from a .env file next to this one) when it
+      # is set there, and left undefined in the container when it is not. A bare name is used instead of
+      # ${NAME:-} on purpose: the API reads an empty REALTIME_MODEL as "no model" instead of the default.
+      OPENAI_API_KEY:
+      REALTIME_MODEL:
+      REALTIME_VOICE:
+      SECRETS_KEY:
+      LINEAR_API_KEY:
+      LINEAR_TEAM_ID:
+      LINEAR_LABEL_IDS:
+      TICKET_WEBHOOK_URL:
+      TICKET_WEBHOOK_SECRET:
+      TICKET_SUMMARY_MODEL:
+      DASHBOARD_BASE_URL:
+    volumes:
+      - api-data:/data
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  api-data:

@@ -37,26 +37,25 @@ class LocalStorage(StorageProvider):
         return f"/api/v1/storage/{key}?exp={exp}&sig={self._sign(key, 'GET', exp)}"
 
     async def put_object(self, key: str, body: bytes, content_type: str) -> None:
-        path = self._resolve(key)
-
         def write() -> None:
+            path = self._resolve(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
 
         await asyncio.to_thread(write)
 
     async def get_object(self, key: str) -> bytes | None:
-        path = self._resolve(key)
         try:
-            return await asyncio.to_thread(path.read_bytes)
+            return await asyncio.to_thread(lambda: self._resolve(key).read_bytes())
         except (FileNotFoundError, IsADirectoryError):
             return None
 
     async def list(self, prefix: str) -> list[str]:
-        base = self._resolve(prefix)
-        files = await asyncio.to_thread(
-            lambda: [p for p in base.rglob("*") if p.is_file()] if base.is_dir() else []
-        )
+        def scan() -> list[Path]:
+            base = self._resolve(prefix)
+            return [p for p in base.rglob("*") if p.is_file()] if base.is_dir() else []
+
+        files = await asyncio.to_thread(scan)
         return sorted(p.relative_to(self.root).as_posix() for p in files)
 
     async def delete(self, key: str) -> None:

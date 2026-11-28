@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
@@ -13,14 +14,22 @@ from ..http import (
     read_body,
     read_json,
 )
+from ..privacy import redact_card_numbers
+from ..projects import Project
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
+from ..tenancy.limits import SESSION_MAX_EVENT_SEGMENTS, SESSION_MAX_MEDIA_URLS
+from ..tenancy.media import media_extension
+from ..tenancy.recordings import LocalSessions, Recordings, recordings_for
+from ..urls import mask_url
 
 router = APIRouter(prefix="/api/v1/sessions")
 
 # Grace after the session cap so the final chunks still upload.
 GRACE = timedelta(seconds=60)
+# A page that slept through its deadline may still hand in its transcript this much later.
+END_GRACE = timedelta(hours=1)
 MAX_EVENTS_BODY_BYTES = 1_000_000
 MAX_SEQ = 100_000
 
@@ -65,46 +74,68 @@ def _clean_user(value: object) -> dict | None:
     }
 
 
-def _owned_session(request: Request, session_id: str, project_id: str, origin: str) -> Session:
-    session = request.app.state.store.get(session_id)
+async def _owned_session(
+    store: Recordings, session_id: str, project_id: str, origin: str
+) -> Session:
+    session = await store.get(session_id)
     if session is None or session.project_id != project_id:
         raise ApiError(404, "not_found", origin)
     return session
 
 
+def _expired(session: Session, project: Project, grace: timedelta) -> bool:
+    started = datetime.fromisoformat(session.started_at)
+    return datetime.now(UTC) > started + timedelta(seconds=project.max_session_seconds) + grace
+
+
+async def _recording_session(
+    store: Recordings, session_id: str, project: Project, origin: str
+) -> Session:
+    """A session that may still receive chunks: its own project's, not ended, inside its deadline."""
+    session = await _owned_session(store, session_id, project.id, origin)
+    if session.status != "active":
+        raise ApiError(409, "session_ended", origin)
+    if _expired(session, project, GRACE):
+        raise ApiError(410, "session_expired", origin)
+    return session
+
+
 @router.post("")
 async def create_session(request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
     state = request.app.state
 
     body = await read_json(request)
     session_id = new_session_id()
+    store = recordings_for(state, project)
 
     # Reserve the quota slot (a row) before the slow provider call, under a lock, so concurrent
     # creates can't all pass the check. A provider failure releases the slot.
     async with _quota_lock(project.id):
-        if (
-            state.store.recent_count(project.id, timedelta(hours=1))
-            >= project.max_sessions_per_hour
-        ):
+        if await store.recent_count(timedelta(hours=1)) >= project.max_sessions_per_hour:
             raise ApiError(429, "rate_limited", origin)
-        state.store.create(
+        monthly = project.max_sessions_per_month
+        if monthly is not None and await store.recent_count(timedelta(days=30)) >= monthly:
+            raise ApiError(429, "rate_limited", origin)
+        # Everything an organisation stores sits under its id, so one prefix is one tenant.
+        await store.create(
             id=session_id,
-            project_id=project.id,
-            url=str(body.get("url") or "")[:2048],
+            url=mask_url(body.get("url")),
             user_agent=request.headers.get("user-agent", "")[:512],
             end_user=_clean_user(body.get("user")),
             realtime_provider=state.realtime.name,
-            prefix=f"{project.id}/{session_id}",
         )
 
     try:
         client = await state.realtime.create_client_session(instructions=AGENT_INSTRUCTIONS)
     except Exception:
         request.app.state.log.exception("realtime provider failed")
-        state.store.delete(session_id)
+        await store.delete(session_id)
         raise ApiError(502, "realtime_unavailable", origin) from None
+    sdk_keys = getattr(state, "sdk_keys", None)
+    if project.org_id and sdk_keys is not None:
+        await sdk_keys.touch(project.public_key, datetime.now(UTC))
     return jsend(
         {
             "sessionId": session_id,
@@ -118,17 +149,10 @@ async def create_session(request: Request):
 
 @router.post("/{session_id}/upload-url")
 async def upload_url(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
-    session = _owned_session(request, session_id, project.id, origin)
-
-    deadline = (
-        datetime.fromisoformat(session.started_at)
-        + timedelta(seconds=project.max_session_seconds)
-        + GRACE
-    )
-    if datetime.now(UTC) > deadline:
-        raise ApiError(410, "session_expired", origin)
+    store = recordings_for(request.app.state, project)
+    session = await _recording_session(store, session_id, project, origin)
 
     body = await read_json(request)
     seq = as_int(body.get("seq"))
@@ -136,22 +160,24 @@ async def upload_url(session_id: str, request: Request):
         raise ApiError(400, "bad_seq", origin)
 
     # Never sign a client-chosen type (a text/html object would be stored XSS on the bucket origin).
-    requested_value = body.get("contentType")
-    requested = requested_value if isinstance(requested_value, str) else ""
-    ext = "mp4" if "mp4" in requested else "webm"
+    ext = media_extension(body.get("contentType")) or "webm"
     content_type = f"video/{ext}"
+    if not await store.count_up(session_id, "media_urls", SESSION_MAX_MEDIA_URLS):
+        raise ApiError(429, "session_quota", origin)
     # One object per MediaRecorder chunk (avoids S3's 5 MB multipart minimum; the worker stitches them).
     key = f"{session.prefix}/media/{seq:06d}.{ext}"
-    storage = storage_for(request.app.state.local_storage, project.id)
+    state = request.app.state
+    storage = storage_for(state.local_storage, project.id, settings=state.settings)
     url = await storage.presign_put(key, content_type=content_type, expires_in_sec=300)
     return jsend({"url": url, "key": key}, 200, origin)
 
 
 @router.post("/{session_id}/events")
 async def ingest_events(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
-    session = _owned_session(request, session_id, project.id, origin)
+    store = recordings_for(request.app.state, project)
+    session = await _recording_session(store, session_id, project, origin)
 
     raw = await read_body(request, MAX_EVENTS_BODY_BYTES)
     try:
@@ -168,23 +194,36 @@ async def ingest_events(session_id: str, request: Request):
     ndjson = "\n".join(
         json.dumps(e, separators=(",", ":")) for e in events
     )  # ASCII-escaped: lone surrogates are safe
+    state = request.app.state
+    if not await store.count_up(session_id, "event_segments", SESSION_MAX_EVENT_SEGMENTS):
+        raise ApiError(429, "session_quota", origin)
     key = f"{session.prefix}/events/{seq:06d}.ndjson"
-    storage = storage_for(request.app.state.local_storage, project.id)
+    storage = storage_for(state.local_storage, project.id, settings=state.settings)
     await storage.put_object(key, ndjson.encode(), "application/x-ndjson")
     return jsend({"ok": True}, 200, origin)
 
 
 @router.post("/{session_id}/end")
 async def end_session(session_id: str, request: Request):
-    auth = authenticate_sdk(request)
+    auth = await authenticate_sdk(request)
     project, origin = auth.project, auth.origin
-    _owned_session(request, session_id, project.id, origin)
+    store = recordings_for(request.app.state, project)
+    session = await _owned_session(store, session_id, project.id, origin)
+    local = isinstance(store, LocalSessions)
+    worker = request.app.state.worker if local else request.app.state.services.worker
+    if session.status != "active":
+        # A repeated /end changes nothing; for the dev project it gives a failed ticket another try.
+        if local:
+            worker.enqueue(session_id)
+        return jsend({"ok": True}, 200, origin)
+    if _expired(session, project, END_GRACE):
+        raise ApiError(410, "session_expired", origin)
 
     body = await read_json(request)
     transcript = [
         {
             "role": "agent" if t.get("role") == "agent" else "user",
-            "text": str(t.get("text") or "")[:4000],
+            "text": redact_card_numbers(str(t.get("text") or "")[:4000]),
             "at": _number(t.get("at")),
         }
         for t in _clip(body.get("transcript"), 200)
@@ -213,19 +252,21 @@ async def end_session(session_id: str, request: Request):
                 for entry in network_requests
                 if entry["status"] == 0 or entry["status"] >= 400
             ][-50:],
-            "clicks": _clip(raw_ctx.get("clicks"), 10),
+            "clicks": _clean_clicks(raw_ctx.get("clicks")),
             "navigations": _clean_navigations(raw_ctx.get("navigations")),
         }
         if isinstance(raw_ctx, dict)
         else None
     )
 
-    request.app.state.store.end(
+    await store.end(
         session_id, transcript=transcript, context=context, usage=clean_usage(body.get("usage"))
     )
-    request.app.state.worker.enqueue(
-        session_id
-    )  # never raises; ticket failures don't affect this response
+    # The deliveries were queued with the session's end (the outbox); this only saves a poll.
+    if local:
+        worker.enqueue(session_id)  # never raises; ticket failures don't affect this response
+    else:
+        worker.wake()
     return jsend({"ok": True}, 200, origin)
 
 
@@ -237,11 +278,23 @@ def _clean_console_entries(value: object, limit: int) -> list[dict]:
             out.append(
                 {
                     "level": str(entry.get("level") or "log")[:20],
-                    "message": str(entry.get("message") or "")[:1000],
+                    "message": redact_card_numbers(str(entry.get("message") or "")[:1000]),
                     "at": _number(entry.get("at")),
                 }
             )
     return out
+
+
+def _clean_clicks(value: object) -> list[dict]:
+    return [
+        {
+            "selector": str(c.get("selector") or "")[:200],
+            "text": redact_card_numbers(str(c.get("text") or "")[:100]),
+            "at": _number(c.get("at")),
+        }
+        for c in _clip(value, 10)
+        if isinstance(c, dict)
+    ]
 
 
 def _clean_network_entries(value: object, limit: int) -> list[dict]:
@@ -269,14 +322,14 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
 
 
 def _clean_navigations(value: object) -> list[dict]:
-    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape and clip."""
+    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape, mask and clip."""
     out = []
     for n in _clip(value, 30):
         if isinstance(n, dict):
             out.append(
                 {
-                    "url": str(n.get("url") or "")[:2048],
-                    "from": str(n.get("from") or "")[:2048],
+                    "url": mask_url(n.get("url")),
+                    "from": mask_url(n.get("from")),
                     "title": str(n.get("title") or "")[:300],
                     "at": _number(n.get("at")),
                 }
@@ -285,8 +338,5 @@ def _clean_navigations(value: object) -> list[dict]:
 
 
 def _number(value: object) -> float | int:
-    return (
-        value
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
-        else 0
-    )
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return value if ok else 0  # type: ignore[return-value]

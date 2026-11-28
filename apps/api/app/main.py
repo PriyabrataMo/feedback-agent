@@ -1,19 +1,25 @@
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from .api_errors import install_error_handlers
 from .config import Settings
-from .http import ApiError, cors_headers
+from .db import Unavailable
+from .http import ApiError, cors_headers, origin_known
+from .integrations.queue import Queue
+from .integrations.worker import DeliveryWorker
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import admin, sdk, storage
+from .routes import dashboard, integrations, org_sessions, sdk, storage
 from .sessions import SessionStore
+from .state import open_services
 from .storage import LocalStorage
+from .tenancy.sdk_keys import SdkKeys
 from .worker import TicketSettings, TicketWorker
 
 
@@ -30,21 +36,44 @@ def create_app(
     # Separate client for Linear / webhooks / the summary LLM. Tests inject one on httpx.MockTransport.
     ticket_http = ticket_client or httpx.AsyncClient(timeout=20)
 
+    # With a database configured this is the whole platform: accounts, organisations, projects and
+    # their keys (routes/dashboard.py) next to the widget's data plane. Without one it is the data
+    # plane alone, on the built-in dev project, which is all the SDK demo needs.
+    platform = bool(settings.mongodb_uri and settings.mongodb_uri.strip())
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        await app.state.worker.start()
-        yield
-        await app.state.worker.stop()
-        await http_client.aclose()
-        if ticket_client is None:
-            await ticket_http.aclose()
+        async with AsyncExitStack() as stack:
+            if platform:
+                # Refuses to start on settings or a schema it cannot run with (app/state.py).
+                # Development runs the delivery worker in-process; production runs `python -m app.worker`.
+                factory = (
+                    (lambda s: DeliveryWorker(s, client=ticket_http))
+                    if settings.delivery_worker_in_api
+                    else None
+                )
+                services = await stack.enter_async_context(open_services(settings, worker=factory))
+                app.state.services = services
+                app.state.sdk_keys = SdkKeys(services.mongo)
+                await services.worker.start()
+            await app.state.worker.start()
+            yield
+            await app.state.worker.stop()
+            await http_client.aclose()
+            if ticket_client is None:
+                await ticket_http.aclose()
 
     app = FastAPI(title="Showbug API", lifespan=lifespan)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
     app.state.settings = settings
+    app.state.ticket_http = ticket_http
     app.state.log = logging.getLogger("showbug_api")
-    app.state.projects = projects or dev_registry()
+    # The built-in dev project and its well-known key exist in development only: in production every
+    # key is one an organisation created.
+    app.state.projects = projects or (
+        ProjectRegistry([]) if settings.is_production else dev_registry()
+    )
     app.state.store = SessionStore(str(settings.data_dir / "sessions.db"))
     app.state.local_storage = LocalStorage(
         settings.data_dir / "objects", settings.dev_storage_secret
@@ -78,15 +107,35 @@ def create_app(
         # the real gate (key + origin) runs on the actual request.
         if request.method == "OPTIONS" and request.url.path.startswith("/api/v1/"):
             origin = request.headers.get("origin")
-            allowed = origin if origin in app.state.projects.all_origins() else None
-            return Response(status_code=204, headers=cors_headers(allowed))
+            known = await origin_known(app.state, origin)
+            return Response(status_code=204, headers=cors_headers(origin if known else None))
         return await call_next(request)
 
     @app.get("/healthz")
     async def healthz():
         return {"ok": True, "realtime": app.state.realtime.__class__.__name__}
 
+    @app.get("/readyz")
+    async def readyz():
+        """Unlike /healthz this asks MongoDB, so a deploy can wait for an API that can really serve."""
+        if platform:
+            services = app.state.services
+            try:
+                await services.mongo.ping()
+                queue = await Queue(services.mongo).stats(services.clock.now())
+            except Unavailable:
+                return JSONResponse({"ok": False}, status_code=503)
+            return {"ok": True, "deliveries": queue}
+        return {"ok": True}
+
     app.include_router(sdk.router)
     app.include_router(storage.router)
-    app.include_router(admin.router)
+    if platform:
+        # The control plane answers failures in one shape (app/api_errors.py). Installed only here so
+        # the data plane without a database keeps the responses its SDK was built against.
+        install_error_handlers(app)
+        app.include_router(dashboard.router)
+        app.include_router(org_sessions.router)
+        app.include_router(integrations.router)
+        app.include_router(integrations.public)
     return app

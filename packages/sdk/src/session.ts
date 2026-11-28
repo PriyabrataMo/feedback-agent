@@ -1,4 +1,13 @@
-import { record } from "rrweb";
+import { EventType, record } from "rrweb";
+import { maskVideo } from "./mask-video";
+import { maskUrl } from "./nav";
+import {
+  BLOCK_SELECTOR,
+  MASK_TEXT_SELECTOR,
+  maskInput,
+  redactCardNumbers,
+  scrubEvent,
+} from "./privacy";
 import { connectMock } from "./realtime/mock";
 import { connectOpenAI } from "./realtime/openai";
 import type { RealtimeClient, RealtimeConnector } from "./realtime/types";
@@ -18,6 +27,16 @@ const FRAME_CHANGE_THRESHOLD = 0.04;
 const FRAME_WIDTH = 768;
 /** How long the agent's greeting may wait for the first screen frame. */
 const FIRST_FRAME_WAIT_MS = 2500;
+const REQUEST_TIMEOUT_MS = 30_000;
+/** How long the final uploads may hold up /end. */
+const DRAIN_MS = 30_000;
+/** The API refuses an /events body over 1,000,000 bytes. */
+const MAX_EVENTS_BYTES = 900_000;
+/** Browsers refuse a keepalive body over about 64 KiB. */
+const MAX_UNLOAD_BYTES = 60_000;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 const CONNECTORS: Record<ClientSessionInfo["provider"], RealtimeConnector> = {
   openai: connectOpenAI,
@@ -40,18 +59,26 @@ function addNumbers(
 
 export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const { apiBase, publicKey, screen, mic, onStatus } = opts;
-  const startedAt = Date.now();
 
-  const api = async <T>(path: string, body: unknown): Promise<T> => {
+  /** `body` is JSON text or a value to serialize. Errors carry the HTTP `status` for the loader's message. */
+  const api = async <T>(
+    path: string,
+    body: unknown,
+    init: RequestInit = { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+  ): Promise<T> => {
     const res = await fetch(`${apiBase}/api/v1${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Public-Key": publicKey,
       },
-      body: JSON.stringify(body),
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      ...init,
     });
-    if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
+    if (!res.ok)
+      throw Object.assign(new Error(`${path} failed: ${res.status}`), {
+        status: res.status,
+      });
     return res.json() as Promise<T>;
   };
 
@@ -60,15 +87,17 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     sessionId: string;
     maxSessionSeconds: number;
     realtime: ClientSessionInfo;
-  }>("/sessions", { url: location.href, user: opts.user });
+  }>("/sessions", { url: maskUrl(location.href), user: opts.user });
   const { sessionId } = created;
 
-  // ---- Recording: screen video + mic + agent voice mixed into one stream -------------------------
+  // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
+  // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.
+  const masked = maskVideo(screen.getVideoTracks()[0]);
   const audioCtx = new AudioContext();
   const mixDest = audioCtx.createMediaStreamDestination();
   audioCtx.createMediaStreamSource(mic).connect(mixDest);
   const recordStream = new MediaStream([
-    ...screen.getVideoTracks(),
+    ...masked.stream.getVideoTracks(),
     ...mixDest.stream.getAudioTracks(),
   ]);
 
@@ -86,6 +115,11 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   let uploadChain: Promise<void> = Promise.resolve();
   let chunkSeq = 0;
   let uploadFailures = 0;
+  // The API signs exactly `video/webm` or `video/mp4` (routes/sdk.py), and Content-Type is a signed
+  // header on S3: sending the recorder's full type (`video/webm;codecs=vp8,opus`) fails the signature.
+  const uploadType = recorder.mimeType.includes("mp4")
+    ? "video/mp4"
+    : "video/webm";
   const uploadChunk = async (seq: number, blob: Blob) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -97,16 +131,18 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           },
         );
         const target = url.startsWith("/") ? apiBase + url : url;
+        opts.markOwn?.(target);
         const res = await fetch(target, {
           method: "PUT",
           body: blob,
-          headers: { "Content-Type": recorder.mimeType },
+          headers: { "Content-Type": uploadType },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (res.ok) return;
       } catch {
         /* retry */
       }
-      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      await sleep(500 * 2 ** attempt);
     }
     uploadFailures++;
   };
@@ -115,16 +151,25 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     const seq = chunkSeq++;
     uploadChain = uploadChain.then(() => uploadChunk(seq, e.data));
   };
+  // Transcript times count from here, the same moment the video and the replay start.
+  const startedAt = Date.now();
   recorder.start(CHUNK_MS);
 
   // ---- rrweb replay events, flushed in batches ---------------------------------------------------
   let pendingEvents: unknown[] = [];
   let eventSeq = 0;
   const stopRrweb = record({
-    emit: (event) => void pendingEvents.push(event),
+    emit: (event) => {
+      // The Meta event carries the raw page URL; mask it like every other URL we send.
+      if (event.type === EventType.Meta) {
+        event.data.href = maskUrl(event.data.href);
+      }
+      pendingEvents.push(scrubEvent(event));
+    },
     maskAllInputs: true,
-    blockSelector: "[data-private]",
-    maskTextSelector: "[data-private]",
+    maskInputFn: maskInput,
+    blockSelector: BLOCK_SELECTOR,
+    maskTextSelector: MASK_TEXT_SELECTOR,
   });
   // SPA route changes show up in the replay as custom events (tag "navigation"); torn down in end().
   const stopNav = opts.subscribeNavigation?.((n) => {
@@ -146,24 +191,38 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       /* rrweb already stopped */
     }
   });
+  // Sent in batches under the API's body cap: one oversized batch would lose the full snapshot, and the replay with it.
   const flushEvents = async () => {
-    if (pendingEvents.length === 0) return;
     const events = pendingEvents;
     pendingEvents = [];
-    try {
-      await api(`/sessions/${sessionId}/events`, { seq: eventSeq++, events });
-    } catch {
-      /* replay is best-effort; the recording is the source of truth */
+    let batch: string[] = [];
+    let size = 0;
+    const send = async () => {
+      if (batch.length === 0) return;
+      const body = `{"seq":${eventSeq++},"events":[${batch.join(",")}]}`;
+      batch = [];
+      size = 0;
+      try {
+        await api(`/sessions/${sessionId}/events`, body);
+      } catch {
+        /* replay is best-effort; the recording is the source of truth */
+      }
+    };
+    for (const event of events) {
+      const json = JSON.stringify(event);
+      const length = bytes(json) + 1;
+      if (size + length > MAX_EVENTS_BYTES) await send();
+      batch.push(json);
+      size += length;
     }
+    await send();
   };
   const eventTimer = setInterval(flushEvents, EVENT_FLUSH_MS);
 
   // ---- Screen frames for the agent: downscaled, rate-limited, only when the view changed ---------
   // Set up before the agent connects so the very first frame can go out before the greeting.
-  const video = document.createElement("video");
-  video.muted = true;
-  video.srcObject = new MediaStream(screen.getVideoTracks());
-  void video.play().catch(() => {});
+  // Frames come from the masked canvas, so the agent never sees a covered field either.
+  const source = masked.canvas;
   const canvas = document.createElement("canvas");
   const probe = document.createElement("canvas");
   probe.width = 32;
@@ -173,9 +232,9 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   /** Returns a JPEG data URL if a frame is due and the view changed (or `force`), else null. */
   const grabFrame = (force: boolean): string | null => {
-    if (video.videoWidth === 0 || video.readyState < 2) return null;
+    if (!masked.ready()) return null;
     const pctx = probe.getContext("2d", { willReadFrequently: true })!;
-    pctx.drawImage(video, 0, 0, probe.width, probe.height);
+    pctx.drawImage(source, 0, 0, probe.width, probe.height);
     const data = pctx.getImageData(0, 0, probe.width, probe.height).data;
     let changed = 1;
     if (lastProbe) {
@@ -190,11 +249,11 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
     canvas.width = FRAME_WIDTH;
     canvas.height = Math.round(
-      (FRAME_WIDTH * video.videoHeight) / video.videoWidth,
+      (FRAME_WIDTH * source.height) / source.width,
     );
     canvas
       .getContext("2d")!
-      .drawImage(video, 0, 0, canvas.width, canvas.height);
+      .drawImage(source, 0, 0, canvas.width, canvas.height);
     lastFrameAt = Date.now();
     return canvas.toDataURL("image/jpeg", 0.6);
   };
@@ -220,19 +279,24 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   let agent: RealtimeClient | null = null;
   try {
+    opts.markOwn?.(created.realtime.connectUrl);
     agent = await CONNECTORS[created.realtime.provider](
       created.realtime,
       mic,
       {
         onTranscript: (s) => {
-          const seg = { ...s, at: Date.now() - startedAt };
+          // A spoken card number is cut from the transcript before it is shown, stored or sent.
+          const seg = {
+            ...s,
+            text: redactCardNumbers(s.text),
+            at: Date.now() - startedAt,
+          };
           transcript.push(seg);
           opts.onTranscript(seg);
         },
         onEndRequested: () => void end("agent"),
         onRemoteStream: (stream) =>
           audioCtx.createMediaStreamSource(stream).connect(mixDest),
-        onError: (err) => onStatus("error", err.message),
         onUsage: (u) => {
           addNumbers(usage, u);
           usage.responses = (usage.responses as number) + 1;
@@ -240,9 +304,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       },
       firstFrame,
     );
-  } catch (err) {
-    // Without the agent the recording is still useful; surface the error and keep going.
-    onStatus("error", err instanceof Error ? err.message : String(err));
+  } catch {
+    // Without the agent the recording is still useful: keep going.
   }
 
   const frameTimer = setInterval(() => {
@@ -260,11 +323,27 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     .getVideoTracks()[0]
     ?.addEventListener("ended", () => void end("share-stopped"));
 
-  function end(reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
+  const endPath = `/sessions/${sessionId}/end`;
+  const endBody = () => ({ transcript, context: opts.getContext(), usage });
+
+  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
+  const onPageHide = () => {
+    if (endPromise) return;
+    const body = endBody();
+    let json = JSON.stringify(body);
+    if (bytes(json) > MAX_UNLOAD_BYTES) {
+      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
+      json = JSON.stringify({ ...body, context });
+    }
+    void api(endPath, json, { keepalive: true }).catch(() => {});
+  };
+  addEventListener("pagehide", onPageHide);
+
+  function end(_reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
     if (endPromise) return endPromise;
-    console.debug(`[showbug] ending session ${sessionId}: ${reason} after ${Date.now() - startedAt}ms`);
     endPromise = (async () => {
       onStatus("uploading");
+      removeEventListener("pagehide", onPageHide);
       clearTimeout(capTimer);
       clearInterval(frameTimer);
       clearInterval(eventTimer);
@@ -283,24 +362,25 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       }
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
       void audioCtx.close();
-      video.srcObject = null;
+      masked.stop();
 
-      await flushEvents();
-      await uploadChain;
-      try {
-        await api(`/sessions/${sessionId}/end`, {
-          transcript,
-          context: opts.getContext(),
-          usage,
-        });
-        onStatus(
-          "done",
-          uploadFailures
-            ? `${uploadFailures} chunk(s) failed to upload`
-            : undefined,
-        );
-      } catch (err) {
-        onStatus("error", err instanceof Error ? err.message : String(err));
+      await Promise.race([flushEvents().then(() => uploadChain), sleep(DRAIN_MS)]);
+      // /end is safe to repeat, so a dropped connection gets a few more tries.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api(endPath, endBody());
+          onStatus(
+            "done",
+            uploadFailures
+              ? "Part of the recording could not be uploaded."
+              : undefined,
+          );
+          return;
+        } catch {
+          if (attempt === 2)
+            return onStatus("error", "We couldn't send your report.");
+          await sleep(1000 * 2 ** attempt);
+        }
       }
     })();
     return endPromise;

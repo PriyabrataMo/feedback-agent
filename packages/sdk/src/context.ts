@@ -1,4 +1,5 @@
 import { maskUrl, subscribeNavigation } from "./nav";
+import { BLOCK_SELECTOR, MASK_TEXT_SELECTOR, redactCardNumbers } from "./privacy";
 import type { DiagnosticEvent, NetworkEntry, PageContext } from "./types";
 
 const MAX_CONSOLE_LOGS = 100;
@@ -15,13 +16,20 @@ const push = <T>(arr: T[], item: T, max: number) => {
 };
 
 const SECRET_KEY =
-  /authorization|cookie|password|passwd|secret|token|api[-_]?key|credit[-_]?card/i;
+  /authorization|cookie|password|passwd|secret|token|api[-_]?key|credit[-_]?card|card[-_]?num|cvv|cvc|iban|ssn/i;
 const SECRET_TEXT = [
   /\bBearer\s+[^\s,;]+/gi,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
   /\b([\w.+-]+)@([\w-]+\.)+[\w-]{2,}\b/g,
   /\b(authorization|password|passwd|secret|token|api[-_]?key)\s*[:=]\s*["']?[^\s,"';}]+/gi,
 ] as const;
+
+const redact = (text: string): string =>
+  SECRET_TEXT.reduce(
+    (value, pattern) => value.replace(pattern, "[REDACTED]"),
+    // Cut first: the patterns backtrack, and this runs on the host page's main thread for every console call.
+    redactCardNumbers(text.slice(0, MAX_LOG_LENGTH * 4)),
+  );
 
 /** Console arguments are hostile and often contain credentials. Serialize shallowly, redact, and bound them. */
 const formatConsole = (args: unknown[]): string => {
@@ -62,10 +70,7 @@ const formatConsole = (args: unknown[]): string => {
       }
     })
     .join(" ");
-  return SECRET_TEXT.reduce(
-    (value, pattern) => value.replace(pattern, "[REDACTED]"),
-    text,
-  ).slice(0, MAX_LOG_LENGTH);
+  return redact(text).slice(0, MAX_LOG_LENGTH);
 };
 
 type DiagnosticListener = (event: DiagnosticEvent) => void;
@@ -258,12 +263,15 @@ export function installContextCollector(
     "click",
     (e) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (!el || el.closest("[data-private]")) return;
+      if (!el || el.closest(`${BLOCK_SELECTOR},${MASK_TEXT_SELECTOR}`)) return;
       push(
         ctx.clicks,
         {
           selector: describe(el),
-          text: (el.textContent ?? "").trim().slice(0, 60),
+          // Only small targets: a container's text is the whole page, and costly to build on every click.
+          text: el.closest("button,a,label,summary,[role=button]")
+            ? redact((el.textContent ?? "").trim().slice(0, 60))
+            : "",
           url: maskUrl(location.href),
           at: Date.now(),
         },

@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: no job writes to the repository, issues or pull requests.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request supersedes the run in flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # `bun install` runs the root `prepare` script (husky), which installs git hooks. Pointless on a runner.
+  HUSKY: "0"
+
+# Action pinning: first-party actions use major version tags. A tag can be moved by its maintainer, so the next
+# hardening step is pinning every `uses:` to a full commit SHA and letting Dependabot (ecosystem
+# github-actions) propose the bumps. astral-sh/setup-uv has published no major tags since v8 (immutable
+# releases only), so `@v10` would not resolve: it is pinned to an exact release instead.
+
+jobs:
+  api:
+    name: api (ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          # Keep in step with `uv --version` on the machine that writes uv.lock.
+          version: "0.12.10"
+          # The floor in pyproject.toml (requires-python), also what ruff and mypy target.
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # The data layer uses multi-document transactions, which need a replica set. One node is enough.
+      # Plain `docker run` of the official image: no third-party action. Each wait is bounded in seconds and
+      # prints the container log when it gives up.
+      - name: Start MongoDB (single-node replica set)
+        shell: bash
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+
+          mongosh() { docker exec mongo mongosh --quiet "$@"; }
+          fail() {
+            echo "::error::$1"
+            docker logs mongo | tail -n 40
+            exit 1
+          }
+          # wait_for SECONDS WHAT JS: retry the mongosh expression JS until it exits 0, else fail.
+          wait_for() {
+            local deadline=$((SECONDS + $1))
+            until mongosh --eval "$3" >/dev/null 2>&1; do
+              [ "$SECONDS" -lt "$deadline" ] || fail "$2 within $1 s"
+              sleep 1
+            done
+          }
+
+          wait_for 60 "mongod did not accept connections" 'quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
+          mongosh --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          wait_for 60 "rs0 has no PRIMARY" 'quit(db.hello().isWritablePrimary ? 0 : 1)'
+          echo "rs0 is PRIMARY"
+
+      - name: Lint (ruff check)
+        run: uv run ruff check .
+
+      - name: Format check (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Type check (mypy)
+        run: uv run mypy
+
+      - name: Tests (pytest)
+        env:
+          # With CI set, tests/conftest.py fails instead of skipping when no database is reachable.
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+        run: uv run pytest -q
+
+  web:
+    name: web (lint, format, types)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Same as "packageManager" in apps/web/package.json.
+          bun-version: "1.3.10"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the SDK
+        run: bun run build:sdk
+
+      # next-env.d.ts and .next/types are gitignored. Without them `tsc` cannot find the global LayoutProps
+      # type (TS2304 in src/app/layout.tsx), which only passes locally because `next dev` generated them.
+      - name: Generate Next.js route types
+        working-directory: apps/web
+        run: bunx next typegen
+
+      - name: Lint, format, typecheck
+        run: bun run quality:web
+
+  sdk:
+    name: sdk (typecheck, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.10"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run --filter @showbug/sdk typecheck
+
+      - name: Build bundles
+        run: bun run build:sdk
+
+      # Skipped until packages/sdk defines a `test` script; runs automatically once it does.
+      - name: Test
+        run: bun run --filter @showbug/sdk --if-present test

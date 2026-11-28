@@ -1,0 +1,30 @@
+# TLS and host routing for the three environments. Caddy gets and renews the certificates itself.
+# BASE is the machine's sslip.io name (13-203-165-16.sslip.io). A showbugai.com name starts working
+# when its DNS A record points at the machine.
+(api) {
+	encode zstd gzip
+	reverse_proxy {args[0]}:8000
+}
+(web) {
+	encode zstd gzip
+	reverse_proxy {args[0]}:3000
+}
+
+dev-api.{$BASE}, dev-api.showbugai.com {
+	import api api-dev
+}
+dev.{$BASE}, dev.showbugai.com {
+	import web web-dev
+}
+preprod-api.{$BASE}, preprod-api.showbugai.com {
+	import api api-preprod
+}
+preprod.{$BASE}, preprod.showbugai.com {
+	import web web-preprod
+}
+{$BASE}, api.showbugai.com {
+	import api api-prod
+}
+app.{$BASE}, app.showbugai.com {
+	import web web-prod
+}

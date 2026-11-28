@@ -1,4 +1,7 @@
 import Script from "next/script";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { publicApiUrl } from "@/lib/server/data";
 import { DemoActions } from "./demo-actions";
 
 export const metadata = {
@@ -17,13 +20,53 @@ export default function DemoPage() {
         describe it out loud.
       </p>
       <DemoActions />
-      <label className="block space-y-1 text-sm">
-        <span>Card number (masked in replay)</span>
-        <input
-          className="w-full rounded border p-2"
-          defaultValue="4242 4242 4242 4242"
-        />
-      </label>
+      {/* Test checkout: these fields are hidden in the video and the replay. */}
+      <form className="space-y-3 rounded border p-4" autoComplete="on">
+        <h2 className="font-medium">Checkout</h2>
+        <label className="block space-y-1 text-sm">
+          <span>Card number</span>
+          <input
+            name="cardnumber"
+            autoComplete="cc-number"
+            inputMode="numeric"
+            className="w-full rounded border p-2"
+            defaultValue="4242 4242 4242 4242"
+          />
+        </label>
+        <div className="flex gap-3">
+          <label className="block flex-1 space-y-1 text-sm">
+            <span>Expiry</span>
+            <input
+              name="exp"
+              autoComplete="cc-exp"
+              className="w-full rounded border p-2"
+              defaultValue="12/34"
+            />
+          </label>
+          <label className="block flex-1 space-y-1 text-sm">
+            <span>CVC</span>
+            <input
+              name="cvc"
+              autoComplete="cc-csc"
+              className="w-full rounded border p-2"
+              defaultValue="123"
+            />
+          </label>
+        </div>
+        <label className="block space-y-1 text-sm">
+          <span>Promo code (shown: data-showbug-unmask)</span>
+          <input
+            name="promo"
+            data-showbug-unmask
+            className="w-full rounded border p-2"
+            defaultValue="WINTER10"
+          />
+        </label>
+        <p className="text-sm" data-showbug-mask>
+          Billing address: 1 Demo Street, Springfield
+        </p>
+        <p className="text-sm">Card on file: 4242 4242 4242 4242</p>
+      </form>
       <label className="block space-y-1 text-sm">
         <span>Account notes (explicitly private)</span>
         <input
@@ -32,12 +75,22 @@ export default function DemoPage() {
           defaultValue="secret customer note"
         />
       </label>
-      <Script
-        src="/sdk/loader.js"
-        data-key="pk_dev_demo"
-        data-api={process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}
-        strategy="afterInteractive"
-      />
+      <Suspense>
+        <Widget />
+      </Suspense>
     </main>
+  );
+}
+
+/** The key is a per-environment setting (DEMO_PUBLIC_KEY); src/proxy.ts answers 404 when production has none. */
+async function Widget() {
+  await connection();
+  return (
+    <Script
+      src="/sdk/loader.js"
+      data-key={process.env.DEMO_PUBLIC_KEY || "pk_dev_demo"}
+      data-api={publicApiUrl()}
+      strategy="afterInteractive"
+    />
   );
 }

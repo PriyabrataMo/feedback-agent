@@ -1,0 +1,260 @@
+# Intrinsic functions are written in long form (Ref:, Fn::If:, Fn::Sub:) on purpose. The short forms (!Ref, !If)
+# are YAML tags, and the check-yaml hook in .pre-commit-config.yaml cannot parse them, so it would block the commit.
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  Showbug managed storage. One private S3 bucket for session recordings and event logs, and an IAM user
+  that can only read, write and delete under one key prefix. No access key is created here: create it in
+  the console (see infra/aws/README.md) so the secret never passes through CloudFormation.
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+    ConstraintDescription: Leave empty, or use 3-63 lowercase letters, digits and hyphens (no dots).
+    Description: >-
+      Leave empty to let CloudFormation generate a unique name (read it from the BucketName output).
+      Bucket names are global across all AWS accounts, so a fixed name can already be taken.
+
+  KeyPrefix:
+    Type: String
+    Default: showbug
+    AllowedPattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+    ConstraintDescription: One path segment, no slashes. Letters, digits, dot, underscore and hyphen.
+    Description: >-
+      Every object the API writes lives under this prefix, and the IAM policy is scoped to it. Set the
+      API's S3_KEY_PREFIX to the same value.
+
+  RetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 3650
+    Description: >-
+      POLICY DECISION, not a technical default. Objects are deleted this many days after they were
+      written, for the whole bucket. It is the hard upper bound for every project, so set it to the
+      longest retention you are willing to promise any customer. Shorter per-project retention has to be
+      enforced by the API deleting earlier. This does not touch MongoDB, which has no expiry.
+
+  EnableVersioning:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: >-
+      Keeps previous versions of overwritten or deleted objects, which protects against a buggy delete
+      but means deleted data lingers for NoncurrentVersionDays. Once enabled, S3 can only suspend
+      versioning, never remove it.
+
+  NoncurrentVersionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: >-
+      Only matters when versioning is on: how long old versions and deleted objects are kept before
+      S3 removes them for good. 1 is the minimum S3 allows.
+
+  KmsKeyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$'
+    ConstraintDescription: Leave empty for SSE-S3, or give the full ARN of a KMS key (a key ARN, not an alias).
+    Description: >-
+      Empty means SSE-S3 (AES-256, keys managed by S3). A key ARN switches the bucket default to SSE-KMS
+      and grants the IAM user kms:GenerateDataKey and kms:Decrypt on that one key. The key must be in the
+      same region as the bucket, and its key policy must let this account's IAM use it.
+
+  CorsAllowedOrigins:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Origins allowed to PUT to presigned URLs from a browser (the rule allows PUT only), comma separated,
+      no spaces, no trailing slash, for example https://app.example.com,https://www.example.com. The SDK
+      uploads recordings straight from the customer's page to the bucket, so a customer whose origin is
+      missing here cannot upload. Empty creates no CORS rules, and then no browser can upload.
+
+Conditions:
+  GenerateBucketName:
+    Fn::Equals:
+      - Ref: BucketName
+      - ""
+  VersioningOn:
+    Fn::Equals:
+      - Ref: EnableVersioning
+      - "true"
+  UseKms:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: KmsKeyArn
+          - ""
+  HasCorsOrigins:
+    Fn::Not:
+      - Fn::Equals:
+          - Fn::Join:
+              - ""
+              - Ref: CorsAllowedOrigins
+          - ""
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    # Customer recordings live here: deleting the stack must not delete them, and a replacement must not
+    # orphan them silently. To remove the data, empty and delete the bucket yourself (README, Teardown).
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::If:
+          - GenerateBucketName
+          - Ref: AWS::NoValue
+          - Ref: BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # ACLs disabled: the bucket policy and IAM are the only access controls.
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled:
+              Fn::If:
+                - UseKms
+                - true
+                - Ref: AWS::NoValue
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm:
+                Fn::If:
+                  - UseKms
+                  - "aws:kms"
+                  - AES256
+              KMSMasterKeyID:
+                Fn::If:
+                  - UseKms
+                  - Ref: KmsKeyArn
+                  - Ref: AWS::NoValue
+      VersioningConfiguration:
+        Fn::If:
+          - VersioningOn
+          - Status: Enabled
+          - Ref: AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-after-retention
+            Status: Enabled
+            ExpirationInDays:
+              Ref: RetentionDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          # With versioning on, expiry and DeleteObject only add a delete marker. This rule removes the old
+          # versions and the leftover markers, so data really goes. It does nothing on an unversioned bucket.
+          - Id: purge-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays:
+                Ref: NoncurrentVersionDays
+            ExpiredObjectDeleteMarker: true
+      CorsConfiguration:
+        Fn::If:
+          - HasCorsOrigins
+          - CorsRules:
+              - AllowedOrigins:
+                  Ref: CorsAllowedOrigins
+                AllowedMethods: [PUT]
+                AllowedHeaders: ["*"]
+                ExposedHeaders: [ETag]
+                MaxAge: 3600
+          - Ref: AWS::NoValue
+      Tags:
+        - Key: app
+          Value: showbug
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - Fn::GetAtt: [Bucket, Arn]
+              - Fn::Sub: "${Bucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  # The identity the API runs as. It is created without a console password and without an access key.
+  ApiUser:
+    Type: AWS::IAM::User
+    Properties:
+      Tags:
+        - Key: app
+          Value: showbug
+
+  ApiPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Showbug API access to its own key prefix in the storage bucket, nothing else.
+      Users:
+        - Ref: ApiUser
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Presigned PUT and GET URLs are signed with this user's credentials, so S3 checks these
+          # permissions again whenever a browser uses one.
+          - Sid: ObjectAccessUnderPrefix
+            Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:DeleteObject
+            Resource:
+              Fn::Sub: "${Bucket.Arn}/${KeyPrefix}/*"
+          - Sid: ListUnderPrefix
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              Fn::GetAtt: [Bucket, Arn]
+            Condition:
+              StringLike:
+                "s3:prefix":
+                  Fn::Sub: "${KeyPrefix}/*"
+          - Fn::If:
+              - UseKms
+              - Sid: KmsForBucketEncryption
+                Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource:
+                  Ref: KmsKeyArn
+              - Ref: AWS::NoValue
+
+Outputs:
+  BucketName:
+    Description: Set as S3_BUCKET on the API.
+    Value:
+      Ref: Bucket
+  BucketRegion:
+    Description: Set as S3_REGION on the API.
+    Value:
+      Ref: AWS::Region
+  KeyPrefix:
+    Description: Set as S3_KEY_PREFIX on the API.
+    Value:
+      Ref: KeyPrefix
+  PolicyArn:
+    Description: The managed policy that is the whole of the API user's access.
+    Value:
+      Ref: ApiPolicy
+  UserName:
+    Description: Create the access key for this user in the IAM console. The template creates none.
+    Value:
+      Ref: ApiUser

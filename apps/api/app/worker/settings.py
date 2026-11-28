@@ -11,7 +11,7 @@ class TicketSettings:
     name each project's SinkConfig points to; they are never stored on a Project.
     """
 
-    # Base URL of the dashboard; the ticket links to {base}/dashboard/{session_id}. Placeholder until deployed.
+    # Base URL of the dashboard; the ticket links to {base}/dashboard/{org_id}/sessions/{session_id}.
     dashboard_base_url: str = "http://localhost:3000"
     openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"
@@ -23,8 +23,9 @@ class TicketSettings:
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
     sleep: Callable[[float], Awaitable[None]] | None = None  # tests inject a no-op
 
-    def recording_url(self, session_id: str) -> str:
-        return f"{self.dashboard_base_url.rstrip('/')}/dashboard/{session_id}"
+    def recording_url(self, session_id: str, org_id: str | None = None) -> str:
+        path = f"{org_id}/sessions/{session_id}" if org_id else session_id
+        return f"{self.dashboard_base_url.rstrip('/')}/dashboard/{path}"
 
     @classmethod
     def from_env(cls, *, openai_api_key: str | None) -> "TicketSettings":

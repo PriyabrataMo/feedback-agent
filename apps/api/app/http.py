@@ -3,8 +3,10 @@ from dataclasses import dataclass
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import State
 
 from .projects import Project
+from .tenancy.origins import origin_allowed
 
 
 def cors_headers(origin: str | None) -> dict[str, str]:
@@ -27,23 +29,55 @@ class ApiError(Exception):
         self.status, self.code, self.origin = status, code, origin
 
 
+async def origin_known(state: State, origin: str | None) -> bool:
+    """Whether some project allows this Origin: enough for a preflight, never for the request itself."""
+    if not origin:
+        return False
+    if origin in state.projects.all_origins():
+        return True
+    sdk_keys = getattr(state, "sdk_keys", None)
+    return sdk_keys is not None and await sdk_keys.origin_known(origin)
+
+
 @dataclass
 class Authed:
     project: Project
     origin: str
 
 
-def authenticate_sdk(request: Request) -> Authed:
+async def authenticate_sdk(request: Request) -> Authed:
     """
     Public-key auth + server-side origin allow-list. The SDK can be tampered with, so this is the
-    real gate (docs/architecture.md "Abuse"). Failures carry no CORS headers on purpose.
+    real gate (docs/architecture.md "Abuse"). Failures carry no CORS headers, except a dead key from a
+    known origin, so the widget can tell its user reporting is off (a paused project looks like this).
+
+    A key is looked up in the built-in dev project first (development only has one), then among the
+    keys organisations created in the dashboard. A revoked key, a suspended project and a suspended
+    organisation all look like a key that does not exist.
     """
     origin = request.headers.get("origin")
-    project = request.app.state.projects.by_public_key(request.headers.get("x-public-key"))
-    if project is None:
-        raise ApiError(401, "invalid_key")
-    if not origin or origin not in project.allowed_origins:
+    public_key = request.headers.get("x-public-key")
+    state = request.app.state
+    project = state.projects.by_public_key(public_key)
+    if project is not None:
+        if not origin or origin not in project.allowed_origins:
+            raise ApiError(403, "origin_not_allowed")
+        return Authed(project, origin)
+    sdk_keys = getattr(state, "sdk_keys", None)
+    found = await sdk_keys.resolve(public_key) if sdk_keys is not None else None
+    if found is None:
+        raise ApiError(401, "invalid_key", origin if await origin_known(state, origin) else None)
+    if not origin or not origin_allowed(origin, found.allowed_origins):
         raise ApiError(403, "origin_not_allowed")
+    project = Project(
+        id=found.project_id,
+        public_key=found.public_key,
+        allowed_origins=found.allowed_origins,
+        max_session_seconds=found.max_session_seconds,
+        max_sessions_per_hour=found.max_sessions_per_hour,
+        max_sessions_per_month=found.max_sessions_per_month,
+        org_id=found.org_id,
+    )
     return Authed(project, origin)
 
 

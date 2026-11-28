@@ -1,0 +1,24 @@
+# What does not go into the image build. The build context is this directory (apps/api).
+# A pattern without **/ matches only at the top of the context; the ones that can occur deeper have it.
+
+# local environments and caches
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.hypothesis
+
+# local data and secrets: never part of an image
+.data
+.env
+.env.*
+**/.env
+**/.env.*
+
+# not needed to run
+tests
+.git*
+Dockerfile
+.dockerignore

@@ -6,7 +6,6 @@ export type RealtimeHandlers = {
   onEndRequested: () => void;
   /** Remote (agent) audio, so it can be mixed into the recording. */
   onRemoteStream: (stream: MediaStream) => void;
-  onError: (error: Error) => void;
   /** Token usage reported by the provider for one finished response (raw provider shape). */
   onUsage: (usage: Record<string, unknown>) => void;
 };

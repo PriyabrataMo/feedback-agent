@@ -1,10 +1,12 @@
 # Proposed Architecture (draft, 2026-10-24)
 
+> Original design draft. Where it differs from the code, the code wins: the API is FastAPI (`apps/api`), the dashboard and demo are Next.js (`apps/web`), and `docs/mvp-flow.html` describes what is built today versus still missing.
+
 ## Diagram
 ```
  Customer's SaaS page (browser)                          Your cloud
 ┌──────────────────────────────────┐
-│ loader.js  (<script data-key=..>)│── 1. GET /v1/config ─────▶ API (Next.js/Hono)
+│ loader.js  (<script data-key=..>)│── 1. GET /v1/config ─────▶ API (FastAPI)
 │  └─ iframe widget (isolated UI)  │◀─ project cfg, masking,   │  auth: public key +
 │                                  │   allowed domains         │  domain allow-list
 │ On click (user gesture):         │
@@ -21,7 +23,7 @@
 └──────────────────────────────────┘
                                                               │ 5. session.ended
                                                               ▼
-                                              Worker (queue: SQS / BullMQ)
+                                              Worker (queue: SQS / arq)
                                                ├ finalize S3 multipart upload
                                                ├ transcribe (if not from realtime)
                                                ├ LLM: summary, repro steps, expected vs
@@ -109,9 +111,9 @@ tickets (session_id, sink, external_id, url, dedupe_group_id, embedding vector)
 | Layer | Pick | Why |
 |---|---|---|
 | SDK | TypeScript + esbuild/tsup | Small bundle |
-| API | Next.js route handlers, or Hono separate service | One repo to start |
-| DB | Postgres + pgvector | Metadata + dedupe in one |
-| Queue | SQS, or BullMQ + Redis for MVP | Simple first |
+| API | FastAPI (Python, uv) in `apps/api` | Decided over Next route handlers/Hono: the whole backend in one language. The Next app only serves the dashboard, demo and landing/waitlist. |
+| DB | Postgres + pgvector (SQLite until then) | Metadata + dedupe in one |
+| Queue | In-process asyncio queue today (state lives in the DB, jobs are idempotent); SQS, or arq + Redis, later | Simple first |
 | Storage | S3 + KMS | Already planned |
 | Realtime | OpenAI Realtime over WebRTC | Simplest wiring |
 | Deploy | ECS containers, or Fly/Railway to start | Skip k8s for MVP |
