@@ -55,11 +55,16 @@ function collectTelemetry(shownAt: number | null) {
   };
 }
 
-/** Email-first waitlist form with optional design-partner qualification. */
+/**
+ * Email-first waitlist form with optional design-partner qualification. It posts straight to the Showbug
+ * API (`apiUrl`, resolved on the server by `publicApiUrl()`), which allows this page's origin.
+ */
 export function WaitlistForm({
+  apiUrl,
   className,
   buttonLabel = "Join the waitlist",
 }: {
+  apiUrl: string;
   className?: string;
   buttonLabel?: string;
 }) {
@@ -93,7 +98,7 @@ export function WaitlistForm({
     setStatus("loading");
     setMessage("");
     try {
-      const res = await fetch("/api/waitlist", {
+      const res = await fetch(`${apiUrl}/api/v1/waitlist`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
