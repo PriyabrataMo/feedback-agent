@@ -1,17 +1,19 @@
 """
-Every failure the API can answer with has one shape: `{"error": "<code>"}`, `Cache-Control: no-store` and
-the status that code deserves. These tests raise each kind of error from a real route and check the shape,
+Every failure the management API can answer with has one shape: `{"error": {"code": "<code>", "message":
+"<sentence>"}}`, `Cache-Control: no-store` and the status that code deserves. (The widget's data plane keeps
+its documented flat `{"error": "<code>"}`; one test below holds that line.) These tests raise each kind of error from a real route and check the shape,
 the status, and the property that matters most: nothing the client sent and nothing a server-side
 exception said ever appears in the response. Each "does not appear" check is paired with a check that the
 text did exist (in the validation error, in the log), so it cannot pass by never having been there.
 """
 
+import json
 import logging
 from typing import Any
 
 import httpx
 import pytest
-from app_kit import api_client, assert_error
+from app_kit import api_client, assert_error, assert_flat_error
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
@@ -25,6 +27,7 @@ from app.db import (
     TenancyViolation,
     Unavailable,
 )
+from app.error_messages import MESSAGES, message_for
 from app.tenancy import (
     Conflict,
     DomainError,
@@ -175,9 +178,43 @@ async def test_no_error_can_be_made_cacheable(app: FastAPI) -> None:
 def test_error_response_is_the_one_form_an_error_takes() -> None:
     response = error_response(409, "conflict", {"X-Thing": "1", "cache-control": "max-age=60"})
     assert response.status_code == 409
-    assert bytes(response.body) == b'{"error":"conflict"}'
+    assert json.loads(bytes(response.body)) == {
+        "error": {"code": "conflict", "message": MESSAGES["conflict"]}
+    }
     assert response.headers["x-thing"] == "1"
     assert response.headers.getlist("cache-control") == ["no-store"]
+
+
+def test_the_data_planes_flat_form_is_still_available() -> None:
+    response = error_response(409, "conflict", flat=True)
+    assert bytes(response.body) == b'{"error":"conflict"}'
+
+
+def test_a_code_without_its_own_sentence_gets_one_for_its_status() -> None:
+    assert message_for("invalid_name", 422) == MESSAGES["invalid_name"]
+    assert message_for("never_heard_of_it", 404) == MESSAGES["not_found"]
+    assert message_for("never_heard_of_it", 418) == "The request failed."
+    assert message_for("never_heard_of_it", 502) == MESSAGES["internal"]
+
+
+async def test_the_widgets_data_plane_keeps_its_flat_error(app: FastAPI) -> None:
+    """`/api/v1/sessions` and `/api/v1/storage` answer what the SDK and docs/sdk-api.md were written against."""
+
+    @app.get("/api/v1/sessions/boom")
+    async def sessions_boom() -> None:
+        raise NotFound()
+
+    @app.get("/api/v1/orgs/boom")
+    async def orgs_boom() -> None:
+        raise NotFound()
+
+    async with api_client(app) as client:
+        widget = await client.get("/api/v1/sessions/boom")
+        management = await client.get("/api/v1/orgs/boom")
+        unknown_widget_path = await client.get("/api/v1/storage/missing/route")
+    assert_flat_error(widget, 404, "not_found")
+    assert_error(management, 404, "not_found")
+    assert unknown_widget_path.json() == {"error": "not_found"}
 
 
 # --- what the framework rejects -------------------------------------------------------------------

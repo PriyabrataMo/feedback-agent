@@ -16,6 +16,7 @@ from typing import Any, Final
 
 import httpx
 
+from .. import pagination
 from ..db import Tx
 from ..state import Services
 from ..tenancy import audit
@@ -88,9 +89,15 @@ async def overview(services: Services, access: OrgAccess, project_id: object) ->
 
 
 async def deliveries(
-    services: Services, access: OrgAccess, project_id: object, query: Mapping[str, str]
+    services: Services,
+    access: OrgAccess,
+    project_id: object,
+    query: Mapping[str, str],
+    page: pagination.Page | None = None,
 ) -> dict[str, Any]:
+    """The delivery log, newest first, a page at a time. `query` filters by status, destination, session."""
     scope = await _scope(services, access, project_id)
+    page = page or pagination.Page(100)
     filter_: dict[str, Any] = {}
     if query.get("status") in ("pending", "running", "succeeded", "dead", "cancelled"):
         filter_["status"] = query["status"]
@@ -101,16 +108,21 @@ async def deliveries(
     rows = (
         await services.mongo.project(scope)
         .coll("deliveries")
-        .find(filter_, limit=100, sort=[("created_at", -1)])
+        .find(
+            {**filter_, **pagination.after_filter("created_at", page)},
+            limit=page.limit + 1,
+            sort=[("created_at", -1), ("_id", -1)],
+        )
     )
-    return {"deliveries": [delivery_view(r) for r in rows]}
+    rows, cursor = pagination.window(rows, page, "created_at")
+    return {"deliveries": [delivery_view(r) for r in rows], "nextCursor": cursor}
 
 
 # --- writing -------------------------------------------------------------------------------------
 
 
 async def _insert(
-    services: Services, actor_id: str, scope: ProjectScope, row: dict[str, Any], how: str
+    services: Services, actor: Actor, scope: ProjectScope, row: dict[str, Any], how: str
 ) -> dict[str, Any]:
     async def body(tx: Tx) -> None:
         views = tx.project(scope)
@@ -120,7 +132,8 @@ async def _insert(
         await audit.record(
             tx,
             scope,
-            actor_id=actor_id,
+            actor_id=actor.user_id,
+            via=actor.via,
             action="integration.connected",
             at=row["created_at"],
             target={"destination_id": row["_id"], "kind": row["kind"]},
@@ -256,7 +269,7 @@ async def complete_oauth(
             dest["config"] = {"installation_id": installation}
     except TicketError as exc:
         raise Invalid("provider_refused" if exc.auth else "provider_unavailable") from None
-    created = await _insert(services, actor.user_id, scope, dest, dest["auth"])
+    created = await _insert(services, actor, scope, dest, dest["auth"])
     return {"orgId": scope.org_id, "projectId": scope.project_id, "destinationId": created["_id"]}
 
 
@@ -277,7 +290,7 @@ async def connect_linear_key(
     dest = _base(scope, "linear", "api_key", actor, services.clock.now())
     dest["account"] = account
     dest["secret_enc"] = seal(services.secrets, dest, "token", key)
-    return view(await _insert(services, actor.user_id, scope, dest, "api_key"))
+    return view(await _insert(services, actor, scope, dest, "api_key"))
 
 
 async def connect_github_pat(
@@ -297,7 +310,7 @@ async def connect_github_pat(
     dest = _base(scope, "github", "pat", actor, services.clock.now())
     dest["account"] = {"name": login}
     dest["secret_enc"] = seal(services.secrets, dest, "token", token)
-    return view(await _insert(services, actor.user_id, scope, dest, "pat"))
+    return view(await _insert(services, actor, scope, dest, "pat"))
 
 
 async def _check_hook_url(services: Services, url: object, resolve: Resolver) -> str:
@@ -337,7 +350,7 @@ async def create_webhook(
     dest |= {"status": "active", "config": {"url": url, "events": events}}
     dest["account"] = {"name": httpx.URL(url).host}
     dest["secret_enc"] = seal(services.secrets, dest, "webhook", secret)
-    created = await _insert(services, actor.user_id, scope, dest, "secret")
+    created = await _insert(services, actor, scope, dest, "secret")
     return {"destination": view(created), "secret": secret}
 
 
@@ -368,6 +381,7 @@ async def _change(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action=action,
             at=now,
             target={"destination_id": dest["_id"], "kind": dest["kind"]},
@@ -591,6 +605,7 @@ async def test(
         services.mongo,
         scope,
         actor_id=actor.user_id,
+        via=actor.via,
         action="integration.tested",
         at=now,
         target={"destination_id": dest["_id"], "kind": dest["kind"]},
@@ -622,6 +637,7 @@ async def remove(
             tx,
             scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="integration.removed",
             at=now,
             target={"destination_id": dest["_id"], "kind": dest["kind"]},
@@ -664,6 +680,7 @@ async def retry_delivery(
                 tx,
                 scope,
                 actor_id=actor.user_id,
+                via=actor.via,
                 action="delivery.retried",
                 at=now,
                 target={"delivery_id": row["_id"], "destination_id": row["destination_id"]},

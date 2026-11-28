@@ -23,6 +23,7 @@ from fastapi import Depends, FastAPI, Request
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Mongo
+from .ratelimit import RateLimiter
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
@@ -93,6 +94,8 @@ class Services:
     clock: Clock = field(default_factory=SystemClock)
     # None when GOOGLE_CLIENT_ID is not set: Google sign-in then answers 503 `google_not_configured`.
     google: GoogleVerifier | None = None
+    # One bucket per API token (app/ratelimit.py). `open_services` sizes it from the settings.
+    token_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(120))
 
 
 type WorkerFactory = Callable[[Services], Worker]
@@ -241,6 +244,7 @@ async def open_services(
             worker=NullWorker(),
             clock=clock or SystemClock(),
             google=google,
+            token_limiter=RateLimiter(settings.api_token_rate_per_minute),
         )
         if worker is not None:
             services = replace(services, worker=worker(services))

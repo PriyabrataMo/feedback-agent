@@ -95,6 +95,14 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             secret_fields=("token_hash",),
         ),
         _spec("audit_events", Kind.ORG, append_only=True, project_aware=True),
+        # A token's secret is only ever matched by its hash (the `api_token_lookup` door), never read.
+        _spec(
+            "api_tokens",
+            Kind.ORG,
+            immutable=("user_id", "token_hash", "scopes", "created_at", "expires_at"),
+            secret_fields=("token_hash",),
+        ),
+        _spec("idempotency_keys", Kind.ORG, immutable=("fingerprint", "created_at")),
         _spec("project_keys", Kind.PROJECT, immutable=("public_key", "created_at")),
         _spec(
             "sessions",

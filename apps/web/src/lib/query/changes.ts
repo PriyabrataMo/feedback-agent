@@ -21,6 +21,11 @@ import {
   testDestination,
   updateDestination,
 } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
+import {
+  createToken,
+  revokeToken,
+} from "@/app/dashboard/[orgId]/settings/tokens/actions";
+import type { ApiToken } from "@/app/dashboard/[orgId]/settings/tokens/actions";
 import type {
   Invite,
   Me,
@@ -241,6 +246,29 @@ export const changes = {
       name: "retryDelivery",
       work: () => retryDelivery(o, p, deliveryId),
       invalidate: [Q.deliveries(o, p).key],
+    }),
+
+  // ---- API tokens ----
+  createToken: (o: string, name: string, scopes: string[], days: number) =>
+    change({
+      name: "createToken",
+      work: () => createToken(o, name, scopes, days),
+      invalidate: [Q.tokens(o).key, audit(o)],
+    }),
+  revokeToken: (o: string, tokenId: string) =>
+    change({
+      name: "revokeToken",
+      work: () => revokeToken(o, tokenId),
+      optimistic: (client) =>
+        patch<{ tokens: ApiToken[] }>(client, Q.tokens(o).key, (d) => ({
+          ...d,
+          tokens: d.tokens.map((t) =>
+            t.id === tokenId
+              ? { ...t, status: "revoked", revokedAt: new Date().toISOString() }
+              : t,
+          ),
+        })),
+      invalidate: [Q.tokens(o).key, audit(o)],
     }),
 };
 

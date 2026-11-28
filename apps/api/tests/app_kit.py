@@ -216,6 +216,33 @@ def make_app(services: Services, *routers: APIRouter) -> FastAPI:
     return app
 
 
+def make_platform_app(services: Services) -> FastAPI:
+    """
+    The management API as `create_app` assembles it in platform mode: every control-plane router, the OpenAPI
+    document and `/mcp`, plus what those routes read from `app.state`. Integrations calls go to a fake
+    provider that always answers 500, so a test that does not mean to reach one finds out.
+    """
+    from app.openapi import install_openapi
+    from app.routes import dashboard, integrations, mcp, org_sessions, tokens
+
+    app = make_app(
+        services,
+        dashboard.router,
+        tokens.router,
+        org_sessions.router,
+        integrations.router,
+        integrations.public,
+        mcp.router,
+    )
+    app.state.settings = services.settings
+    app.state.local_storage = services.storage
+    app.state.ticket_http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(500))
+    )
+    install_openapi(app)
+    return app
+
+
 @asynccontextmanager
 async def api_client(
     app: Any, *, raise_app_exceptions: bool = False
@@ -251,7 +278,21 @@ def sdk_headers(
 
 
 def assert_error(response: httpx.Response, status: int, code: str) -> None:
-    """Every failure is `{"error": <code>}` with `Cache-Control: no-store` and nothing else (docs/sdk-api.md)."""
+    """
+    Every failure of the management API is `{"error": {"code", "message"}}` with `Cache-Control: no-store`
+    and nothing else: a program branches on `code`, and `message` is a fixed sentence that never echoes input.
+    """
+    assert response.status_code == status, response.text
+    body = response.json()
+    assert set(body) == {"error"}, body
+    assert set(body["error"]) == {"code", "message"}, body
+    assert body["error"]["code"] == code, body
+    assert isinstance(body["error"]["message"], str) and body["error"]["message"], body
+    assert response.headers.get("cache-control") == "no-store"
+
+
+def assert_flat_error(response: httpx.Response, status: int, code: str) -> None:
+    """The widget's data plane answers `{"error": <code>}` (docs/sdk-api.md), `no-store`, nothing else."""
     assert response.status_code == status, response.text
     assert response.json() == {"error": code}
     assert response.headers.get("cache-control") == "no-store"

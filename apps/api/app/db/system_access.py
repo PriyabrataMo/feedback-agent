@@ -128,6 +128,12 @@ PURPOSES: Final[dict[str, Purpose]] = {
             orgs={FIND_ONE: keyed("_id")},
         ),
         _purpose(
+            "api_token_lookup",
+            "Resolve a presented API token, by the hash of its secret, to the org, creator and scopes it "
+            "was issued for before any scope exists, and stamp when it was last used.",
+            api_tokens={FIND_ONE: keyed("token_hash"), UPDATE_ONE: keyed("token_hash")},
+        ),
+        _purpose(
             "my_memberships",
             "List the orgs the signed-in user belongs to; keyed by the verified user id.",
             memberships={FIND: keyed("user_id")},

@@ -61,6 +61,13 @@ export async function clearToken(): Promise<void> {
 
 type Call = { method?: string; body?: unknown; token?: string | null };
 
+/** The API answers `{error: {code, message}}`; the widget API's older `{error: "<code>"}` is read too. */
+const errorCode = (error: unknown): string => {
+  if (typeof error === "string") return error;
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "internal";
+};
+
 /** One API call. Throws PlatformError for any non-2xx answer; returns undefined for 204. */
 export async function call<T>(path: string, init: Call = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
@@ -82,8 +89,7 @@ export async function call<T>(path: string, init: Call = {}): Promise<T> {
     const body = (await res.json().catch(() => null)) as {
       error?: unknown;
     } | null;
-    const code = typeof body?.error === "string" ? body.error : "internal";
-    throw new PlatformError(res.status, code);
+    throw new PlatformError(res.status, errorCode(body?.error));
   }
   return (await res.json()) as T;
 }

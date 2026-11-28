@@ -17,6 +17,7 @@ from app_kit import (
     SignatureMismatch,
     api_client,
     assert_error,
+    assert_flat_error,
     bearer,
     make_app,
     make_settings,
@@ -293,16 +294,34 @@ def test_the_header_helpers_send_only_what_they_are_given() -> None:
 
 def test_assert_error_accepts_the_documented_shape_and_nothing_else() -> None:
     no_store = {"Cache-Control": "no-store"}
-    assert_error(
-        httpx.Response(404, json={"error": "not_found"}, headers=no_store), 404, "not_found"
-    )
+    good = {"error": {"code": "not_found", "message": "Not found."}}
+    assert_error(httpx.Response(404, json=good, headers=no_store), 404, "not_found")
     wrong = [
-        httpx.Response(404, json={"error": "not_found"}),  # cacheable
-        httpx.Response(404, json={"error": "not_found", "detail": "x"}, headers=no_store),
-        httpx.Response(403, json={"error": "not_found"}, headers=no_store),  # wrong status
-        httpx.Response(404, json={"error": "gone"}, headers=no_store),  # wrong code
-        httpx.Response(404, json={"error": "not_found"}, headers={"Cache-Control": "max-age=60"}),
+        httpx.Response(404, json=good),  # cacheable
+        httpx.Response(404, json={"error": {**good["error"], "detail": "x"}}, headers=no_store),
+        httpx.Response(404, json={**good, "detail": "x"}, headers=no_store),
+        httpx.Response(404, json={"error": "not_found"}, headers=no_store),  # the data plane's form
+        httpx.Response(403, json=good, headers=no_store),  # wrong status
+        httpx.Response(404, json={"error": {"code": "gone", "message": "m"}}, headers=no_store),
+        httpx.Response(404, json={"error": {"code": "not_found", "message": ""}}, headers=no_store),
+        httpx.Response(404, json=good, headers={"Cache-Control": "max-age=60"}),
     ]
     for response in wrong:
         with pytest.raises(AssertionError):
             assert_error(response, 404, "not_found")
+
+
+def test_assert_flat_error_is_the_data_planes_form() -> None:
+    no_store = {"Cache-Control": "no-store"}
+    assert_flat_error(
+        httpx.Response(404, json={"error": "not_found"}, headers=no_store), 404, "not_found"
+    )
+    wrong = [
+        httpx.Response(
+            404, json={"error": {"code": "not_found", "message": "m"}}, headers=no_store
+        ),
+        httpx.Response(404, json={"error": "not_found"}),  # cacheable
+    ]
+    for response in wrong:
+        with pytest.raises(AssertionError):
+            assert_flat_error(response, 404, "not_found")

@@ -122,6 +122,7 @@ async def rename_org(
             tx,
             access.scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="org.renamed",
             at=now,
             meta={"name": title},
@@ -201,6 +202,7 @@ async def change_role(
             tx,
             access.scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="member.role_changed",
             at=now,
             target={"user_id": user_id},
@@ -230,13 +232,25 @@ async def remove_member(
         if target["role"] == "owner" and await _owners(tx, access.scope, now) <= 1:
             raise Conflict("last_owner")
         await members.delete_one({"user_id": user_id})
+        # Their tokens act as them: with the membership gone they could do nothing, but a token that
+        # still reads "active" in the list would mislead. Revoke them with the person.
+        revoked = (
+            await tx.org(access.scope)
+            .coll("api_tokens")
+            .update_many(
+                {"user_id": user_id, "status": "active"},
+                {"$set": {"status": "revoked", "revoked_at": now, "revoked_by": actor.user_id}},
+            )
+        )
         await audit.record(
             tx,
             access.scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="member.left" if leaving else "member.removed",
             at=now,
             target={"user_id": user_id},
+            meta={"tokens_revoked": revoked.modified} if revoked.modified else None,
         )
 
     await services.mongo.transaction(body)
@@ -316,6 +330,7 @@ async def create_invite(
             tx,
             access.scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="invite.created",
             at=now,
             target={"invite_id": row["_id"]},
@@ -345,6 +360,7 @@ async def revoke_invite(
             tx,
             access.scope,
             actor_id=actor.user_id,
+            via=actor.via,
             action="invite.revoked",
             at=now,
             target={"invite_id": invite_id},
