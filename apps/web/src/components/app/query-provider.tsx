@@ -51,7 +51,7 @@ function DevtoolsGate() {
   if (!on) return null;
   return (
     <Suspense fallback={null}>
-      <Devtools initialIsOpen={false} buttonPosition="bottom-left" />
+      <Devtools initialIsOpen={false} buttonPosition="bottom-right" />
     </Suspense>
   );
 }

@@ -51,7 +51,7 @@ export function getQueryClient(): QueryClient {
   return (browserClient ??= makeQueryClient());
 }
 
-/** Forget everything: on sign-out, so the next person at this browser starts empty. */
+/** Forget everything: on sign-out, sign-in and when the list of organisations changes, so nothing stale is shown. */
 export function clearQueries(): void {
   browserClient?.clear();
 }
@@ -61,9 +61,4 @@ export function keepOnlyOrg(orgId: string): void {
   browserClient?.removeQueries({
     predicate: ({ queryKey: [scope, id] }) => scope === "org" && id !== orgId,
   });
-}
-
-/** Forget one organisation's data: after leaving it. */
-export function dropOrg(orgId: string): void {
-  browserClient?.removeQueries({ queryKey: ["org", orgId] });
 }

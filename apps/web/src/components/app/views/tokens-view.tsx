@@ -1,9 +1,15 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { ExternalLink, KeyRound } from "lucide-react";
 import { NewTokenForm, TokensTable } from "@/components/app/api-tokens";
-import { EmptyState, PageHeader, Section } from "@/components/app/bits";
+import {
+  EmptyState,
+  ListSkeleton,
+  PageHeader,
+  Section,
+} from "@/components/app/bits";
 import { LinkButton } from "@/components/app/link-button";
 import { atLeast } from "@/lib/platform";
 import { useApi, useOrg } from "@/lib/query/hooks";
@@ -123,7 +129,9 @@ export function TokensView({
       >
         {back}
       </PageHeader>
-      <ManageTokens orgId={org.id} apiUrl={apiUrl} />
+      <Suspense fallback={<ListSkeleton />}>
+        <ManageTokens orgId={org.id} apiUrl={apiUrl} />
+      </Suspense>
     </>
   );
 }

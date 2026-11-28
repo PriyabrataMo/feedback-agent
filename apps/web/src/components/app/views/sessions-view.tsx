@@ -6,7 +6,7 @@ import { PlayCircle } from "lucide-react";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/bits";
 import { SessionFilters, SessionsTable } from "@/components/app/sessions";
 import type { Project } from "@/lib/platform";
-import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
+import { useApi, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
 
 /** The cut-off for a "last N days" filter, or 0 for any time. */
@@ -69,27 +69,36 @@ function Results({
   );
 }
 
-export function SessionsView({ orgId }: { orgId: string }) {
-  const { org } = useOrg(orgId);
-  const projects = useProjects(org.id);
+function Filtered({ orgId }: { orgId: string }) {
+  const projects = useProjects(orgId);
   const params = useSearchParams();
   // Only a project of this org is asked for; anything else shows every project.
   const picked = projects.find(
     (project) => project.id === params.get("project"),
   );
+  return (
+    <>
+      <SessionFilters
+        projects={projects.map(({ id, name }) => ({ id, name }))}
+      />
+      {/* A filter that needs another project's sessions loads here, without blanking the page. */}
+      <Suspense fallback={<ListSkeleton />}>
+        <Results orgId={orgId} projectId={picked?.id} projects={projects} />
+      </Suspense>
+    </>
+  );
+}
 
+/** The title shows at once; the filters and the list fill in below it. */
+export function SessionsView({ orgId }: { orgId: string }) {
   return (
     <>
       <PageHeader
         title="Sessions"
         description="Every report your users recorded: the replay, what they said and what the page was doing."
       />
-      <SessionFilters
-        projects={projects.map(({ id, name }) => ({ id, name }))}
-      />
-      {/* A filter that needs another project's sessions loads here, without blanking the page. */}
       <Suspense fallback={<ListSkeleton />}>
-        <Results orgId={org.id} projectId={picked?.id} projects={projects} />
+        <Filtered orgId={orgId} />
       </Suspense>
     </>
   );

@@ -5,12 +5,19 @@ import { acceptInvite, createOrg, demoSignIn, devSignIn } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { clearQueries } from "@/lib/query/client";
 import { FormError } from "./bits";
 
 export function DevSignIn({ next }: { next: string }) {
   const [state, action, pending] = useActionState(devSignIn, null);
   return (
-    <form action={action} className="space-y-3">
+    <form
+      action={(form) => {
+        clearQueries();
+        action(form);
+      }}
+      className="space-y-3"
+    >
       <input type="hidden" name="next" value={next} />
       <div className="space-y-1.5">
         <Label htmlFor="dev-email">Email</Label>
@@ -45,7 +52,13 @@ export function DemoSignIn({ next }: { next: string }) {
   // Controlled so React's form reset after a failed sign-in keeps the email.
   const [email, setEmail] = useState("");
   return (
-    <form action={action} className="space-y-3">
+    <form
+      action={(form) => {
+        clearQueries();
+        action(form);
+      }}
+      className="space-y-3"
+    >
       <input type="hidden" name="next" value={next} />
       <div className="space-y-1.5">
         <Label htmlFor="demo-email">Email</Label>
@@ -80,7 +93,14 @@ export function DemoSignIn({ next }: { next: string }) {
 export function CreateOrgForm() {
   const [state, action, pending] = useActionState(createOrg, null);
   return (
-    <form action={action} className="space-y-4">
+    <form
+      action={(form) => {
+        // The list of organisations the browser remembers is about to be out of date.
+        clearQueries();
+        action(form);
+      }}
+      className="space-y-4"
+    >
       <div className="space-y-1.5">
         <Label htmlFor="org-name">Organisation name</Label>
         <Input
@@ -117,6 +137,7 @@ export function AcceptInvite({ token }: { token: string }) {
         disabled={pending}
         onClick={() =>
           start(async () => {
+            clearQueries();
             const result = await acceptInvite(token);
             if (result && !result.ok) setError(result.error);
           })

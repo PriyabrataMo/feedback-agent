@@ -2,6 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { HydrationBoundary, dehydrate, hashKey } from "@tanstack/react-query";
 import { makeQueryClient } from "@/lib/query/client";
 import type { Query } from "@/lib/query/queries";
@@ -23,6 +24,8 @@ export async function Hydrate({
   queries: Query<unknown>[];
   children: React.ReactNode;
 }) {
+  // Per request, never prerendered: the query cache stamps the time on what it holds.
+  await connection();
   const token = await readToken();
   if (!token) redirect("/login");
   const client = requestClient();

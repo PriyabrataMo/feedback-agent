@@ -1,8 +1,10 @@
 "use client";
 
+import { Suspense } from "react";
 import { FolderKanban } from "lucide-react";
 import {
   EmptyState,
+  ListSkeleton,
   Lozenge,
   PageHeader,
   StatusDot,
@@ -109,47 +111,61 @@ function ProjectCard({
   );
 }
 
-export function ProjectsView({ orgId }: { orgId: string }) {
+function NewProject({ orgId }: { orgId: string }) {
   const { org } = useOrg(orgId);
-  const projects = useProjects(org.id);
-  const { sessions } = useApi(Q.sessions(org.id));
+  const projects = useProjects(orgId);
+  return atLeast(org.role, "admin") && projects.length > 0 ? (
+    <NewProjectDialog orgId={orgId} primary />
+  ) : null;
+}
+
+function ProjectList({ orgId }: { orgId: string }) {
+  const { org } = useOrg(orgId);
+  const projects = useProjects(orgId);
+  const { sessions } = useApi(Q.sessions(orgId));
   const canCreate = atLeast(org.role, "admin");
 
+  if (projects.length === 0) {
+    return (
+      <EmptyState
+        icon={<FolderKanban />}
+        title="Create your first project"
+        body={
+          canCreate
+            ? "You get a public key and a script tag to paste into your site. It takes about two minutes."
+            : "No projects yet. An admin or owner of this organisation can create one."
+        }
+      >
+        {canCreate && <NewProjectDialog orgId={orgId} primary />}
+      </EmptyState>
+    );
+  }
+  return (
+    <ul className="grid gap-4 lg:grid-cols-2">
+      {projects.map((project) => (
+        <li key={project.id}>
+          <ProjectCard orgId={orgId} project={project} sessions={sessions} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The title shows at once; the projects fill in below it. */
+export function ProjectsView({ orgId }: { orgId: string }) {
   return (
     <>
       <PageHeader
         title="Projects"
         description="A project is one product you embed Showbug in. Each has its own key, allowed origins and limits."
       >
-        {canCreate && projects.length > 0 && (
-          <NewProjectDialog orgId={org.id} primary />
-        )}
+        <Suspense fallback={null}>
+          <NewProject orgId={orgId} />
+        </Suspense>
       </PageHeader>
-      {projects.length === 0 ? (
-        <EmptyState
-          icon={<FolderKanban />}
-          title="Create your first project"
-          body={
-            canCreate
-              ? "You get a public key and a script tag to paste into your site. It takes about two minutes."
-              : "No projects yet. An admin or owner of this organisation can create one."
-          }
-        >
-          {canCreate && <NewProjectDialog orgId={org.id} primary />}
-        </EmptyState>
-      ) : (
-        <ul className="grid gap-4 lg:grid-cols-2">
-          {projects.map((project) => (
-            <li key={project.id}>
-              <ProjectCard
-                orgId={org.id}
-                project={project}
-                sessions={sessions}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      <Suspense fallback={<ListSkeleton rows={4} />}>
+        <ProjectList orgId={orgId} />
+      </Suspense>
     </>
   );
 }

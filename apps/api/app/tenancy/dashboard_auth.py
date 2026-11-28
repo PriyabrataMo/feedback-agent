@@ -18,6 +18,7 @@ is demoted or removed takes their tokens' power with them.
 """
 
 import asyncio
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
@@ -132,13 +133,13 @@ async def authenticate(
         raise Unauthenticated()
     last_used = row.get("last_used_at")
     touch = last_used is None or now - last_used > _TOUCH_EVERY
-    user, rows, _ = await asyncio.gather(
+    reads: list[Awaitable[Any]] = [
         identity.coll("users").find_one({"_id": row["user_id"]}),
         _org_rows(services, org_id, row["user_id"]),
-        tokens_coll.update_one({"_id": token_id}, {"$set": {"last_used_at": now}})
-        if touch
-        else asyncio.sleep(0),
-    )
+    ]
+    if touch:  # stamped alongside: a refused user's token still shows when it was last presented
+        reads.append(tokens_coll.update_one({"_id": token_id}, {"$set": {"last_used_at": now}}))
+    user, rows, *_ = await asyncio.gather(*reads)
     if user is None or user.get("status") != "active":
         raise Unauthenticated()
     return Actor(
@@ -157,13 +158,13 @@ async def _authenticate_api_token(services: Services, token: str, org_id: object
     last_used = row.get("last_used_at")
     touch = last_used is None or now - last_used > _TOKEN_TOUCH_EVERY
     # A token names one org: any other is refused in `org_access` without a lookup.
-    user, rows, _ = await asyncio.gather(
+    reads: list[Awaitable[Any]] = [
         services.mongo.identity().coll("users").find_one({"_id": row["user_id"]}),
         _org_rows(services, org_id if org_id == row["org_id"] else None, row["user_id"]),
-        door.update_one({"token_hash": digest}, {"$set": {"last_used_at": now}})
-        if touch
-        else asyncio.sleep(0),
-    )
+    ]
+    if touch:
+        reads.append(door.update_one({"token_hash": digest}, {"$set": {"last_used_at": now}}))
+    user, rows, *_ = await asyncio.gather(*reads)
     if user is None or user.get("status") != "active":
         raise Unauthenticated()
     grant = ApiTokenGrant(
