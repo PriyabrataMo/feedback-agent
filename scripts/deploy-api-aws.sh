@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 
 ENV="${1:?usage: deploy-api-aws.sh <dev|preprod|prod> [--no-web]}"
 WEB=web; [ "${2:-}" = --no-web ] && WEB=noweb
-: "${AWS_PROFILE:?set AWS_PROFILE (the personal account profile)}"
+# Local: AWS_PROFILE names the personal account profile. CI: the OIDC step exports AWS_ACCESS_KEY_ID and friends instead.
+[ -n "${AWS_PROFILE:-}" ] || [ -n "${AWS_ACCESS_KEY_ID:-}" ] || { echo "set AWS_PROFILE (the personal account profile) or export AWS credentials" >&2; exit 1; }
 export AWS_REGION="${AWS_REGION:-ap-south-1}"
 unset AWS_DEFAULT_PROFILE
 

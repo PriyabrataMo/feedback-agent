@@ -12,6 +12,13 @@ case "$ENV" in
   prod)    APP_ENV=production DB=showbug_app     WAITLIST_DB=showbug                  API_HOST="api.$DOMAIN"         WEB_HOST="app.$DOMAIN" ;;
   *) echo "unknown environment: $ENV" >&2; exit 2 ;;
 esac
+# Pages whose browsers may call POST /api/v1/waitlist (the landing page's form): showbugai.com for prod, and each
+# environment's own web host (its showbugai.com name and the machine's sslip.io name). Localhost only in dev.
+case "$ENV" in
+  dev)     WAITLIST_ORIGINS="https://$WEB_HOST,https://dev.$BASE,http://localhost:3000,http://localhost:3001" ;;
+  preprod) WAITLIST_ORIGINS="https://$WEB_HOST,https://preprod.$BASE" ;;
+  prod)    WAITLIST_ORIGINS="https://$DOMAIN,https://www.$DOMAIN,https://$WEB_HOST,https://app.$BASE" ;;
+esac
 SRC="$(cd "$(dirname "$0")/.." && pwd)"   # the unpacked bundle: api/ and server/
 ETC="/etc/showbug/$ENV" NET="showbug-$ENV"
 umask 077
@@ -40,19 +47,21 @@ FORWARDED_ALLOW_IPS=*
 DELIVERY_WORKER=off
 VARS
 default "$ETC/api.env" DASHBOARD_BASE_URL "https://$WEB_HOST"
+# The landing page's waitlist is the API's: its own database per environment (prod's is the real one, "showbug")
+# and the origins allowed to post to it. An empty value in the secret takes these defaults.
+default "$ETC/api.env" WAITLIST_DB "$WAITLIST_DB"
+default "$ETC/api.env" WAITLIST_ALLOWED_ORIGINS "$WAITLIST_ORIGINS"
 
-secret_env "showbug/$ENV/web" "MONGODB_DB SHOWBUG_API_URL NODE_ENV" > "$ETC/web.env"
+# The web holds no database credentials: a Mongo URL or salt still in its secret never reaches the container.
+secret_env "showbug/$ENV/web" "MONGODB_URI MONGODB_DB WAITLIST_IP_SALT SHOWBUG_API_URL NODE_ENV" > "$ETC/web.env"
 cat >> "$ETC/web.env" <<VARS
-MONGODB_DB=$WAITLIST_DB
 SHOWBUG_API_URL=http://api-$ENV:8000
 VARS
 default "$ETC/web.env" APP_URL "https://$WEB_HOST"
 default "$ETC/web.env" PUBLIC_API_URL "https://$API_HOST"
 
-# --- MongoDB: an external cluster (e.g. Atlas). Each env's secrets carry its MONGODB_URI. -------------
-for f in "$ETC/api.env" "$ETC/web.env"; do
-  grep -q '^MONGODB_URI=mongodb' "$f" || { echo "MONGODB_URI missing in showbug/$ENV secrets" >&2; exit 1; }
-done
+# --- MongoDB: an external cluster (e.g. Atlas). Each env's API secret carries its MONGODB_URI. --------
+grep -q '^MONGODB_URI=mongodb' "$ETC/api.env" || { echo "MONGODB_URI missing in showbug/$ENV/api secret" >&2; exit 1; }
 
 # --- API: build, migrate (it refuses to start while migrations are behind), replace the container -----
 docker build -q -t "showbug-api:$ENV" "$SRC/api" >/dev/null
@@ -63,6 +72,12 @@ async def main():
     mongo = await Mongo.connect(os.environ["MONGODB_URI"], os.environ["MONGODB_DB"])
     try:
         print("migrations applied:", await mongo.migrate())
+        # The waitlist database: makes email unique only if it is not already and no address repeats. Never
+        # changes a document or an index that exists; a failure here must not hold up the deploy.
+        try:
+            print("waitlist:", await mongo.waitlist(os.environ["WAITLIST_DB"]).ensure_indexes())
+        except Exception as error:
+            print("waitlist: indexes not checked,", type(error).__name__)
     finally:
         await mongo.close()
 asyncio.run(main())'

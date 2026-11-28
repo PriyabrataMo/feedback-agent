@@ -1,9 +1,9 @@
 name: CI
 
+# Pull requests run it directly. deploy.yml calls it (workflow_call) for pushes to main and for release tags.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 # Least privilege: no job writes to the repository, issues or pull requests.
 permissions:

@@ -1,0 +1,181 @@
+name: Deploy
+
+# push to main -> CI -> deploy dev -> deploy preprod -> release -> deploy prod, only when the release job cut a release
+# tag vX.Y.Z   -> a human pushed it: tag is on main -> CI -> deploy prod -> GitHub Release
+# manual       -> one environment from the branch or tag in "Use workflow from"; no CI
+# Each deploy is _deploy-env.yml, bound to the GitHub environment of the same name. See docs/releasing.md.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('Manual deploy: {0} from {1}', inputs.environment, github.ref_name)
+  || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
+  || format('Deploy {0}', github.ref_name) }}
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy (prod only from main or a v* tag)
+        type: choice
+        options: [dev, preprod, prod]
+        default: dev
+        required: true
+      skip_web:
+        description: API only (do not build or ship the web image)
+        type: boolean
+        default: false
+
+# Least privilege: jobs add only what they need (id-token for the AWS role, contents: write for the release).
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    name: tag is on main
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # origin/main and the history behind the tag
+          persist-credentials: false
+
+      - name: The tagged commit is on origin/main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main. Merge to main first, then tag."; exit 1; }
+
+  ci:
+    needs: verify-tag
+    # verify-tag is skipped on branch pushes: !failure() still lets CI run then, and a failed verify blocks it.
+    if: ${{ !cancelled() && !failure() && github.event_name != 'workflow_dispatch' }}
+    uses: ./.github/workflows/ci.yml
+
+  deploy-dev:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/_deploy-env.yml
+    with:
+      environment: dev
+
+  # Runs only when dev deployed and passed its smoke check.
+  deploy-preprod:
+    needs: deploy-dev
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/_deploy-env.yml
+    with:
+      environment: preprod
+
+  # semantic-release reads the commits since the last tag (squash merges: one per PR, worded like its title).
+  # feat -> minor, fix and perf -> patch, breaking -> major: it pushes the tag vX.Y.Z and creates the GitHub Release.
+  # Anything else releases nothing and prod is skipped. It never commits to main. Config: .releaserc.json.
+  # Tags pushed with GITHUB_TOKEN do not start other workflows, so this tag cannot start the tag flow below and
+  # prod is deployed by this run. (A personal or App token here would start that flow too: a second prod deploy.)
+  release:
+    needs: deploy-preprod
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two runs at once would pick the same version and race to push the tag. The second waits.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write # push the tag, create the release. The plugin's PR and issue comments are off, so nothing more.
+    outputs:
+      released: ${{ steps.release.outputs.tag != '' }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # semantic-release needs every commit since the last tag, and the tags
+          persist-credentials: false # it pushes with GITHUB_TOKEN instead
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24" # semantic-release 25 needs Node 22.14+ or 24.10+
+
+      # Exact versions: bump them together, then try a dry run (docs/releasing.md). Keep the preset on 9.x: 10.x needs
+      # conventional-changelog-writer 9, release-notes-generator 14.1.1 ships 8, and writing the notes crashes.
+      # The step outputs (version, tag) come from .github/release/outputs.cjs and are set only when it published.
+      - name: semantic-release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          npx --yes
+          -p semantic-release@25.0.9
+          -p @semantic-release/commit-analyzer@13.0.1
+          -p @semantic-release/release-notes-generator@14.1.1
+          -p @semantic-release/github@12.0.11
+          -p conventional-changelog-conventionalcommits@9.3.1
+          semantic-release
+
+      - name: Summary
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          {
+            if [ -n "$TAG" ]; then
+              echo "### Released $TAG"
+              echo "Prod deploys next, from this tag."
+            else
+              echo "### No release"
+              echo "No feat, fix or perf commit and no breaking change since the last tag, or a newer push to main is releasing instead. Prod stays as it is."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # After a release, prod gets the new tag. A tag a human pushed deploys itself once it is on main and CI passed.
+  deploy-prod:
+    needs: [verify-tag, ci, release]
+    if: >-
+      ${{ !cancelled() && !failure()
+      && (needs.release.outputs.released == 'true'
+      || (github.event_name == 'push' && github.ref_type == 'tag')) }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/_deploy-env.yml
+    with:
+      environment: prod
+      ref: ${{ needs.release.outputs.tag }} # empty for a pushed tag: the run is already on that tag
+
+  # A tag a human pushed also gets a GitHub Release with generated notes (semantic-release writes its own).
+  github-release:
+    needs: deploy-prod
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # No checkout: --repo tells gh where to look. A re-run after the release exists is a no-op.
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
+
+  # Rollbacks run here too (prod from the previous tag). The prod environment refuses any ref but main and v* tags.
+  deploy-manual:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/_deploy-env.yml
+    with:
+      environment: ${{ inputs.environment }}
+      skip_web: ${{ inputs.skip_web }}
