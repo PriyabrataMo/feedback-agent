@@ -1,7 +1,8 @@
 import type { ClientSessionInfo, TranscriptSegment } from "../types";
 
 export type RealtimeHandlers = {
-  onTranscript: (segment: Omit<TranscriptSegment, "at">) => void;
+  /** `startedAt` is the client clock (ms) when the speech started; absent means "now". */
+  onTranscript: (segment: Omit<TranscriptSegment, "at"> & { startedAt?: number }) => void;
   /** The agent said goodbye, called end_session, and its closing audio has finished playing. */
   onEndRequested: () => void;
   /** Remote (agent) audio, so it can be mixed into the recording. */
