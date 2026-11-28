@@ -287,7 +287,7 @@ def test_a_config_error_keeps_its_own_copy_of_the_problems() -> None:
 async def test_the_dev_store_is_a_folder_under_the_data_directory(tmp_path: Path) -> None:
     built = await asyncio.to_thread(build_storage, make_settings(tmp_path))
     assert isinstance(built, LocalStorage)
-    assert built.root == (tmp_path / "objects").resolve()
+    assert built.root == await asyncio.to_thread((tmp_path / "objects").resolve)
 
 
 async def test_the_managed_store_is_our_bucket_with_the_configured_prefix(
@@ -479,7 +479,7 @@ async def test_development_defaults_are_the_dev_disk_and_the_system_clock(
 ) -> None:
     async with open_services(make_settings(tmp_path), mongo=db) as services:
         assert isinstance(services.storage, LocalStorage)
-        assert services.storage.root == (tmp_path / "objects").resolve()
+        assert services.storage.root == await asyncio.to_thread((tmp_path / "objects").resolve)
         assert isinstance(services.clock, SystemClock)
         assert isinstance(services.worker, NullWorker)
         assert isinstance(services.hasher, PasswordHasher)
