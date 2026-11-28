@@ -9,11 +9,13 @@ from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Unavailable
 from .http import ApiError, cors_headers, origin_known
+from .integrations.queue import Queue
+from .integrations.worker import DeliveryWorker
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import dashboard, org_sessions, sdk, storage
+from .routes import dashboard, integrations, org_sessions, sdk, storage
 from .sessions import SessionStore
 from .state import open_services
 from .storage import LocalStorage
@@ -44,9 +46,16 @@ def create_app(
         async with AsyncExitStack() as stack:
             if platform:
                 # Refuses to start on settings or a schema it cannot run with (app/state.py).
-                services = await stack.enter_async_context(open_services(settings))
+                # Development runs the delivery worker in-process; production runs `python -m app.worker`.
+                factory = (
+                    (lambda s: DeliveryWorker(s, client=ticket_http))
+                    if settings.delivery_worker_in_api
+                    else None
+                )
+                services = await stack.enter_async_context(open_services(settings, worker=factory))
                 app.state.services = services
                 app.state.sdk_keys = SdkKeys(services.mongo)
+                await services.worker.start()
             await app.state.worker.start()
             yield
             await app.state.worker.stop()
@@ -58,6 +67,7 @@ def create_app(
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
     app.state.settings = settings
+    app.state.ticket_http = ticket_http
     app.state.log = logging.getLogger("showbug_api")
     # The built-in dev project and its well-known key exist in development only: in production every
     # key is one an organisation created.
@@ -109,10 +119,13 @@ def create_app(
     async def readyz():
         """Unlike /healthz this asks MongoDB, so a deploy can wait for an API that can really serve."""
         if platform:
+            services = app.state.services
             try:
-                await app.state.services.mongo.ping()
+                await services.mongo.ping()
+                queue = await Queue(services.mongo).stats(services.clock.now())
             except Unavailable:
                 return JSONResponse({"ok": False}, status_code=503)
+            return {"ok": True, "deliveries": queue}
         return {"ok": True}
 
     app.include_router(sdk.router)
@@ -123,4 +136,6 @@ def create_app(
         install_error_handlers(app)
         app.include_router(dashboard.router)
         app.include_router(org_sessions.router)
+        app.include_router(integrations.router)
+        app.include_router(integrations.public)
     return app

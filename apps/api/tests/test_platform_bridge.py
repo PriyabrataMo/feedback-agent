@@ -77,22 +77,23 @@ async def test_a_dashboard_key_runs_the_widget_and_its_org_sees_the_session(
     org = f"/api/v1/orgs/{world.a.org_id}/sessions"
     viewer = await add_member(world.raw, world.a, "viewer")
     listed = await client.get(org, headers=bearer(viewer.token))
-    assert [s["id"] for s in listed.json()["sessions"]] == [session_id]
-    assert listed.json()["sessions"][0]["projectId"] == project_id
-    assert listed.json()["sessions"][0]["prefix"].startswith(f"{world.a.org_id}/{project_id}/")
+    mine = [s for s in listed.json()["sessions"] if s["id"] == session_id]
+    assert len(mine) == 1 and mine[0]["projectId"] == project_id
+    assert mine[0]["prefix"].startswith(f"{world.a.org_id}/{project_id}/")
     detail = await client.get(f"{org}/{session_id}", headers=bearer(viewer.token))
     assert detail.json()["replaySegments"] == 1 and detail.json()["status"] == "ended"
     events = await client.get(f"{org}/{session_id}/events", headers=bearer(viewer.token))
     assert events.json() == [{"type": 4}, {"type": 3}]
     by_project = await client.get(f"{org}?project={project_id}", headers=bearer(viewer.token))
-    assert len(by_project.json()["sessions"]) == 1
+    assert [s["id"] for s in by_project.json()["sessions"]] == [session_id]
     other = await client.get(f"{org}?project={world.a.project2_id}", headers=bearer(viewer.token))
-    assert other.json()["sessions"] == []
+    assert session_id not in [s["id"] for s in other.json()["sessions"]]
 
     # The other organisation: no list entry, no detail, no replay, no media, by any route.
     theirs = f"/api/v1/orgs/{world.b.org_id}/sessions"
     stranger = bearer(world.b.token)
-    assert (await client.get(theirs, headers=stranger)).json()["sessions"] == []
+    theirs_listed = (await client.get(theirs, headers=stranger)).json()["sessions"]
+    assert theirs_listed and all(s["projectId"] != project_id for s in theirs_listed)
     for path in ("", "/events", "/media"):
         assert_error(
             await client.get(f"{theirs}/{session_id}{path}", headers=stranger), 404, "not_found"

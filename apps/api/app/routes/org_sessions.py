@@ -1,9 +1,8 @@
 """
 An organisation's recorded sessions, for its members.
 
-Sessions still live in the data plane's own store, keyed by project. A member sees a session only when
-its project is one of their organisation's, so every route starts from the organisation's project ids
-and a session of any other project is a 404, the same as one that does not exist.
+A dashboard project's sessions live in MongoDB and are read through the org's scoped view, so a session
+of another organisation is a 404, the same as one that does not exist.
 """
 
 import json
@@ -11,11 +10,13 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from ..integrations.manage import retry_session
 from ..sessions import Session
 from ..state import ServicesDep
 from ..storage import storage_for
 from ..tenancy import projects as projects_logic
 from ..tenancy.errors import Invalid, NotFound
+from ..tenancy.recordings import session_of
 from .dashboard import Admin, Viewer, _no_store
 
 router = APIRouter(prefix="/api/v1/orgs/{org_id}/sessions", dependencies=[Depends(_no_store)])
@@ -30,11 +31,11 @@ async def _project_ids(services: ServicesDep, access: Viewer) -> list[str]:
 ProjectIds = Annotated[list[str], Depends(_project_ids)]
 
 
-def _owned(request: Request, session_id: str, project_ids: list[str]) -> Session:
-    session = request.app.state.store.get(session_id)
-    if session is None or session.project_id not in project_ids:
+async def _owned(services: ServicesDep, access: Viewer, session_id: str) -> Session:
+    row = await services.mongo.org(access.scope).coll("sessions").find_one({"_id": session_id})
+    if row is None:
         raise NotFound()
-    return session
+    return session_of(row)
 
 
 async def detail_of(request: Request, session: Session) -> dict:
@@ -121,42 +122,45 @@ def _parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["in
 
 @router.get("")
 async def list_sessions(
-    request: Request, access: Viewer, project_ids: ProjectIds, project: str | None = None
+    services: ServicesDep, access: Viewer, project_ids: ProjectIds, project: str | None = None
 ) -> dict[str, Any]:
     if project is not None:
         if project not in project_ids:
             raise Invalid("invalid_project")
         project_ids = [project]
-    sessions = request.app.state.store.list_for_projects(project_ids, limit=MAX_LISTED)
-    return {"sessions": [session.to_api() for session in sessions]}
+    rows = (
+        await services.mongo.org(access.scope)
+        .coll("sessions")
+        .find({"project_id": {"$in": project_ids}}, limit=MAX_LISTED, sort=[("started_at", -1)])
+    )
+    return {"sessions": [session_of(row).to_api() for row in rows]}
 
 
 @router.get("/{session_id}")
 async def session_detail(
-    session_id: str, request: Request, access: Viewer, project_ids: ProjectIds
+    session_id: str, request: Request, services: ServicesDep, access: Viewer
 ) -> dict[str, Any]:
-    return await detail_of(request, _owned(request, session_id, project_ids))
+    return await detail_of(request, await _owned(services, access, session_id))
 
 
 @router.get("/{session_id}/events")
 async def session_events(
-    session_id: str, request: Request, access: Viewer, project_ids: ProjectIds
+    session_id: str, request: Request, services: ServicesDep, access: Viewer
 ) -> list[dict[str, Any]]:
-    return await events_of(request, _owned(request, session_id, project_ids))
+    return await events_of(request, await _owned(services, access, session_id))
 
 
 @router.get("/{session_id}/media")
 async def session_media(
-    session_id: str, request: Request, access: Viewer, project_ids: ProjectIds
+    session_id: str, request: Request, services: ServicesDep, access: Viewer
 ) -> Response:
-    return await media_of(request, _owned(request, session_id, project_ids))
+    return await media_of(request, await _owned(services, access, session_id))
 
 
 @router.post("/{session_id}/ticket/retry")
-async def retry_ticket(
-    session_id: str, request: Request, access: Admin, project_ids: ProjectIds
-) -> dict[str, Any]:
-    """Queue a failed or skipped ticket again. The saved draft is reused, so nothing is re-summarised."""
-    session = _owned(request, session_id, project_ids)
-    request.app.state.worker.enqueue(session.id)
-    return {"ticketStatus": _owned(request, session_id, project_ids).ticket_status}
+async def retry_ticket(session_id: str, services: ServicesDep, access: Admin) -> dict[str, Any]:
+    """Queue the session's dead deliveries again. The saved draft is reused, so nothing is re-summarised."""
+    session = await _owned(services, access, session_id)
+    await retry_session(services, access, session)
+    services.worker.wake()
+    return {"ticketStatus": (await _owned(services, access, session_id)).ticket_status}

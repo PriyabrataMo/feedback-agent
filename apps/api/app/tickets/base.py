@@ -25,8 +25,10 @@ class TicketError(Exception):
         retryable: bool = False,
         retry_after: float | None = None,
         auth: bool = False,
+        status: int | None = None,
     ):
         super().__init__(message)
+        self.status = status  # the HTTP status the provider answered, when there was one
         self.message = message
         self.auth = auth  # credentials rejected: retrying or looking up can't help
         self.retryable = retryable

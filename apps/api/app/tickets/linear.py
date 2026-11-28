@@ -57,13 +57,18 @@ class LinearSink:
         base_delay: float = 1.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         url: str = LINEAR_URL,
+        bearer: bool | None = None,
+        project_id: str | None = None,
     ):
         self._team_id = team_id
         self._label_ids = label_ids or []
+        self._project_id = project_id
         self._client = client
         self._attempts, self._base_delay, self._sleep, self._url = attempts, base_delay, sleep, url
         # Personal API keys go in the header as-is; OAuth access tokens need "Bearer".
-        self._auth = f"Bearer {api_key}" if api_key.startswith("lin_oauth_") else api_key
+        if bearer is None:
+            bearer = api_key.startswith("lin_oauth_")
+        self._auth = f"Bearer {api_key}" if bearer else api_key
 
     async def create(self, draft: TicketDraft) -> TicketResult:
         issue_id = issue_uuid(draft.idempotency_key)
@@ -99,6 +104,8 @@ class LinearSink:
         }
         if self._label_ids:
             issue_input["labelIds"] = self._label_ids
+        if self._project_id:
+            issue_input["projectId"] = self._project_id
         data = await self._graphql(_CREATE, {"input": issue_input})
         payload = data.get("issueCreate") or {}
         issue = payload.get("issue")
@@ -115,6 +122,10 @@ class LinearSink:
             return None  # GraphQL "entity not found" -> the earlier attempt didn't land
         issue = data.get("issue")
         return _result(issue) if isinstance(issue, dict) else None
+
+    async def query(self, query: str, variables: dict | None = None) -> dict:
+        """Any read with this sink's credentials (the dashboard's team and label pickers)."""
+        return await self._graphql(query, variables or {})
 
     async def _graphql(self, query: str, variables: dict) -> dict:
         try:
@@ -150,17 +161,21 @@ class LinearSink:
 
         if response.status_code in (401, 403):
             raise TicketError(
-                f"Linear rejected the API key (HTTP {response.status_code})", auth=True
+                f"Linear rejected the API key (HTTP {response.status_code})",
+                auth=True,
+                status=response.status_code,
             )
         if rate_limited or is_retryable_status(response.status_code):
             raise TicketError(
                 f"Linear unavailable or rate limited (HTTP {response.status_code})",
                 retryable=True,
                 retry_after=parse_retry_after(response),
+                status=response.status_code,
             )
         if response.status_code >= 400 or errors:
             raise TicketError(
-                f"Linear error (HTTP {response.status_code}): {messages or 'no detail'}"
+                f"Linear error (HTTP {response.status_code}): {messages or 'no detail'}",
+                status=response.status_code,
             )
         data = body.get("data")
         if not isinstance(data, dict):

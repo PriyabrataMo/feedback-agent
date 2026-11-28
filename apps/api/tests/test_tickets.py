@@ -196,15 +196,14 @@ def test_end_triggers_worker_and_creates_linear_issue(tmp_path):
     )
 
 
-def test_a_dashboard_project_uses_the_environments_tracker_and_links_to_its_org(tmp_path):
-    """A project that is not in the registry (every project made in the dashboard) still gets a ticket."""
-    bodies: list[str] = []
+def test_the_environment_tracker_no_longer_serves_dashboard_projects(tmp_path):
+    """Dashboard projects deliver through their own destinations (app/integrations), never LINEAR_*."""
 
-    def handler(req: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(req.content)["variables"]["input"]["description"])
-        return httpx.Response(200, json=LINEAR_OK)
+    def never(req: httpx.Request) -> httpx.Response:
+        raise AssertionError("no network expected")
 
-    app = make_app(tmp_path, handler, sink=None, env={"LINEAR_TEAM_ID": "team-1"})
+    env = {"LINEAR_API_KEY": "lin_api_x", "LINEAR_TEAM_ID": "team-1"}
+    app = make_app(tmp_path, never, sink=None, env=env)
     with TestClient(app) as c:
         store = c.app.state.store
         store.create(
@@ -218,9 +217,8 @@ def test_a_dashboard_project_uses_the_environments_tracker_and_links_to_its_org(
         )
         store.end("ses_x", transcript=[], context=None, usage=None)
         assert store.mark_ticket_pending("ses_x")
-        c.portal.call(c.app.state.worker.process, "ses_x")  # on the app's own event loop
-        assert stored(c, "ses_x")["ticketStatus"] == "created"
-    assert "https://dash.example/dashboard/org_1/sessions/ses_x" in bodies[0]
+        c.portal.call(c.app.state.worker.process, "ses_x")
+        assert stored(c, "ses_x")["ticketStatus"] == "skipped"
 
 
 def test_end_stays_200_when_linear_fails_and_error_hides_secrets(tmp_path):

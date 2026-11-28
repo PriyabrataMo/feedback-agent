@@ -53,6 +53,19 @@ class Settings:
     demo_login_email: str | None = None
     demo_login_password_hash: str | None = field(default=None, repr=False)
 
+    # Integrations (docs/integrations.md). Each provider is offered only when its keys are set.
+    linear_client_id: str | None = None
+    linear_client_secret: str | None = field(default=None, repr=False)
+    github_app_id: str | None = None
+    github_app_slug: str | None = None
+    github_app_private_key: str | None = field(default=None, repr=False)
+    github_app_client_id: str | None = None
+    github_app_client_secret: str | None = field(default=None, repr=False)
+    github_app_webhook_secret: str | None = field(default=None, repr=False)
+    # Concurrent jobs per worker process, and whether the API process runs one (development only).
+    worker_concurrency: int = 8
+    delivery_worker_in_api: bool = True
+
     @property
     def demo_login_enabled(self) -> bool:
         return bool(self.demo_login_email and self.demo_login_password_hash)
@@ -94,7 +107,25 @@ class Settings:
             demo_login_email=(os.environ.get("DEMO_LOGIN_EMAIL") or "").strip() or None,
             demo_login_password_hash=(os.environ.get("DEMO_LOGIN_PASSWORD_HASH") or "").strip()
             or None,
+            linear_client_id=_opt("LINEAR_OAUTH_CLIENT_ID"),
+            linear_client_secret=_opt("LINEAR_OAUTH_CLIENT_SECRET"),
+            github_app_id=_opt("GITHUB_APP_ID"),
+            github_app_slug=_opt("GITHUB_APP_SLUG"),
+            # Secrets Manager values are single-line: a PEM may arrive with literal "\\n".
+            github_app_private_key=(_opt("GITHUB_APP_PRIVATE_KEY") or "").replace("\\n", "\n")
+            or None,
+            github_app_client_id=_opt("GITHUB_APP_CLIENT_ID"),
+            github_app_client_secret=_opt("GITHUB_APP_CLIENT_SECRET"),
+            github_app_webhook_secret=_opt("GITHUB_APP_WEBHOOK_SECRET"),
+            worker_concurrency=max(1, int(os.environ.get("WORKER_CONCURRENCY") or 8)),
+            delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
+            != "off"
+            and not _is_production(environment),
         )
+
+
+def _opt(name: str) -> str | None:
+    return (os.environ.get(name) or "").strip() or None
 
 
 def _is_production(environment: str) -> bool:

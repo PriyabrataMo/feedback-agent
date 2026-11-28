@@ -160,6 +160,22 @@ PURPOSES: Final[dict[str, Purpose]] = {
             sessions={FIND: ANY, FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY},
         ),
         _purpose(
+            "delivery_queue",
+            "Integration worker: claim the next due delivery (or one whose lease expired), release "
+            "leases on shutdown, and report queue depth. The job then runs under the row's own scope.",
+            deliveries={FIND_ONE_AND_UPDATE: ANY, UPDATE_MANY: ANY, COUNT: ANY, FIND_ONE: ANY},
+        ),
+        _purpose(
+            "oauth_callback",
+            "Finish an OAuth or app-install flow: the state names its org and project, and is used once.",
+            oauth_states={FIND_ONE: keyed("_id"), FIND_ONE_AND_UPDATE: keyed("_id")},
+        ),
+        _purpose(
+            "github_app_webhook",
+            "GitHub reports an installation was deleted or suspended: mark the destinations using it.",
+            destinations={UPDATE_MANY: keyed("config.installation_id")},
+        ),
+        _purpose(
             "session_sweeper",
             "Mark sessions that never ended as abandoned once their deadline plus grace has passed.",
             sessions={FIND: ANY, UPDATE_MANY: ANY},

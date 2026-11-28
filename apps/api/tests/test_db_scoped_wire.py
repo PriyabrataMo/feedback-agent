@@ -417,6 +417,9 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
     assert sorted(deleted) == sorted(
         [
             "usage_counters",
+            "deliveries",
+            "oauth_states",
+            "destinations",
             "sessions",
             "project_keys",
             "invites",
@@ -427,5 +430,12 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
         ]
     )  # each collection once, nothing else
     assert deleted[-1] == "orgs"
-    children_of_projects = ("usage_counters", "sessions", "project_keys", "audit_events")
+    children_of_projects = (
+        "usage_counters",
+        "deliveries",
+        "destinations",
+        "sessions",
+        "project_keys",
+        "audit_events",
+    )
     assert deleted.index("projects") > max(deleted.index(name) for name in children_of_projects)

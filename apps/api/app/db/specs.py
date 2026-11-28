@@ -103,6 +103,30 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             secret_fields=("session_token_hash",),
         ),
         _spec(
+            "destinations",
+            Kind.PROJECT,
+            immutable=("kind", "created_at"),
+            secret_fields=("secret_enc", "refresh_enc", "previous_secret_enc"),
+        ),
+        _spec(
+            "deliveries",
+            Kind.PROJECT,
+            immutable=(
+                "session_id",
+                "destination_id",
+                "kind",
+                "event",
+                "event_id",
+                "key",
+                "created_at",
+            ),
+        ),
+        _spec(
+            "oauth_states",
+            Kind.PROJECT,
+            immutable=("user_id", "provider", "expires_at"),
+        ),
+        _spec(
             "usage_counters",
             Kind.PROJECT,
             immutable=("kind", "bucket", "subject", "expires_at"),

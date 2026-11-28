@@ -26,7 +26,7 @@ secret_env() {  # secret id, names the secret may not set
 }
 default() { grep -q "^$2=" "$1" || echo "$2=$3" >> "$1"; }   # file, name, value used when the secret has none
 
-secret_env "showbug/$ENV/api" "APP_ENV MONGODB_DB STORAGE_BACKEND S3_BUCKET S3_REGION S3_KEY_PREFIX DATA_DIR" > "$ETC/api.env"
+secret_env "showbug/$ENV/api" "APP_ENV MONGODB_DB STORAGE_BACKEND S3_BUCKET S3_REGION S3_KEY_PREFIX DATA_DIR DELIVERY_WORKER" > "$ETC/api.env"
 cat >> "$ETC/api.env" <<VARS
 APP_ENV=$APP_ENV
 MONGODB_DB=$DB
@@ -37,6 +37,7 @@ S3_KEY_PREFIX=showbug/$ENV
 AWS_DEFAULT_REGION=$REGION
 DATA_DIR=/data
 FORWARDED_ALLOW_IPS=*
+DELIVERY_WORKER=off
 VARS
 default "$ETC/api.env" DASHBOARD_BASE_URL "https://$WEB_HOST"
 
@@ -73,6 +74,14 @@ docker rm -f "api-$ENV" >/dev/null 2>&1 || true
 docker run -d --name "api-$ENV" --restart always --network "$NET" --memory 400m --env-file "$ETC/api.env" \
   -v "/var/lib/showbug/$ENV/data:/data" "showbug-api:$ENV" >/dev/null
 
+# --- delivery worker: same image and env file; sends tickets and webhooks (docs/integrations.md) ------
+# It touches its heartbeat file on every claim loop; stale for 3 minutes means stuck. SIGTERM drains it.
+WORKER_ALIVE='import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime("/tmp/showbug-worker.alive") < 180 else 1)'
+docker rm -f "worker-$ENV" >/dev/null 2>&1 || true
+docker run -d --name "worker-$ENV" --restart always --network "$NET" --memory 300m --env-file "$ETC/api.env" \
+  --stop-timeout 30 --health-cmd "python -c '$WORKER_ALIVE'" --health-interval 30s --health-retries 3 \
+  -v "/var/lib/showbug/$ENV/data:/data" "showbug-api:$ENV" python -m app.worker >/dev/null
+
 # --- web: the image scripts/deploy-api-aws.sh built for this environment -----------------------------
 if [ "$WEB" = web ]; then
   aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$ENV/web.tar.gz" - | gunzip | docker load -q >/dev/null
@@ -105,6 +114,7 @@ healthy() {  # container, command that exits 0 when it answers
   return 1
 }
 healthy "api-$ENV" python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3).status == 200 else 1)'
+healthy "worker-$ENV" python -c "$WORKER_ALIVE"
 [ "$WEB" != web ] || healthy "web-$ENV" node -e 'fetch("http://127.0.0.1:3000/login").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'
 docker image prune -f >/dev/null
 echo "api: https://$API_HOST  web: https://$WEB_HOST"

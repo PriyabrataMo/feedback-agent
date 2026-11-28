@@ -470,13 +470,27 @@ type OrgCollection = Literal[
     "project_keys",
     "sessions",
     "usage_counters",
+    "destinations",
+    "deliveries",
+    "oauth_states",
 ]
-type ProjectCollection = Literal["project_keys", "sessions", "usage_counters", "audit_events"]
+type ProjectCollection = Literal[
+    "project_keys",
+    "sessions",
+    "usage_counters",
+    "audit_events",
+    "destinations",
+    "deliveries",
+    "oauth_states",
+]
 type IdentityName = Literal["users", "auth_tokens"]
 
 _ORG_ORDER: Final = (
     # Children first, so a purge interrupted half way never leaves rows pointing at a missing parent.
     "usage_counters",
+    "deliveries",
+    "oauth_states",
+    "destinations",
     "sessions",
     "project_keys",
     "invites",

@@ -13,7 +13,7 @@ import logging
 
 import httpx
 
-from ..projects import ProjectRegistry, sink_from_env
+from ..projects import ProjectRegistry
 from ..sessions import SessionStore
 from ..tickets import SinkRuntime, TicketDraft, TicketError, build_sink
 from ..tickets.sanitize import clean_line
@@ -105,9 +105,9 @@ class TicketWorker:
 
         try:
             project = self._projects.by_id(session.project_id)
-            # Dashboard projects are not in the registry and have no sink of their own yet: they all
-            # use the one tracker the environment names (LINEAR_* or TICKET_WEBHOOK_*).
-            sink_config = project.ticket_sink if project else sink_from_env(self._settings.env)
+            # Only the built-in dev project lives here; dashboard projects deliver through their
+            # destinations (app/integrations).
+            sink_config = project.ticket_sink if project else None
             if sink_config is None:
                 store.set_ticket(session_id, ticket_status="skipped")
                 return
