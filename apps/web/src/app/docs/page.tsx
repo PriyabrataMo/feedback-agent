@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import { Brand } from "@/components/app/brand";
 import { CodeBlock } from "@/components/app/copy";
 import { LinkButton } from "@/components/app/link-button";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
-import { publicApiUrl } from "@/lib/server/data";
-import { SITE_URL } from "@/lib/site";
+import { publicApiUrl, publicOrigin } from "@/lib/server/data";
 import { snippets } from "@/lib/snippets";
 
 export const metadata: Metadata = {
@@ -42,11 +43,19 @@ const C = ({ children }: { children: React.ReactNode }) => (
 );
 
 export default function DocsPage() {
-  const code = snippets(
-    `${SITE_URL}/sdk/loader.js`,
-    publicApiUrl(),
-    "pk_live_your_key",
+  return (
+    <Suspense>
+      <Docs />
+    </Suspense>
   );
+}
+
+// Rendered per request: the loader and API origins differ per environment and are only known at run time.
+async function Docs() {
+  await connection();
+  const origin = await publicOrigin();
+  const apiUrl = publicApiUrl();
+  const code = snippets(`${origin}/sdk/loader.js`, apiUrl, "pk_live_your_key");
 
   return (
     <div className="sb-app min-h-screen bg-background text-foreground">
@@ -223,8 +232,8 @@ export default function DocsPage() {
               without one need no change.
             </p>
             <CodeBlock
-              code={`script-src   ${SITE_URL}
-connect-src  ${publicApiUrl()} https://api.openai.com
+              code={`script-src   ${origin}
+connect-src  ${apiUrl} https://api.openai.com
 style-src    'unsafe-inline'`}
             />
             <ul className="list-disc space-y-2 pl-5">

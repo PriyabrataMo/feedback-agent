@@ -9,7 +9,7 @@ owner: the last one cannot be demoted or removed.
 Every change here writes an audit event in the same transaction.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from ..db import DuplicateKey, Tx
@@ -156,7 +156,12 @@ async def list_members(services: Services, access: OrgAccess) -> list[dict[str, 
     return members
 
 
-async def _owners(tx: Tx, scope: OrgScope) -> int:
+async def _owners(tx: Tx, scope: OrgScope, now: datetime) -> int:
+    """
+    How many owners the org has. Also writes the org row, so two transactions that each take a
+    different owner away conflict, and the second one is re-run and sees the first.
+    """
+    await tx.org(scope).coll("orgs").update_one({}, {"$set": {"updated_at": now}})
     return await tx.org(scope).coll("memberships").count({"role": "owner"})
 
 
@@ -185,7 +190,7 @@ async def change_role(
         _may_manage(actor, access, target["role"], new_role)
         if target["role"] == new_role:
             return
-        if target["role"] == "owner" and await _owners(tx, access.scope) <= 1:
+        if target["role"] == "owner" and await _owners(tx, access.scope, now) <= 1:
             raise Conflict("last_owner")
         await members.update_one(
             {"user_id": user_id}, {"$set": {"role": new_role, "updated_at": now}}
@@ -220,7 +225,7 @@ async def remove_member(
             raise NotFound()
         if not leaving:
             _may_manage(actor, access, target["role"], None)
-        if target["role"] == "owner" and await _owners(tx, access.scope) <= 1:
+        if target["role"] == "owner" and await _owners(tx, access.scope, now) <= 1:
             raise Conflict("last_owner")
         await members.delete_one({"user_id": user_id})
         await audit.record(

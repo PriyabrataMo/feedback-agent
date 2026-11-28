@@ -45,8 +45,8 @@ export function Showbug({ user }: { user?: ShowbugUser }) {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
-    const identify = () => (window as any).Showbug?.identify(user);
+    // Runs without a user too, so a sign-out clears the one the widget remembers.
+    const identify = () => (window as any).Showbug?.identify(user ?? {});
     identify();
     const script = document.querySelector("script[data-showbug]");
     script?.addEventListener("load", identify);

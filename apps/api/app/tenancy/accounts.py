@@ -159,31 +159,33 @@ async def sign_in_dev(
 
 
 _DEMO_WINDOW: Final = 60.0
-_DEMO_ATTEMPTS: Final = 5
-_demo_attempts: list[float] = []
+_DEMO_ATTEMPTS: Final = 5  # failures per client address
+_DEMO_CEILING: Final = 60  # failures from everyone: a backstop, not the limit
+_demo_failures: list[tuple[float, str]] = []
 
 
 async def sign_in_demo(
-    services: Services, email: object, password: object
+    services: Services, email: object, password: object, client: str = ""
 ) -> tuple[str, dict[str, Any]]:
     """The one demo account: on only when DEMO_LOGIN_EMAIL and DEMO_LOGIN_PASSWORD_HASH are both set."""
     settings = services.settings
     if not settings.demo_login_enabled:
         raise NotFound()
-    # One account and every call comes through the web server, so the limit is global, not per address.
+    # Only failures count, per client address, so a stranger cannot lock the real user out.
     now = time.monotonic()
-    _demo_attempts[:] = [t for t in _demo_attempts if now - t < _DEMO_WINDOW]
-    if len(_demo_attempts) >= _DEMO_ATTEMPTS:
+    _demo_failures[:] = [f for f in _demo_failures if now - f[0] < _DEMO_WINDOW]
+    mine = sum(1 for f in _demo_failures if f[1] == client)
+    if mine >= _DEMO_ATTEMPTS or len(_demo_failures) >= _DEMO_CEILING:
         raise RateLimited("rate_limited", retry_after=int(_DEMO_WINDOW))
-    _demo_attempts.append(now)
     demo_email = cast(str, settings.demo_login_email)
     given = email_key(email.strip()) if isinstance(email, str) else ""
-    email_ok = hmac.compare_digest(given.encode(), email_key(demo_email).encode())
+    email_ok = hmac.compare_digest(given.encode("utf-8", "replace"), email_key(demo_email).encode())
     # The hash is always checked, so timing does not tell a wrong address from a wrong password.
     password_ok = await services.hasher.verify(
         password if isinstance(password, str) else "", settings.demo_login_password_hash
     )
     if not (email_ok and password_ok):
+        _demo_failures.append((now, client))
         raise Unauthenticated("invalid_credentials")
     user = await _find_or_create(services, None, check_email(demo_email), "Demo")
     if user.get("status") != "active":

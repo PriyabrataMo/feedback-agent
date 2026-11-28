@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const pilotRoles = [
+const pilotRoles = [
   "founder",
   "support",
   "engineering",
@@ -24,7 +24,7 @@ const dimensionsSchema = z
   })
   .nullable();
 
-export const clientTelemetrySchema = z.object({
+const clientTelemetrySchema = z.object({
   referrer: z.string().max(300).nullable(),
   landingPath: z.string().max(200).nullable(),
   utm: z
@@ -101,7 +101,5 @@ export const waitlistDocumentSchema = z.object({
   submitCount: z.number().int().nonnegative(),
 });
 
-export type ClientTelemetry = z.infer<typeof clientTelemetrySchema>;
 export type RequestInfo = z.infer<typeof requestInfoSchema>;
-export type WaitlistInput = z.infer<typeof waitlistInputSchema>;
 export type WaitlistDocument = z.infer<typeof waitlistDocumentSchema>;

@@ -7,12 +7,13 @@ from fastapi.responses import JSONResponse
 
 from .api_errors import install_error_handlers
 from .config import Settings
+from .db import Unavailable
 from .http import ApiError, cors_headers
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import admin, dashboard, org_sessions, sdk, storage
+from .routes import dashboard, org_sessions, sdk, storage
 from .sessions import SessionStore
 from .state import open_services
 from .storage import LocalStorage
@@ -107,9 +108,18 @@ def create_app(
     async def healthz():
         return {"ok": True, "realtime": app.state.realtime.__class__.__name__}
 
+    @app.get("/readyz")
+    async def readyz():
+        """Unlike /healthz this asks MongoDB, so a deploy can wait for an API that can really serve."""
+        if platform:
+            try:
+                await app.state.services.mongo.ping()
+            except Unavailable:
+                return JSONResponse({"ok": False}, status_code=503)
+        return {"ok": True}
+
     app.include_router(sdk.router)
     app.include_router(storage.router)
-    app.include_router(admin.router)
     if platform:
         # The control plane answers failures in one shape (app/api_errors.py). Installed only here so
         # the data plane without a database keeps the responses its SDK was built against.

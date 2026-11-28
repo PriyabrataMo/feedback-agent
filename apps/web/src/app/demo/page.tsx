@@ -1,4 +1,7 @@
 import Script from "next/script";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { publicApiUrl } from "@/lib/server/data";
 import { DemoActions } from "./demo-actions";
 
 export const metadata = {
@@ -32,12 +35,22 @@ export default function DemoPage() {
           defaultValue="secret customer note"
         />
       </label>
-      <Script
-        src="/sdk/loader.js"
-        data-key="pk_dev_demo"
-        data-api={process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}
-        strategy="afterInteractive"
-      />
+      <Suspense>
+        <Widget />
+      </Suspense>
     </main>
+  );
+}
+
+/** The key is a per-environment setting (DEMO_PUBLIC_KEY); src/proxy.ts answers 404 when production has none. */
+async function Widget() {
+  await connection();
+  return (
+    <Script
+      src="/sdk/loader.js"
+      data-key={process.env.DEMO_PUBLIC_KEY || "pk_dev_demo"}
+      data-api={publicApiUrl()}
+      strategy="afterInteractive"
+    />
   );
 }

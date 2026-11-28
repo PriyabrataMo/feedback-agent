@@ -23,9 +23,15 @@ def _transcript_excerpt(facts: Facts) -> tuple[str, int]:
 
 
 def build_draft(
-    *, project_id: str, session_id: str, facts: Facts, summary: Summary, settings: TicketSettings
+    *,
+    project_id: str,
+    session_id: str,
+    facts: Facts,
+    summary: Summary,
+    settings: TicketSettings,
+    org_id: str | None = None,
 ) -> TicketDraft:
-    recording_url = settings.recording_url(session_id)
+    recording_url = settings.recording_url(session_id, org_id)
     out: list[str] = []
 
     out += ["## Summary", defang_markdown(summary.summary, 1200), ""]

@@ -4,7 +4,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import type { Me, OrgSummary } from "@/lib/platform";
-import { load } from "./session";
+import { envUrl, load } from "./session";
 
 /** The signed-in user and their organisations, fetched once per request however many components ask. */
 export const getMe = cache(() => load<Me>("/me"));
@@ -33,7 +33,4 @@ export async function publicOrigin(): Promise<string> {
 
 /** The API origin the SDK talks to from a customer's page (must be reachable from browsers). */
 export const publicApiUrl = () =>
-  (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(
-    /\/+$/,
-    "",
-  );
+  envUrl("PUBLIC_API_URL", "NEXT_PUBLIC_API_URL");

@@ -11,11 +11,21 @@ export const SESSION_COOKIE = "sb_session";
 /** Matches the API's session lifetime; the API is the authority and may end a session sooner. */
 const SESSION_SECONDS = 60 * 60 * 24 * 7;
 
-export const API_BASE = `${(
-  process.env.SHOWBUG_API_URL ??
-  process.env.NEXT_PUBLIC_API_URL ??
-  "http://localhost:8000"
-).replace(/\/+$/, "")}/api/v1`;
+/** A runtime setting: read per call, so one build serves every environment. Never falls back to localhost in production. */
+export function envUrl(...names: string[]): string {
+  for (const name of names) {
+    const value = process.env[name]?.replace(/\/+$/, "");
+    if (value) return value;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`${names[0]} is not set`);
+  }
+  return "http://localhost:8000";
+}
+
+/** Where this server reaches the API. */
+export const apiBase = () =>
+  `${envUrl("SHOWBUG_API_URL", "PUBLIC_API_URL", "NEXT_PUBLIC_API_URL")}/api/v1`;
 
 export class PlatformError extends Error {
   constructor(
@@ -30,15 +40,18 @@ export async function readToken(): Promise<string | null> {
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
-/** Only callable from a Server Action or Route Handler. */
-export async function writeToken(token: string): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, token, {
+export const sessionCookieOptions = () =>
+  ({
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: SESSION_SECONDS,
-  });
+  }) as const;
+
+/** Only callable from a Server Action or Route Handler. */
+export async function writeToken(token: string): Promise<void> {
+  (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions());
 }
 
 /** Only callable from a Server Action or Route Handler. */
@@ -55,7 +68,7 @@ export async function call<T>(path: string, init: Call = {}): Promise<T> {
   if (init.body !== undefined) headers["content-type"] = "application/json";
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${apiBase()}${path}`, {
       method: init.method ?? "GET",
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -102,4 +115,6 @@ export async function load<T>(path: string): Promise<T> {
   }
 }
 
-export const seg = encodeURIComponent;
+/** One path segment. "." and ".." would be resolved away by fetch and re-target the call, so they become a 404. */
+export const seg = (value: string) =>
+  /^\.{1,2}$/.test(value) ? "_" : encodeURIComponent(String(value));

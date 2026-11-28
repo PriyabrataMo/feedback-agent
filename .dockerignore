@@ -1,0 +1,14 @@
+# For infra/aws/server/web.Dockerfile (context: repo root). Nothing local or secret enters an image.
+**/node_modules
+**/.next
+**/.env*
+**/.venv
+**/.data
+**/__pycache__
+.git
+.audit
+.vercel
+backups
+docs
+apps/api
+apps/web/public/sdk

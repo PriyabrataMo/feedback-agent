@@ -19,6 +19,16 @@ const FRAME_CHANGE_THRESHOLD = 0.04;
 const FRAME_WIDTH = 768;
 /** How long the agent's greeting may wait for the first screen frame. */
 const FIRST_FRAME_WAIT_MS = 2500;
+const REQUEST_TIMEOUT_MS = 30_000;
+/** How long the final uploads may hold up /end. */
+const DRAIN_MS = 30_000;
+/** The API refuses an /events body over 1,000,000 bytes. */
+const MAX_EVENTS_BYTES = 900_000;
+/** Browsers refuse a keepalive body over about 64 KiB. */
+const MAX_UNLOAD_BYTES = 60_000;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 const CONNECTORS: Record<ClientSessionInfo["provider"], RealtimeConnector> = {
   openai: connectOpenAI,
@@ -41,18 +51,26 @@ function addNumbers(
 
 export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const { apiBase, publicKey, screen, mic, onStatus } = opts;
-  const startedAt = Date.now();
 
-  const api = async <T>(path: string, body: unknown): Promise<T> => {
+  /** `body` is JSON text or a value to serialize. Errors carry the HTTP `status` for the loader's message. */
+  const api = async <T>(
+    path: string,
+    body: unknown,
+    init: RequestInit = { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+  ): Promise<T> => {
     const res = await fetch(`${apiBase}/api/v1${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Public-Key": publicKey,
       },
-      body: JSON.stringify(body),
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      ...init,
     });
-    if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
+    if (!res.ok)
+      throw Object.assign(new Error(`${path} failed: ${res.status}`), {
+        status: res.status,
+      });
     return res.json() as Promise<T>;
   };
 
@@ -103,16 +121,18 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           },
         );
         const target = url.startsWith("/") ? apiBase + url : url;
+        opts.markOwn?.(target);
         const res = await fetch(target, {
           method: "PUT",
           body: blob,
           headers: { "Content-Type": uploadType },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (res.ok) return;
       } catch {
         /* retry */
       }
-      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      await sleep(500 * 2 ** attempt);
     }
     uploadFailures++;
   };
@@ -121,6 +141,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     const seq = chunkSeq++;
     uploadChain = uploadChain.then(() => uploadChunk(seq, e.data));
   };
+  // Transcript times count from here, the same moment the video and the replay start.
+  const startedAt = Date.now();
   recorder.start(CHUNK_MS);
 
   // ---- rrweb replay events, flushed in batches ---------------------------------------------------
@@ -158,15 +180,31 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       /* rrweb already stopped */
     }
   });
+  // Sent in batches under the API's body cap: one oversized batch would lose the full snapshot, and the replay with it.
   const flushEvents = async () => {
-    if (pendingEvents.length === 0) return;
     const events = pendingEvents;
     pendingEvents = [];
-    try {
-      await api(`/sessions/${sessionId}/events`, { seq: eventSeq++, events });
-    } catch {
-      /* replay is best-effort; the recording is the source of truth */
+    let batch: string[] = [];
+    let size = 0;
+    const send = async () => {
+      if (batch.length === 0) return;
+      const body = `{"seq":${eventSeq++},"events":[${batch.join(",")}]}`;
+      batch = [];
+      size = 0;
+      try {
+        await api(`/sessions/${sessionId}/events`, body);
+      } catch {
+        /* replay is best-effort; the recording is the source of truth */
+      }
+    };
+    for (const event of events) {
+      const json = JSON.stringify(event);
+      const length = bytes(json) + 1;
+      if (size + length > MAX_EVENTS_BYTES) await send();
+      batch.push(json);
+      size += length;
     }
+    await send();
   };
   const eventTimer = setInterval(flushEvents, EVENT_FLUSH_MS);
 
@@ -232,6 +270,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
 
   let agent: RealtimeClient | null = null;
   try {
+    opts.markOwn?.(created.realtime.connectUrl);
     agent = await CONNECTORS[created.realtime.provider](
       created.realtime,
       mic,
@@ -244,7 +283,6 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
         onEndRequested: () => void end("agent"),
         onRemoteStream: (stream) =>
           audioCtx.createMediaStreamSource(stream).connect(mixDest),
-        onError: (err) => onStatus("error", err.message),
         onUsage: (u) => {
           addNumbers(usage, u);
           usage.responses = (usage.responses as number) + 1;
@@ -252,9 +290,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       },
       firstFrame,
     );
-  } catch (err) {
-    // Without the agent the recording is still useful; surface the error and keep going.
-    onStatus("error", err instanceof Error ? err.message : String(err));
+  } catch {
+    // Without the agent the recording is still useful: keep going.
   }
 
   const frameTimer = setInterval(() => {
@@ -272,11 +309,27 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     .getVideoTracks()[0]
     ?.addEventListener("ended", () => void end("share-stopped"));
 
-  function end(reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
+  const endPath = `/sessions/${sessionId}/end`;
+  const endBody = () => ({ transcript, context: opts.getContext(), usage });
+
+  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
+  const onPageHide = () => {
+    if (endPromise) return;
+    const body = endBody();
+    let json = JSON.stringify(body);
+    if (bytes(json) > MAX_UNLOAD_BYTES) {
+      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
+      json = JSON.stringify({ ...body, context });
+    }
+    void api(endPath, json, { keepalive: true }).catch(() => {});
+  };
+  addEventListener("pagehide", onPageHide);
+
+  function end(_reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
     if (endPromise) return endPromise;
-    console.debug(`[showbug] ending session ${sessionId}: ${reason} after ${Date.now() - startedAt}ms`);
     endPromise = (async () => {
       onStatus("uploading");
+      removeEventListener("pagehide", onPageHide);
       clearTimeout(capTimer);
       clearInterval(frameTimer);
       clearInterval(eventTimer);
@@ -297,22 +350,23 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       void audioCtx.close();
       video.srcObject = null;
 
-      await flushEvents();
-      await uploadChain;
-      try {
-        await api(`/sessions/${sessionId}/end`, {
-          transcript,
-          context: opts.getContext(),
-          usage,
-        });
-        onStatus(
-          "done",
-          uploadFailures
-            ? `${uploadFailures} chunk(s) failed to upload`
-            : undefined,
-        );
-      } catch (err) {
-        onStatus("error", err instanceof Error ? err.message : String(err));
+      await Promise.race([flushEvents().then(() => uploadChain), sleep(DRAIN_MS)]);
+      // /end is safe to repeat, so a dropped connection gets a few more tries.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api(endPath, endBody());
+          onStatus(
+            "done",
+            uploadFailures
+              ? "Part of the recording could not be uploaded."
+              : undefined,
+          );
+          return;
+        } catch {
+          if (attempt === 2)
+            return onStatus("error", "We couldn't send your report.");
+          await sleep(1000 * 2 ** attempt);
+        }
       }
     })();
     return endPromise;

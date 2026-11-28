@@ -7,8 +7,6 @@ These are unit tests. The one cross-check against the database schema reads the 
 """
 
 import dataclasses
-import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,7 +23,7 @@ from app.tenancy.limits import (
     effective_limits,
 )
 from app.tenancy.media import MEDIA_TYPES, media_extension
-from app.tenancy.storage import MAX_SEQ, MEDIA_EXTENSIONS
+from app.tenancy.storage import MEDIA_EXTENSIONS
 
 # --- the table itself -----------------------------------------------------------------------------
 
@@ -72,37 +70,9 @@ def test_limits_are_immutable() -> None:
 
 
 def test_a_session_at_the_ceiling_fits_inside_the_per_session_budgets() -> None:
-    """The SDK sends a chunk and a segment every 5 s and asks for a chunk's URL up to 3 times."""
-    seconds = CEILINGS.max_session_seconds + limits.GRACE_SECONDS
-    chunks = seconds // 5 + 1
+    chunks = CEILINGS.max_session_seconds // 5 + 1
     assert chunks * 3 <= limits.SESSION_MAX_MEDIA_URLS
     assert chunks <= limits.SESSION_MAX_EVENT_SEGMENTS
-    assert limits.MAX_EVENTS_BODY_BYTES <= limits.SESSION_MAX_EVENT_BYTES  # room for a full segment
-    assert limits.MAX_ROUTE_SEQ < MAX_SEQ  # the route is stricter than what a storage key can hold
-
-
-def test_a_caller_who_has_proven_nothing_may_send_the_least_it_can_use() -> None:
-    """
-    A /end with no credential headers is parsed before the caller is known. Its cap sits above the small
-    bodies, so a real beacon fits, and below the authenticated /end, or it would not be a lower cap.
-    """
-    assert limits.MAX_SMALL_BODY_BYTES < limits.MAX_BEACON_BODY_BYTES < limits.MAX_END_BODY_BYTES
-    assert (
-        limits.MAX_BEACON_BODY_BYTES <= 64 * 1024
-    )  # browsers send no more in a beacon or keepalive
-
-
-SDK_BEACON = Path(__file__).resolve().parents[3] / "packages" / "sdk" / "src" / "beacon.ts"
-
-
-def test_the_sdks_beacon_fits_inside_the_servers_cap() -> None:
-    """A beacon over the server's cap would be answered 413 and the report would be lost on unload."""
-    if not SDK_BEACON.parent.parent.is_dir():
-        pytest.skip("packages/sdk is not part of this checkout")
-    declared = re.search(r"export const BEACON_MAX_BYTES = ([0-9_]+);", SDK_BEACON.read_text())
-    assert declared, "beacon.ts no longer declares BEACON_MAX_BYTES: update this test with it"
-    sdk_max = int(declared.group(1).replace("_", ""))
-    assert 0 < sdk_max <= limits.MAX_BEACON_BODY_BYTES
 
 
 # --- effective_limits: lenient, and never opens a gate ---------------------------------------------

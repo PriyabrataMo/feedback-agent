@@ -20,7 +20,7 @@ What is read:
         --no-dotenv     do not read apps/api/.env or apps/web/.env.local, only the environment
         --env-file F    read F instead of apps/api/.env (the real environment still wins, as with
                         python-dotenv). Put APP_ENV=production in it for a production check: the
-                        Docker image and fly.toml set it, a bare secrets file does not.
+                        Docker image sets it, a bare secrets file does not.
   Web   a file, never the process environment (the web app and the API share variable names with
         different meanings). apps/web/.env.local by default; --web-env-file F to choose one, for
         example one written by `vercel env pull`.
@@ -224,7 +224,7 @@ def check_api(report: Report, prod: bool, settings: object | None, env: Env) -> 
     if prod and not prod_like:
         found.fail(
             "is development or test (or unset, which means development). The image and "
-            "fly.toml set APP_ENV=production: put it in the file you are checking"
+            "the deploy set APP_ENV: put it in the file you are checking"
         )
     elif not prod and prod_like:
         found.warn(

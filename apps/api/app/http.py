@@ -63,6 +63,7 @@ async def authenticate_sdk(request: Request) -> Authed:
         allowed_origins=found.allowed_origins,
         max_session_seconds=found.max_session_seconds,
         max_sessions_per_hour=found.max_sessions_per_hour,
+        max_sessions_per_month=found.max_sessions_per_month,
         org_id=found.org_id,
     )
     return Authed(project, origin)

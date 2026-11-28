@@ -24,7 +24,7 @@ async function Sidebar({
         </p>
       )}
       <NavLinks orgId={org.id} />
-      <div className="mt-auto hidden md:block">
+      <div className="md:mt-auto">
         <UserMenu user={me.user} />
       </div>
     </>

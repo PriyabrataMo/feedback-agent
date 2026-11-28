@@ -23,6 +23,13 @@ const SECRET_TEXT = [
   /\b(authorization|password|passwd|secret|token|api[-_]?key)\s*[:=]\s*["']?[^\s,"';}]+/gi,
 ] as const;
 
+const redact = (text: string): string =>
+  SECRET_TEXT.reduce(
+    (value, pattern) => value.replace(pattern, "[REDACTED]"),
+    // Cut first: the patterns backtrack, and this runs on the host page's main thread for every console call.
+    text.slice(0, MAX_LOG_LENGTH * 4),
+  );
+
 /** Console arguments are hostile and often contain credentials. Serialize shallowly, redact, and bound them. */
 const formatConsole = (args: unknown[]): string => {
   const seen = new WeakSet<object>();
@@ -62,10 +69,7 @@ const formatConsole = (args: unknown[]): string => {
       }
     })
     .join(" ");
-  return SECRET_TEXT.reduce(
-    (value, pattern) => value.replace(pattern, "[REDACTED]"),
-    text,
-  ).slice(0, MAX_LOG_LENGTH);
+  return redact(text).slice(0, MAX_LOG_LENGTH);
 };
 
 type DiagnosticListener = (event: DiagnosticEvent) => void;
@@ -263,7 +267,10 @@ export function installContextCollector(
         ctx.clicks,
         {
           selector: describe(el),
-          text: (el.textContent ?? "").trim().slice(0, 60),
+          // Only small targets: a container's text is the whole page, and costly to build on every click.
+          text: el.closest("button,a,label,summary,[role=button]")
+            ? redact((el.textContent ?? "").trim().slice(0, 60))
+            : "",
           url: maskUrl(location.href),
           at: Date.now(),
         },

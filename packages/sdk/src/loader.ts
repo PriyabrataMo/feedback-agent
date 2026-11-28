@@ -16,14 +16,30 @@ const script = document.currentScript as HTMLScriptElement | null;
 const publicKey = script?.dataset.key;
 const scriptUrl = script?.src ? new URL(script.src) : null;
 
+// Capabilities, not browser brands: without all of these a report cannot be recorded, so no button is shown.
+const supported =
+  isSecureContext &&
+  !!navigator.mediaDevices?.getDisplayMedia &&
+  !!navigator.mediaDevices?.getUserMedia &&
+  "MediaRecorder" in window &&
+  "RTCPeerConnection" in window;
+
 if (!publicKey || !scriptUrl) {
   console.warn("[showbug] missing data-key on the script tag");
+} else if (!supported) {
+  (window as any).Showbug = { identify() {} };
+  console.info(
+    "[showbug] The report button is hidden: recording needs HTTPS (or localhost) and a desktop browser with screen capture.",
+  );
 } else {
   // The API lives on its own origin (FastAPI); data-api overrides the default of the script's own origin.
   const apiBase = script?.dataset.api?.replace(/\/$/, "") || scriptUrl.origin;
   const sessionModuleUrl = new URL("session.js", scriptUrl).href;
-  const getContext = installContextCollector((url) =>
-    url.startsWith(apiBase + "/api/v1"),
+  // The SDK's own traffic (API calls, chunk uploads, the agent handshake) stays out of the customer's diagnostics.
+  const ownUrls = new Set<string>();
+  const getContext = installContextCollector(
+    (url) =>
+      url.startsWith(apiBase + "/api/v1") || ownUrls.has(url.split("?")[0]),
   );
 
   let user: EndUser | null = null;
@@ -55,18 +71,21 @@ if (!publicKey || !scriptUrl) {
       .log p { margin: 4px 0; }
       .log .agent { color: #0a5; }
       .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#e22; margin-right:6px; animation: pulse 1.2s infinite; }
+      .error { font-size: 12px; color: #b00; margin: 0 0 10px; }
       @keyframes pulse { 50% { opacity: .3; } }
+      @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
       [hidden] { display: none !important; }
     </style>
     <button class="fab" part="fab">Report a problem</button>
-    <div class="panel" hidden>
+    <div class="panel" role="dialog" aria-label="Report a problem" hidden>
       <div class="intro">
         <h4>Tell us what went wrong</h4>
         <p class="consent">You'll be asked to share this tab and your microphone. A voice assistant (powered by an AI provider) will ask a few questions. Your screen video, audio, a replay of the page, and recent console/network diagnostics are recorded so the team can fix the problem. Network bodies, headers, and URL query values are not recorded. Fields marked private are hidden from the replay only, not from the video.</p>
+        <p class="error" role="alert"></p>
         <div class="row"><button class="primary start">Start</button><button class="ghost cancel">Cancel</button></div>
       </div>
       <div class="live" hidden>
-        <div class="status"></div>
+        <div class="status" aria-live="polite"></div>
         <div class="log"></div>
         <div class="row"><button class="primary done">Done</button></div>
       </div>
@@ -81,6 +100,8 @@ if (!publicKey || !scriptUrl) {
   const statusEl = $<HTMLDivElement>(".status");
   const log = $<HTMLDivElement>(".log");
   const doneBtn = $<HTMLButtonElement>(".done");
+  const startBtn = $<HTMLButtonElement>(".start");
+  const errorEl = $<HTMLParagraphElement>(".error");
 
   const reset = () => {
     panel.hidden = true;
@@ -88,7 +109,16 @@ if (!publicKey || !scriptUrl) {
     intro.hidden = false;
     live.hidden = true;
     log.textContent = "";
+    errorEl.textContent = "";
     doneBtn.disabled = false;
+    startBtn.disabled = false;
+  };
+  /** Back to the intro with a reason, instead of the panel closing without a word. */
+  const refuse = (message: string) => {
+    reset();
+    fab.hidden = true;
+    panel.hidden = false;
+    errorEl.textContent = message;
   };
 
   const LABELS: Record<SessionStatus, string> = {
@@ -111,10 +141,19 @@ if (!publicKey || !scriptUrl) {
   fab.addEventListener("click", () => {
     fab.hidden = true;
     panel.hidden = false;
+    startBtn.focus();
   });
-  $(".cancel").addEventListener("click", reset);
+  const close = () => {
+    reset();
+    fab.focus();
+  };
+  $(".cancel").addEventListener("click", close);
+  panel.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && live.hidden) close();
+  });
 
-  $<HTMLButtonElement>(".start").addEventListener("click", async () => {
+  startBtn.addEventListener("click", async () => {
+    startBtn.disabled = true; // a second click during the permission prompts would open a second session
     // getDisplayMedia needs the click's transient user activation, so it must be the first await.
     let screen: MediaStream | undefined;
     let mic: MediaStream;
@@ -130,7 +169,9 @@ if (!publicKey || !scriptUrl) {
     } catch {
       // If the mic was refused after the screen was granted, don't leave "Sharing this tab" running.
       screen?.getTracks().forEach((t) => t.stop());
-      reset();
+      refuse(
+        "We need this tab and your microphone to record the report. Allow both, then try again.",
+      );
       return;
     }
     // Hints only: a window/whole-screen share can't be covered by our DOM masking, so require a tab.
@@ -139,20 +180,20 @@ if (!publicKey || !scriptUrl) {
       screen.getVideoTracks()[0].getSettings().displaySurface !== "browser"
     ) {
       [...screen.getTracks(), ...mic.getTracks()].forEach((t) => t.stop());
-      reset();
+      refuse("Share this browser tab, not a window or your whole screen.");
       return;
     }
 
     intro.hidden = true;
     live.hidden = false;
     let handle: SessionHandle | null = null;
-    let detail = "";
-    const setStatus = (status: SessionStatus, d?: string) => {
-      detail = d ?? "";
+    const setStatus = (status: SessionStatus, detail?: string) => {
       statusEl.innerHTML = LABELS[status] + (detail ? ` <em></em>` : "");
-      if (detail) statusEl.querySelector("em")!.textContent = `(${detail})`;
+      if (detail) statusEl.querySelector("em")!.textContent = detail;
+      doneBtn.disabled = status !== "listening" && status !== "wrapping-up";
+      // Both are final: close the panel so it never stays up with a dead button.
       if (status === "done") setTimeout(reset, 3000);
-      if (status === "uploading" || status === "done") doneBtn.disabled = true;
+      if (status === "error") setTimeout(reset, 6000);
     };
 
     try {
@@ -168,13 +209,18 @@ if (!publicKey || !scriptUrl) {
         getContext,
         subscribeNavigation,
         subscribeDiagnostics,
+        markOwn: (url) => ownUrls.add(url.split("?")[0]),
         onStatus: setStatus,
         onTranscript: addLine,
       });
     } catch (err) {
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
-      setStatus("error", err instanceof Error ? err.message : String(err));
-      setTimeout(reset, 4000);
+      setStatus(
+        "error",
+        (err as { status?: number })?.status === 429
+          ? "Too many reports right now. Try again in a few minutes."
+          : "Please try again.",
+      );
       return;
     }
     doneBtn.onclick = () => void handle!.end("user");

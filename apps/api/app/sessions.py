@@ -88,6 +88,8 @@ _TICKET_COLUMNS = {
     "ticket_draft": "TEXT",
 }
 _TICKET_JSON = {"repro_steps", "ticket_draft"}
+# Per-session counters behind the upload caps (app/tenancy/limits.py).
+_COUNTERS = ("event_segments", "media_urls")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -95,6 +97,9 @@ def _migrate(db: sqlite3.Connection) -> None:
     for name, sql_type in _TICKET_COLUMNS.items():  # names are constants above, never user input
         if name not in have:
             db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {sql_type}")
+    for name in _COUNTERS:
+        if name not in have:
+            db.execute(f"ALTER TABLE sessions ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
 
 
 def _loads(value: str | None):
@@ -199,11 +204,6 @@ class SessionStore:
             row = self._db.execute("SELECT * FROM sessions WHERE id = ?", (id,)).fetchone()
         return _row_to_session(row) if row else None
 
-    def list(self) -> list[Session]:
-        with self._lock:
-            rows = self._db.execute("SELECT * FROM sessions ORDER BY started_at DESC").fetchall()
-        return [_row_to_session(r) for r in rows]
-
     def list_for_projects(
         self, project_ids: builtins.list[str], *, limit: int = 200
     ) -> builtins.list[Session]:
@@ -241,7 +241,8 @@ class SessionStore:
     ) -> Session | None:
         with self._lock, self._db:
             cur = self._db.execute(
-                "UPDATE sessions SET status='ended', ended_at=?, transcript=?, context=?, usage=? WHERE id=?",
+                "UPDATE sessions SET status='ended', ended_at=?, transcript=?, context=?, usage=?"
+                " WHERE id=? AND status='active'",
                 (
                     _now(),
                     json.dumps(transcript),
@@ -251,6 +252,16 @@ class SessionStore:
                 ),
             )
         return self.get(id) if cur.rowcount else None
+
+    def count_up(self, id: str, counter: str, limit: int) -> bool:
+        """Add one to a per-session counter. False, and nothing counted, once it has reached `limit`."""
+        if counter not in _COUNTERS:
+            raise ValueError(f"unknown counter {counter!r}")
+        with self._lock, self._db:
+            cur = self._db.execute(
+                f"UPDATE sessions SET {counter}={counter}+1 WHERE id=? AND {counter}<?", (id, limit)
+            )
+        return cur.rowcount > 0
 
     # --- ticket pipeline -------------------------------------------------------------------------
 

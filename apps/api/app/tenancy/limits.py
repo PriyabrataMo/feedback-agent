@@ -15,7 +15,6 @@ For a count, 0 means "none allowed": a way to pause new sessions without suspend
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import timedelta
 from typing import Final
 
 from .errors import Invalid
@@ -95,30 +94,11 @@ def check_limits_patch(value: object) -> dict[str, int]:
 
 # --- SDK protocol -----------------------------------------------------------------------------------
 
-# A session token and its uploads stay good this long after the session's deadline, so a recording that
-# ends exactly at the cap can still deliver its last chunk and its /end.
-GRACE_SECONDS: Final = 60
-# The highest sequence number a route accepts. TenantStorage's own MAX_SEQ (999 999) is what its keys can
-# hold; this is the stricter, deliberate cap.
-MAX_ROUTE_SEQ: Final = 100_000
-
-# Request bodies are read up to these many bytes and refused with 413 beyond them, before any parsing.
-MAX_SMALL_BODY_BYTES: Final = 8_192  # create, upload-url, cancel
-MAX_EVENTS_BODY_BYTES: Final = 1_000_000  # one replay segment
-MAX_END_BODY_BYTES: Final = 256_000  # the transcript, page context and usage
-# A /end sent with no credential headers (a page-unload beacon) carries its key and token in the body, so
-# the server has to read and parse that body before it knows who is calling. Browsers cap beacon and
-# keepalive bodies at 64 KiB anyway; an anonymous caller gets no more than that.
-MAX_BEACON_BODY_BYTES: Final = 65_536
-
 # What one session may consume in total. The SDK sends one segment and one chunk every 5 s and retries a
 # chunk's URL twice, so a 600 s session at the ceiling needs about 130 segments and 400 URLs: these leave
-# room for that and stop a script holding a session token from being a free upload endpoint.
+# room for that and stop a script holding a session id from being a free upload endpoint.
 SESSION_MAX_EVENT_SEGMENTS: Final = 400
-SESSION_MAX_EVENT_BYTES: Final = 20_000_000
 SESSION_MAX_MEDIA_URLS: Final = 600
-
-UPLOAD_URL_TTL_SECONDS: Final = 300
 
 # --- Dashboard input --------------------------------------------------------------------------------
 
@@ -126,10 +106,3 @@ UPLOAD_URL_TTL_SECONDS: Final = 300
 # database validator on `projects.allowed_origins` says the same, and a test holds the two together.
 MAX_ALLOWED_ORIGINS: Final = 50
 MAX_ORIGIN_LENGTH: Final = 253
-
-# --- Dashboard credentials --------------------------------------------------------------------------
-
-DASHBOARD_TOKEN_TTL: Final = timedelta(days=7)
-INVITE_TTL: Final = timedelta(days=7)
-LOGIN_MAX_FAILURES: Final = 5
-LOGIN_LOCKOUT: Final = timedelta(minutes=15)

@@ -94,6 +94,9 @@ async function SessionView({ params }: Props) {
           }
         >
           <div className="space-y-3 text-sm">
+            {session.ticketStatus === "failed" && session.ticketError && (
+              <p className="text-destructive">{session.ticketError}</p>
+            )}
             {session.ticketUrl && (
               <a
                 className="underline underline-offset-2"

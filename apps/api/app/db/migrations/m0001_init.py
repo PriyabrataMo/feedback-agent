@@ -88,15 +88,18 @@ STEPS = (
     CreateCollection(
         "users",
         validator(
-            ["email", "email_lc", "password_hash", "status", "created_at"],
+            ["email", "email_lc", "status", "created_at"],
             {
                 "email": text(max_len=254),
                 "email_lc": text(max_len=254),
                 "name": text(max_len=120),
+                # Optional: people sign in with Google. When present it must be a scrypt hash.
                 "password_hash": text(
                     max_len=512,
                     pattern=r"^scrypt\$[0-9]+\$[0-9]+\$[0-9]+\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$",
                 ),
+                "google_sub": text(max_len=64, pattern="^[0-9A-Za-z._-]+$"),
+                "picture_url": text(max_len=2048, pattern="^https://"),
                 "status": one_of("active", "disabled"),
                 "failed_logins": COUNT,
                 "locked_until": maybe(DATE),
@@ -108,6 +111,14 @@ STEPS = (
         ),
     ),
     CreateIndex("users", "email_lc_unique", (("email_lc", 1),), unique=True),
+    # One user per Google account, enforced by the database for the users that have one.
+    CreateIndex(
+        "users",
+        "google_sub_unique",
+        (("google_sub", 1),),
+        unique=True,
+        partial={"google_sub": {"$type": "string"}},
+    ),
     CreateCollection(
         "auth_tokens",
         {

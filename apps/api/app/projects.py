@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 
@@ -23,6 +24,7 @@ class Project:
     max_session_seconds: int
     # Hard cap so an exposed public key can't burn the model budget.
     max_sessions_per_hour: int
+    max_sessions_per_month: int | None = None
     # None = no tracker configured; sessions are recorded but no ticket is created.
     ticket_sink: SinkConfig | None = None
     # The organisation that owns the project. None only for the built-in dev project, which has none.
@@ -45,19 +47,15 @@ class ProjectRegistry:
         return {o for p in self._projects for o in p.allowed_origins}
 
 
-def _dev_sink_from_env() -> SinkConfig | None:
-    """Dev convenience: pick the sink from env. LINEAR_API_KEY+LINEAR_TEAM_ID wins over TICKET_WEBHOOK_URL."""
-    if os.environ.get("LINEAR_API_KEY") and os.environ.get("LINEAR_TEAM_ID"):
-        labels = [x.strip() for x in os.environ.get("LINEAR_LABEL_IDS", "").split(",") if x.strip()]
+def sink_from_env(env: Mapping[str, str] = os.environ) -> SinkConfig | None:
+    """The sink the environment names. LINEAR_API_KEY+LINEAR_TEAM_ID wins over TICKET_WEBHOOK_URL."""
+    if env.get("LINEAR_API_KEY") and env.get("LINEAR_TEAM_ID"):
+        labels = [x.strip() for x in env.get("LINEAR_LABEL_IDS", "").split(",") if x.strip()]
         return SinkConfig(
-            "linear",
-            {"team_id": os.environ["LINEAR_TEAM_ID"], "label_ids": labels},
-            secret_env="LINEAR_API_KEY",
+            "linear", {"team_id": env["LINEAR_TEAM_ID"], "label_ids": labels}, "LINEAR_API_KEY"
         )
-    if os.environ.get("TICKET_WEBHOOK_URL"):
-        return SinkConfig(
-            "webhook", {"url": os.environ["TICKET_WEBHOOK_URL"]}, secret_env="TICKET_WEBHOOK_SECRET"
-        )
+    if env.get("TICKET_WEBHOOK_URL"):
+        return SinkConfig("webhook", {"url": env["TICKET_WEBHOOK_URL"]}, "TICKET_WEBHOOK_SECRET")
     return None
 
 
@@ -70,7 +68,7 @@ def dev_registry() -> ProjectRegistry:
                 allowed_origins=("http://localhost:3000", "http://127.0.0.1:3000"),
                 max_session_seconds=180,
                 max_sessions_per_hour=30,
-                ticket_sink=_dev_sink_from_env(),
+                ticket_sink=sink_from_env(),
             )
         ]
     )

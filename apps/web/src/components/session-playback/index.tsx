@@ -21,7 +21,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { TranscriptSegment } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn } from "cn";
 import {
   activeIndex,
   buildTimeline,
@@ -109,7 +109,7 @@ export function SessionPlayback({
   const fixingVideoRef = useRef(false);
   const pendingVideoRef = useRef<number | null>(null);
 
-  // ---- fetch events (browser -> API, dev-only CORS reflected by the endpoint). The page keys this
+  // ---- fetch events (through the same-origin BFF route). The page keys this
   // component by session id, so initial state "loading" is the only reset needed. ----
   useEffect(() => {
     const ctrl = new AbortController();
@@ -132,10 +132,13 @@ export function SessionPlayback({
   }, [eventsUrl]);
 
   // Replay time 0 is the first event; without events fall back to the session start (same browser clock in practice).
-  const t0 =
-    events.length > 0
-      ? Math.min(...events.map((e) => e.timestamp))
-      : Date.parse(startedAt) || 0;
+  const t0 = useMemo(
+    () =>
+      events.length > 0
+        ? events.reduce((min, e) => Math.min(min, e.timestamp), Infinity)
+        : Date.parse(startedAt) || 0,
+    [events, startedAt],
+  );
   const timeline = useMemo(
     () => buildTimeline(events, context, t0),
     [events, context, t0],

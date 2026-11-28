@@ -12,9 +12,9 @@ export type ShowbugUser = {
 export type ShowbugProps = {
   /** The project's public key (pk_...), from the project page in the dashboard. */
   projectKey: string;
-  /** Where reports are sent. Defaults to the origin the script is served from. */
-  apiUrl?: string;
-  /** The loader script. Defaults to the hosted one. */
+  /** The Showbug API origin, as printed in the dashboard's install snippet (data-api). */
+  apiUrl: string;
+  /** The loader script. Defaults to the production one; set it for any other environment. */
   scriptUrl?: string;
   user?: ShowbugUser | null;
 };
@@ -46,7 +46,7 @@ export function Showbug({
     script.async = true;
     script.setAttribute(MARKER, "");
     script.dataset.key = projectKey;
-    if (apiUrl) script.dataset.api = apiUrl;
+    script.dataset.api = apiUrl;
     document.body.appendChild(script);
   }, [projectKey, apiUrl, scriptUrl]);
 
@@ -54,8 +54,7 @@ export function Showbug({
   const accountId = user?.accountId;
   const plan = user?.plan;
   useEffect(() => {
-    if (userId === undefined && accountId === undefined && plan === undefined)
-      return;
+    // Runs with empty fields too, so a sign-out clears the user the widget remembers.
     const identify = () => window.Showbug?.identify({ userId, accountId, plan });
     identify();
     // The loader may still be downloading; identify again once it has run.

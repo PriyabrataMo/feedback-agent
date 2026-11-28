@@ -22,4 +22,3 @@ tests
 .git*
 Dockerfile
 .dockerignore
-fly.toml

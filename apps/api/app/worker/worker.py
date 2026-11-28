@@ -13,7 +13,7 @@ import logging
 
 import httpx
 
-from ..projects import ProjectRegistry
+from ..projects import ProjectRegistry, sink_from_env
 from ..sessions import SessionStore
 from ..tickets import SinkRuntime, TicketDraft, TicketError, build_sink
 from ..tickets.sanitize import clean_line
@@ -105,20 +105,27 @@ class TicketWorker:
 
         try:
             project = self._projects.by_id(session.project_id)
-            if project is None or project.ticket_sink is None:
+            # Dashboard projects are not in the registry and have no sink of their own yet: they all
+            # use the one tracker the environment names (LINEAR_* or TICKET_WEBHOOK_*).
+            sink_config = project.ticket_sink if project else sink_from_env(self._settings.env)
+            if sink_config is None:
                 store.set_ticket(session_id, ticket_status="skipped")
                 return
 
             # Build the sink first so a missing key fails fast, before we spend an LLM call.
-            sink = build_sink(project.ticket_sink, self._runtime)
+            sink = build_sink(sink_config, self._runtime)
 
             if session.ticket_draft:  # summarised by an earlier attempt that failed at the sink
                 draft = TicketDraft.from_dict(session.ticket_draft)
             else:
                 facts = build_facts(session)
+                # An organisation's prefix is org/project/session; the dev project's has no org.
+                parts = session.prefix.split("/")
+                org_id = parts[0] if len(parts) == 3 else None
                 summary = await summarize(facts, self._settings, self._client)
                 draft = build_draft(
-                    project_id=project.id,
+                    project_id=session.project_id,
+                    org_id=org_id,
                     session_id=session_id,
                     facts=facts,
                     summary=summary,

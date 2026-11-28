@@ -26,8 +26,8 @@ export function App() {
 | Prop         | Required | Meaning                                                              |
 | ------------ | -------- | -------------------------------------------------------------------- |
 | `projectKey` | yes      | The project's public key from the dashboard.                         |
-| `apiUrl`     | no       | Where reports are sent. Defaults to the origin of `scriptUrl`.       |
-| `scriptUrl`  | no       | The loader script. Defaults to `https://showbugai.com/sdk/loader.js`. |
+| `apiUrl`     | yes      | The Showbug API origin, as shown in the install snippet.             |
+| `scriptUrl`  | no       | The loader script. Defaults to the production one; set it elsewhere.  |
 | `user`       | no       | `{ userId, accountId, plan }`, all optional strings.                 |
 
 Render it once. The widget lives outside the React tree for the life of the page:

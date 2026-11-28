@@ -45,14 +45,10 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
         if (ev.transcript?.trim()) handlers.onTranscript({ role: "agent", text: ev.transcript.trim() });
         break;
       case "response.done": {
-        if (ev.response?.usage) {
-          console.debug("[showbug] response usage", JSON.stringify(ev.response.usage));
-          handlers.onUsage(ev.response.usage);
-        }
+        if (ev.response?.usage) handlers.onUsage(ev.response.usage);
         const items: any[] = ev.response?.output ?? [];
         if (items.some((i) => i.type === "function_call" && i.name === "end_session")) {
           // Generation finishes before playback does; end once the audio buffer drains (or on timeout).
-          console.debug("[showbug] model called end_session");
           endPending = true;
           setTimeout(requestEnd, END_FALLBACK_MS);
         }
@@ -61,28 +57,34 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
       case "output_audio_buffer.stopped":
         if (endPending) requestEnd();
         break;
-      case "error":
-        console.debug("[showbug] realtime error event", JSON.stringify(ev.error));
-        handlers.onError(new Error(ev.error?.message ?? "realtime error"));
-        break;
     }
   };
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const opened = new Promise<void>((resolve, reject) => {
     channel.onopen = () => resolve();
-    setTimeout(() => reject(new Error("realtime connection timed out")), 15000);
+    timer = setTimeout(() => reject(new Error("realtime connection timed out")), 15000);
   });
+  opened.catch(() => {}); // a failed handshake below must not leave an unhandled rejection on the host page
 
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  const res = await fetch(session.connectUrl, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" },
-    body: offer.sdp,
-  });
-  if (!res.ok) throw new Error(`realtime handshake failed: ${res.status}`);
-  await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
-  await opened;
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const res = await fetch(session.connectUrl, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" },
+      body: offer.sdp,
+    });
+    if (!res.ok) throw new Error(`realtime handshake failed: ${res.status}`);
+    await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+    await opened;
+  } catch (err) {
+    channel.close();
+    pc.close();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const sendFrame = (dataUrl: string) =>
     send({
@@ -93,12 +95,7 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
   // Put the first screen frame in the conversation before the agent speaks, so its greeting can already
   // reference the page. The frame promise is bounded by the session (null on timeout).
   const first = await initialFrame;
-  if (first) {
-    sendFrame(first);
-    console.debug(`[showbug] initial frame sent (${Math.round(first.length / 1024)} KB) before greeting`);
-  } else {
-    console.debug("[showbug] no initial frame available; greeting without screen");
-  }
+  if (first) sendFrame(first);
   // Make the agent speak first.
   send({ type: "response.create" });
 

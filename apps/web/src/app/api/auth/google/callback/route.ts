@@ -6,10 +6,13 @@ import {
   exchangeCode,
   type OAuthAttempt,
 } from "@/lib/server/google";
-import { PlatformError, SESSION_COOKIE, call } from "@/lib/server/session";
+import {
+  PlatformError,
+  SESSION_COOKIE,
+  call,
+  sessionCookieOptions,
+} from "@/lib/server/session";
 import { safeNext, type User } from "@/lib/platform";
-
-const WEEK = 60 * 60 * 24 * 7;
 
 function readAttempt(raw: string | undefined): OAuthAttempt | null {
   try {
@@ -32,8 +35,10 @@ function readAttempt(raw: string | undefined): OAuthAttempt | null {
   return null;
 }
 
-const same = (a: string, b: string) =>
-  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a: string, b: string) => {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 /** Google sends the browser back here. Any failure returns to /login with a code, never a stack. */
 export async function GET(request: NextRequest) {
@@ -68,12 +73,6 @@ export async function GET(request: NextRequest) {
 
   const response = NextResponse.redirect(`${origin}${attempt.next}`);
   response.cookies.delete({ name: OAUTH_COOKIE, path: "/api/auth/google" });
-  response.cookies.set(SESSION_COOKIE, session.token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: WEEK,
-  });
+  response.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions());
   return response;
 }

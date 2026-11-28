@@ -1,4 +1,6 @@
-export const SITE_URL = "https://showbugai.com";
+// Build-time, per environment (infra/aws/server/web.Dockerfile). The docs snippet's loader URL uses it.
+export const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://showbugai.com";
 export const SITE_NAME = "Showbug";
 export const SITE_TITLE = "AI Bug Reporting Widget for B2B SaaS | Showbug";
 // Kept under ~160 characters so search results don't truncate it.

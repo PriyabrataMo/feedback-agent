@@ -15,6 +15,11 @@ OK = {"Origin": "http://localhost:3000"}
 H = {**KEY, **OK}
 
 
+def stored(c, sid):
+    """A session as the dashboard shows it, read straight from the store."""
+    return c.app.state.store.get(sid).to_api()
+
+
 @pytest.fixture
 def client(tmp_path):
     app = create_app(Settings(data_dir=tmp_path))  # no OPENAI key -> mock agent
@@ -78,14 +83,16 @@ def test_create_session_contract(client):
         "instructions",
     }
     assert rt["provider"] == "mock"
-    detail = client.get(f"/api/v1/admin/sessions/{body['sessionId']}").json()
+    detail = stored(client, body["sessionId"])
     assert detail["endUser"] == {"userId": "u1"}  # unknown keys dropped
 
 
 def test_upload_and_signatures(client, session_id):
     url = upload_url(client, session_id, 0)
     assert url.startswith("/api/v1/storage/")
-    assert client.put(url[:-2] + "00", content=b"x").status_code == 403  # tampered
+    assert (
+        client.put(url[:-2] + ("00" if url[-2:] != "00" else "11"), content=b"x").status_code == 403
+    )  # tampered
     assert client.put(url, content=b"chunk0").status_code == 200
     assert client.get(url).status_code == 403  # PUT signature can't GET
     assert (
@@ -155,7 +162,11 @@ def test_end_media_and_dashboard(client, session_id):
                 {"role": "agent", "text": "Hello!", "at": 10},
                 {"role": "weird", "text": 5},
             ],
-            "context": {"consoleErrors": [], "failedRequests": [], "clicks": list(range(30))},
+            "context": {
+                "consoleErrors": [],
+                "failedRequests": [],
+                "clicks": [{"selector": f"#b{i}"} for i in range(30)] + ["junk"],
+            },
             "usage": {
                 "responses": 2,
                 "input": {"text": 5, "bad": "x"},
@@ -164,15 +175,12 @@ def test_end_media_and_dashboard(client, session_id):
         },
     )
     assert r.status_code == 200
-    assert client.get(f"/api/v1/sessions/{session_id}/media").content == b"chunk0chunk1"
-
-    detail = client.get(f"/api/v1/admin/sessions/{session_id}").json()
+    detail = stored(client, session_id)
     assert detail["status"] == "ended" and detail["endedAt"]
     assert detail["transcript"][1] == {"role": "user", "text": "5", "at": 0}
-    assert detail["context"]["clicks"] == list(range(20, 30))
+    assert [c["selector"] for c in detail["context"]["clicks"]] == [f"#b{i}" for i in range(21, 30)]
+    assert detail["context"]["clicks"][0] == {"selector": "#b21", "text": "", "at": 0}
     assert detail["usage"] == {"responses": 2, "input": {"text": 5}, "n": 1}
-    assert detail["mediaChunks"] == 2
-    assert [s["id"] for s in client.get("/api/v1/admin/sessions").json()] == [session_id]
 
 
 def test_rate_limit(tmp_path):
@@ -225,7 +233,6 @@ def test_preflight_and_production_guards(tmp_path):
         evil = c.options("/api/v1/sessions", headers={"Origin": "http://evil.example"})
         assert evil.status_code == 204 and evil.headers["access-control-allow-origin"] == ""
     with TestClient(create_app(Settings(data_dir=tmp_path, environment="production"))) as c:
-        assert c.get("/api/v1/admin/sessions").status_code == 404
         assert c.put("/api/v1/storage/a?exp=9999999999&sig=x", content=b"x").status_code == 404
 
 
@@ -261,7 +268,7 @@ def test_end_keeps_navigations(client, session_id):
         },
     )
     assert r.status_code == 200
-    saved = client.get(f"/api/v1/admin/sessions/{session_id}").json()["context"]["navigations"]
+    saved = stored(client, session_id)["context"]["navigations"]
     assert (
         len(saved) == 30
         and saved[-1]["url"].endswith("/p39")
@@ -276,7 +283,7 @@ def test_session_url_is_stored_without_query_or_credentials(client):
         json={"url": "http://user:pw@localhost:3000/orders/7?token=secret&e=a@b.c#frag"},
     )
     assert r.status_code == 201
-    detail = client.get(f"/api/v1/admin/sessions/{r.json()['sessionId']}").json()
+    detail = stored(client, r.json()["sessionId"])
     assert detail["url"] == "http://localhost:3000/orders/7"
 
 
@@ -288,7 +295,7 @@ def test_end_masks_navigation_urls(client, session_id):
         json={"context": {"navigations": [{**nav, "title": "T", "at": 1}]}},
     )
     assert r.status_code == 200
-    saved = client.get(f"/api/v1/admin/sessions/{session_id}").json()["context"]["navigations"]
+    saved = stored(client, session_id)["context"]["navigations"]
     assert saved == [
         {"url": "http://localhost:3000/a", "from": "http://localhost:3000/", "title": "T", "at": 1}
     ]
@@ -316,7 +323,7 @@ def test_end_keeps_bounded_diagnostic_metadata(client, session_id):
         json={"context": {"consoleLogs": logs, "networkRequests": requests}},
     )
     assert r.status_code == 200
-    context = client.get(f"/api/v1/admin/sessions/{session_id}").json()["context"]
+    context = stored(client, session_id)["context"]
     assert len(context["consoleLogs"]) == 100
     assert context["consoleLogs"][0] == {"level": "info", "message": "message 5", "at": 5}
     assert len(context["networkRequests"]) == 100
@@ -334,7 +341,7 @@ def test_end_keeps_bounded_diagnostic_metadata(client, session_id):
 @pytest.mark.parametrize("env", ["production", "Production", "prod", "staging", "PRODUCTION "])
 def test_dev_routes_fail_closed_outside_development(tmp_path, env):
     with TestClient(create_app(Settings(data_dir=tmp_path, environment=env))) as c:
-        assert c.get("/api/v1/admin/sessions").status_code == 404
+        assert c.put("/api/v1/storage/a?exp=9999999999&sig=x", content=b"x").status_code == 404
 
 
 def test_upload_url_ignores_client_content_type(client, session_id):
@@ -388,3 +395,57 @@ def test_session_quota_is_atomic(tmp_path):
 
     codes = asyncio.run(go())
     assert codes.count(201) == 5 and codes.count(429) == 15
+
+
+def test_an_ended_session_takes_no_more_chunks_and_keeps_its_transcript(client, session_id):
+    end = f"/api/v1/sessions/{session_id}/end"
+    first = '{"transcript": [{"role": "user", "text": "first", "at": 1e999}]}'
+    assert client.post(end, headers=H, content=first).status_code == 200
+    again = {"transcript": [{"role": "user", "text": "rewritten"}]}
+    assert client.post(end, headers=H, json=again).status_code == 200
+    # The repeat changed nothing, and the non-finite number was not stored.
+    assert stored(client, session_id)["transcript"] == [{"role": "user", "text": "first", "at": 0}]
+    events = client.post(
+        f"/api/v1/sessions/{session_id}/events", headers=H, json={"seq": 0, "events": []}
+    )
+    assert events.status_code == 409 and events.json() == {"error": "session_ended"}
+    upload = client.post(f"/api/v1/sessions/{session_id}/upload-url", headers=H, json={"seq": 0})
+    assert upload.status_code == 409
+
+
+def test_an_expired_session_is_closed(tmp_path):
+    reg = ProjectRegistry([Project("p", "pk_dev_demo", ("http://localhost:3000",), -4000, 30)])
+    with TestClient(create_app(Settings(data_dir=tmp_path), projects=reg)) as c:
+        sid = c.post("/api/v1/sessions", headers=H, json={}).json()["sessionId"]
+        for path, body in (
+            ("upload-url", {"seq": 0}),
+            ("events", {"seq": 0, "events": []}),
+            ("end", {}),
+        ):
+            r = c.post(f"/api/v1/sessions/{sid}/{path}", headers=H, json=body)
+            assert r.status_code == 410 and r.json() == {"error": "session_expired"}
+
+
+def test_a_session_has_a_budget_of_segments_and_upload_urls(client, session_id, monkeypatch):
+    from app.routes import sdk
+
+    monkeypatch.setattr(sdk, "SESSION_MAX_EVENT_SEGMENTS", 2)
+    monkeypatch.setattr(sdk, "SESSION_MAX_MEDIA_URLS", 1)
+    events = f"/api/v1/sessions/{session_id}/events"
+    codes = [
+        client.post(events, headers=H, json={"seq": i, "events": []}).status_code for i in range(3)
+    ]
+    assert codes == [200, 200, 429]
+    upload = f"/api/v1/sessions/{session_id}/upload-url"
+    assert client.post(upload, headers=H, json={"seq": 0}).status_code == 200
+    over = client.post(upload, headers=H, json={"seq": 1})
+    assert over.status_code == 429 and over.json() == {"error": "session_quota"}
+
+
+def test_monthly_limit(tmp_path):
+    project = Project("p", "pk_dev_demo", ("http://localhost:3000",), 180, 30, 1)
+    with TestClient(
+        create_app(Settings(data_dir=tmp_path), projects=ProjectRegistry([project]))
+    ) as c:
+        assert c.post("/api/v1/sessions", headers=H, json={}).status_code == 201
+        assert c.post("/api/v1/sessions", headers=H, json={}).status_code == 429

@@ -1,7 +1,4 @@
-/** Where the FastAPI backend (apps/api) lives, and the shape of a recorded session. */
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
+/** The shape of a recorded session, as the FastAPI backend (apps/api) returns it. */
 export type TranscriptSegment = {
   role: "user" | "agent";
   text: string;
@@ -35,6 +32,7 @@ export type Session = {
   summary?: string | null;
   ticketUrl?: string | null;
   ticketStatus?: string | null;
+  ticketError?: string | null;
   reproSteps?: unknown[] | null;
 };
 

@@ -104,6 +104,13 @@ async def test_a_dashboard_key_runs_the_widget_and_its_org_sees_the_session(
         "invalid_project",
     )
     assert_error(await client.get(org), 401, "unauthenticated")
+    # Retrying a ticket is for admins, and only on their own organisation's sessions.
+    retry = f"{org}/{session_id}/ticket/retry"
+    assert_error(await client.post(retry, headers=bearer(viewer.token)), 403, "forbidden")
+    assert_error(
+        await client.post(f"{theirs}/{session_id}/ticket/retry", headers=stranger), 404, "not_found"
+    )
+    assert (await client.post(retry, headers=bearer(world.a.token))).status_code == 200
 
 
 async def test_the_widget_is_refused_from_another_site_or_with_a_dead_key(

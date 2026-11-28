@@ -145,6 +145,8 @@ export const messageFor = (code: string) =>
 
 /** Only same-site paths are followed after sign-in, so a crafted link cannot bounce a user elsewhere. */
 export function safeNext(value: unknown, fallback = "/dashboard"): string {
-  if (typeof value !== "string" || !/^\/(?![/\\])/.test(value)) return fallback;
+  // URL parsers drop tabs and newlines and read a backslash as "/", so "/\t/evil.example" would leave the site.
+  if (typeof value !== "string" || !/^\/(?!\/)[^\u0000-\u001f\\]*$/.test(value))
+    return fallback;
   return value;
 }

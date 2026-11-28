@@ -81,8 +81,11 @@ async def sign_in_dev(body: Body, services: ServicesDep) -> dict[str, Any]:
 
 
 @router.post("/auth/demo")
-async def sign_in_demo(body: Body, services: ServicesDep) -> dict[str, Any]:
-    token, user = await accounts.sign_in_demo(services, body.get("email"), body.get("password"))
+async def sign_in_demo(request: Request, body: Body, services: ServicesDep) -> dict[str, Any]:
+    client = request.client.host if request.client else ""
+    token, user = await accounts.sign_in_demo(
+        services, body.get("email"), body.get("password"), client
+    )
     return {"token": token, "user": user}
 
 

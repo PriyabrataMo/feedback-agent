@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn } from "cn";
 
 type Status = "idle" | "loading" | "success" | "error";
 
@@ -298,7 +298,6 @@ export function WaitlistForm({
       <p
         id={messageId}
         role="alert"
-        aria-live="polite"
         className={cn("text-sm font-medium text-sb-rec", failed && "mt-2")}
       >
         {failed ? message : ""}

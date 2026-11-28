@@ -27,6 +27,13 @@ from app.worker.render import build_draft
 from app.worker.summarize import RESPONSE_FORMAT, build_facts, fallback_summary, summarize
 
 H = {"X-Public-Key": "pk_dev_demo", "Origin": "http://localhost:3000"}
+
+
+def stored(c, sid):
+    """A session as the dashboard shows it, read straight from the store."""
+    return c.app.state.store.get(sid).to_api()
+
+
 LINEAR_OK = {
     "data": {
         "issueCreate": {
@@ -143,7 +150,7 @@ def end_session(c: TestClient, body: dict | None = None) -> str:
 def wait_ticket(c: TestClient, sid: str, timeout: float = 5.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        d = c.get(f"/api/v1/admin/sessions/{sid}").json()
+        d = stored(c, sid)
         if d["ticketStatus"] in ("created", "failed", "skipped"):
             return d
         time.sleep(0.02)
@@ -187,6 +194,33 @@ def test_end_triggers_worker_and_creates_linear_issue(tmp_path):
     assert (
         "TypeError: x is undefined" in body and "POST http://localhost:3000/api/pay -> 500" in body
     )
+
+
+def test_a_dashboard_project_uses_the_environments_tracker_and_links_to_its_org(tmp_path):
+    """A project that is not in the registry (every project made in the dashboard) still gets a ticket."""
+    bodies: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(req.content)["variables"]["input"]["description"])
+        return httpx.Response(200, json=LINEAR_OK)
+
+    app = make_app(tmp_path, handler, sink=None, env={"LINEAR_TEAM_ID": "team-1"})
+    with TestClient(app) as c:
+        store = c.app.state.store
+        store.create(
+            id="ses_x",
+            project_id="prj_made_in_dashboard",
+            url="https://app.example.com/",
+            user_agent="",
+            end_user=None,
+            realtime_provider="mock",
+            prefix="org_1/prj_made_in_dashboard/ses_x",
+        )
+        store.end("ses_x", transcript=[], context=None, usage=None)
+        assert store.mark_ticket_pending("ses_x")
+        c.portal.call(c.app.state.worker.process, "ses_x")  # on the app's own event loop
+        assert stored(c, "ses_x")["ticketStatus"] == "created"
+    assert "https://dash.example/dashboard/org_1/sessions/ses_x" in bodies[0]
 
 
 def test_end_stays_200_when_linear_fails_and_error_hides_secrets(tmp_path):
@@ -274,7 +308,7 @@ def test_failed_ticket_retry_reuses_draft_and_succeeds(tmp_path):
         deadline = time.time() + 5
         while wait_ticket(c, sid)["ticketStatus"] != "created" and time.time() < deadline:
             time.sleep(0.02)
-        d = c.get(f"/api/v1/admin/sessions/{sid}").json()
+        d = stored(c, sid)
     assert d["ticketStatus"] == "created" and d["summary"] == "Clicking pay does nothing."
     assert len(llm_calls) == 1  # not re-summarised on retry
 

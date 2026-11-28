@@ -1,12 +1,7 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import {
-  acceptInvite,
-  createOrg,
-  demoSignIn,
-  devSignIn,
-} from "@/app/actions";
+import { acceptInvite, createOrg, demoSignIn, devSignIn } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

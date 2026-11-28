@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "rrweb": "latest"
+    "rrweb": "2.2.2"
   },
   "devDependencies": {
     "typescript": "^5"

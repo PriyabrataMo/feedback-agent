@@ -6,6 +6,7 @@ that is too low, and with a credential that is stale. `world` seeds two orgs (al
 owner is the usual caller and bravo is who must never be reachable.
 """
 
+import asyncio
 import dataclasses
 from collections.abc import AsyncIterator
 from typing import Any
@@ -153,7 +154,7 @@ async def test_demo_sign_in_takes_one_account_and_limits_attempts(
 ):
     from app.tenancy import accounts, passwords
 
-    monkeypatch.setattr(accounts, "_demo_attempts", [])
+    monkeypatch.setattr(accounts, "_demo_failures", [])
     settings = dataclasses.replace(
         services.settings,
         environment="preprod",
@@ -169,13 +170,17 @@ async def test_demo_sign_in_takes_one_account_and_limits_attempts(
             "dev": False,
         }
         good = {"email": "demo@example.com", "password": "correct horse battery"}
-        for bad in ({**good, "password": "nope"}, {**good, "email": "x@example.com"}, {}):
+        wrong = ({**good, "password": "nope"}, {**good, "email": "x@example.com"}, {})
+        lone_surrogate = await http.post(url, content=b'{"email": "\\ud800"}')
+        assert_error(lone_surrogate, 401, "invalid_credentials")
+        for bad in wrong:
             assert_error(await http.post(url, json=bad), 401, "invalid_credentials")
-        response = await http.post(url, json=good)
-        assert response.status_code == 200, response.text
+        for _ in range(2):  # a success is not counted
+            response = await http.post(url, json=good)
+            assert response.status_code == 200, response.text
         me = await http.get("/api/v1/me", headers=bearer(response.json()["token"]))
         assert me.json()["user"]["email"] == "Demo@Example.com"
-        assert (await http.post(url, json=good)).status_code == 200
+        assert_error(await http.post(url, json=wrong[0]), 401, "invalid_credentials")
         assert_error(await http.post(url, json=good), 429, "rate_limited")
 
 
@@ -337,6 +342,16 @@ async def test_only_an_owner_touches_ownership_and_the_last_owner_stays(
     await client.patch(f"{org}/{admin.user_id}", json={"role": "owner"}, headers=as_owner)
     assert (await client.delete(f"{org}/{world.a.user_id}", headers=as_owner)).status_code == 204
     assert_error(await client.get(org, headers=as_owner), 404, "not_found")
+
+
+async def test_two_owners_leaving_at_once_leave_one_behind(client: httpx.AsyncClient, world: World):
+    org = f"/api/v1/orgs/{world.a.org_id}/members"
+    other = await add_member(world.raw, world.a, "owner", "second-owner")
+    left = await asyncio.gather(
+        client.delete(f"{org}/{world.a.user_id}", headers=bearer(world.a.token)),
+        client.delete(f"{org}/{other.user_id}", headers=bearer(other.token)),
+    )
+    assert sorted(r.status_code for r in left) == [204, 409]
 
 
 async def test_anyone_may_leave_but_not_remove_others(client: httpx.AsyncClient, world: World):

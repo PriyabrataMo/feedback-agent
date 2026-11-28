@@ -4,7 +4,6 @@
 #
 #   docker build -t showbug-api apps/api
 #   docker run --rm -p 8000:8000 -e MONGODB_URI=... -e MONGODB_DB=showbug_app ... showbug-api
-#   cd apps/api && fly deploy
 #
 # What the image promises (docs/deploy.md has the full table of settings):
 #   - the API listens on port 8000, on every interface
@@ -70,5 +69,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 # One process on purpose: the ticket worker runs inside it, and the dev session store is a SQLite file.
 # --proxy-headers makes uvicorn believe X-Forwarded-For and X-Forwarded-Proto, but only from the
-# addresses in FORWARDED_ALLOW_IPS (default 127.0.0.1). Behind a load balancer set it, see fly.toml.
+# addresses in FORWARDED_ALLOW_IPS (default 127.0.0.1). Behind a proxy (Caddy on AWS) the deploy sets it.
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

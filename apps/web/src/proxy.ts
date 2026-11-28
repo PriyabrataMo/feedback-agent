@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
- * - /demo is the local stand-in customer app; on Vercel (the public deploy) it does not exist.
+ * - /demo is the stand-in customer app. In production it exists only when DEMO_PUBLIC_KEY names a project key.
  * - /dashboard and /onboarding need a session. This is only the optimistic check (is there a cookie at
  *   all); every page and action still has the API verify the token.
  */
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   if (pathname.startsWith("/demo")) {
-    return process.env.VERCEL === "1"
+    return process.env.NODE_ENV === "production" && !process.env.DEMO_PUBLIC_KEY
       ? new NextResponse(null, { status: 404 })
       : NextResponse.next();
   }

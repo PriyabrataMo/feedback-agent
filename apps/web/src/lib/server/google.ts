@@ -31,8 +31,7 @@ export function appOrigin(requestOrigin: string): string {
   return (process.env.APP_URL ?? requestOrigin).replace(/\/+$/, "");
 }
 
-export const redirectUri = (origin: string) =>
-  `${origin}/api/auth/google/callback`;
+const redirectUri = (origin: string) => `${origin}/api/auth/google/callback`;
 
 export function authorizeUrl(attempt: OAuthAttempt, origin: string): string {
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");

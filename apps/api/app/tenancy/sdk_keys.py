@@ -36,6 +36,7 @@ class KeyedProject:
     allowed_origins: tuple[str, ...]
     max_session_seconds: int
     max_sessions_per_hour: int
+    max_sessions_per_month: int
 
 
 class _Cache[V]:
@@ -94,6 +95,7 @@ class SdkKeys:
             allowed_origins=tuple(project.get("allowed_origins") or ()),
             max_session_seconds=limits.max_session_seconds,
             max_sessions_per_hour=limits.max_sessions_per_hour,
+            max_sessions_per_month=limits.max_sessions_per_month,
         )
 
     async def origin_known(self, origin: object) -> bool:
@@ -106,7 +108,7 @@ class SdkKeys:
         found = await (
             self._mongo.system("cors_preflight")
             .coll("projects")
-            .find_one({"allowed_origins": normal})
+            .find_one({"allowed_origins": normal, "status": "active"})
         )
         # Only a hint for the browser: the request that follows is checked against its own project.
         known = found is not None

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { API_BASE, readToken } from "@/lib/server/session";
+import { apiBase, readToken } from "@/lib/server/session";
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const PASSED = [
@@ -35,7 +35,7 @@ export async function GET(
   if (range) headers.range = range;
 
   const upstream = await fetch(
-    `${API_BASE}/orgs/${orgId}/sessions/${sessionId}/${kind}`,
+    `${apiBase()}/orgs/${orgId}/sessions/${sessionId}/${kind}`,
     { headers, cache: "no-store", signal: request.signal },
   ).catch(() => null);
   if (!upstream) {
