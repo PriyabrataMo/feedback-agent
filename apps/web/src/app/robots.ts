@@ -6,7 +6,8 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/dashboard", "/demo", "/api/"],
+      // /docs-md is where the proxy sends /docs/<page>.md: the same pages, under no address worth indexing.
+      disallow: ["/dashboard", "/demo", "/api/", "/docs-md/"],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
   };

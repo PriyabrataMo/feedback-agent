@@ -3,6 +3,7 @@ import {
   createInvite,
   createKey,
   createProject,
+  deleteProject,
   deleteSession,
   removeMember,
   renameOrg,
@@ -10,6 +11,7 @@ import {
   retryTicket,
   revokeInvite,
   revokeKey,
+  setRetention,
   updateProject,
   type ProjectPatch,
 } from "@/app/actions";
@@ -67,6 +69,14 @@ export const changes = {
           orgs: me.orgs.map((x) => (x.id === o ? { ...x, name } : x)),
         })),
       invalidate: [Q.me().key, audit(o)],
+    }),
+
+  /** `null` goes back to the default. The page shows the answer once the read refreshes: the API may refuse it. */
+  setRetention: (o: string, days: number | null) =>
+    change({
+      name: "setRetention",
+      work: () => setRetention(o, days),
+      invalidate: [Q.retention(o).key, audit(o)],
     }),
 
   // ---- people ----
@@ -196,6 +206,16 @@ export const changes = {
           ),
         })),
       invalidate: [Q.keys(o, p).key, audit(o)],
+    }),
+  /**
+   * The project's own reads are left alone: it is gone, so refetching them would only answer 404. What lists it, and
+   * the sessions the figures on its card came from, are read again.
+   */
+  deleteProject: (o: string, p: string, confirm: string) =>
+    change({
+      name: "deleteProject",
+      work: () => deleteProject(o, p, confirm),
+      invalidate: [Q.projects(o).key, ["org", o, "sessions"], audit(o)],
     }),
   retryTicket: (o: string, s: string) =>
     change({

@@ -67,6 +67,21 @@ async def call(
 
 
 ALL = tuple(scopes.SCOPES)
+OPEN_WORLD = {
+    "test_integration",
+    "test_connection",
+    "list_connection_options",
+    "connect_linear_api_key",
+    "connect_github_token",
+    "disconnect_connection",
+    "retry_delivery",
+    "retry_session_tickets",
+    "verify_install",
+    "search_docs",  # the docs tools read the docs site (app/docs_tools.py)
+    "get_doc",
+}
+# Offered to every token whatever its scopes: they answer from the docs, not from the organisation.
+DOCS = {"search_docs", "get_doc"}
 
 
 # --- the protocol -----------------------------------------------------------------------------------
@@ -203,19 +218,30 @@ async def test_the_tools_are_the_operations_an_agent_can_use(
         "retry_delivery",
         "list_sessions",
         "get_session",
+        "update_session",
+        "bulk_update_sessions",
+        "get_session_issue_draft",
+        "create_session_issue",
+        "get_session_triage_counts",
+        "list_session_comments",
+        "create_session_comment",
+        "update_session_comment",
         "list_audit_events",
     } <= names
     # What only a person can do, and what is too big for a chat, is not a tool.
     assert not names & {
         "create_org",
-        "list_api_tokens",
         "create_api_token",
         "revoke_api_token",
         "start_integration_oauth",
         "get_session_events",
         "get_session_media",
+        "delete_project",
     }
-    assert names == set(mcp_module.tools_of(app))
+    # An agent can see when tokens expire (`tokens:read`), and set a project up end to end.
+    assert {"list_api_tokens", "get_install_snippet", "verify_install"} <= names
+    assert DOCS <= names  # and the docs, which are not API operations
+    assert names == set(mcp_module.tools_of(app)) | DOCS
 
 
 async def test_a_tool_never_asks_for_the_org_and_its_schema_stands_alone(
@@ -254,13 +280,18 @@ async def test_destructive_tools_say_so_and_carry_the_hint(client: httpx.AsyncCl
         "remove_integration",
         "disconnect_connection",
         "rotate_webhook_secret",
+        "delete_session_comment",
     }
     for tool in tools:
         said = tool["description"].startswith("DESTRUCTIVE")
         assert said == (tool["name"] in destructive), tool["name"]
         annotations = tool["annotations"]
-        assert annotations["readOnlyHint"] == tool["name"].startswith(("list_", "get_"))
-        assert annotations["openWorldHint"] is False
+        assert annotations["readOnlyHint"] == (
+            tool["name"].startswith(("list_", "get_"))
+            or tool["name"] in ("verify_install", "search_docs")
+        )
+        # Only what reaches outside Showbug (Linear, GitHub, a webhook, a customer's page) is open-world.
+        assert annotations["openWorldHint"] == (tool["name"] in OPEN_WORLD), tool["name"]
         if annotations["readOnlyHint"]:
             assert not annotations["destructiveHint"], tool["name"]
     revoke = next(t for t in tools if t["name"] == "revoke_project_key")
@@ -330,22 +361,86 @@ async def test_creates_take_an_idempotency_key_through_the_tool(
     assert other[0] and "idempotency_key_reused" in other[1]
 
 
-async def test_bad_arguments_are_a_tool_error_not_a_crash(client: httpx.AsyncClient, world: World):
+def failure(text: str) -> dict[str, Any]:
+    """The error object of a failed call: the API's own shape, whatever raised it."""
+    return json.loads(text)["error"]
+
+
+async def test_bad_arguments_are_a_tool_error_that_says_what_to_fix(
+    client: httpx.AsyncClient, world: World
+):
     secret, _ = await make_token(client, world, *ALL)
     failed, text = await call(client, secret, "get_project", {})
-    assert failed and "Missing required argument(s): project_id" in text
+    assert failed and failure(text) == {
+        "code": "invalid",
+        "message": "`project_id` is required.",
+        "field": "project_id",
+    }
     failed, text = await call(
         client, secret, "get_project", {"project_id": "x", "org_id": "org_other"}
     )
-    assert failed and "Unknown argument(s): org_id" in text
+    bad = failure(text)
+    assert failed and bad["field"] == "org_id" and bad["allowed"] == ["project_id"]
     failed, text = await call(client, secret, "get_project", {"project_id": "prj_nope"})
-    assert failed and json.loads(text)["error"]["code"] == "not_found"
+    assert failed and failure(text)["code"] == "not_found"
     failed, text = await call(client, secret, "create_project", {"name": ""})
-    assert failed and "Missing required argument(s): name" in text
+    assert failed and failure(text)["field"] == "name"
     failed, text = await call(client, secret, "create_project", {"name": "   "})
-    assert failed and json.loads(text)["error"]["code"] == "invalid_name"
+    assert failed and failure(text)["code"] == "invalid_name"
     failed, text = await call(client, secret, "get_project", {"project_id": "../../orgs"})
-    assert failed and json.loads(text)["error"]["code"] == "not_found"  # one path segment, escaped
+    assert (
+        failed and failure(text)["field"] == "project_id"
+    )  # not an id: refused before any path is built
+
+
+async def test_a_wrong_type_is_a_type_error_not_a_not_found(
+    client: httpx.AsyncClient, world: World
+):
+    secret, _ = await make_token(client, world, *ALL)
+    failed, text = await call(client, secret, "get_project", {"project_id": 42})
+    error = failure(text)
+    assert failed and error["code"] == "invalid" and error["field"] == "project_id"
+    assert "must be a string" in error["message"] and "42" not in error["message"]
+    failed, text = await call(client, secret, "list_sessions", {"status": "bogus"})
+    error = failure(text)
+    assert failed and error["field"] == "status"
+    assert error["allowed"] == ["active", "ended", "abandoned"]
+    failed, text = await call(client, secret, "list_sessions", {"limit": 100000})
+    error = failure(text)
+    assert failed and error["field"] == "limit" and error["allowed"] == {"min": 1, "max": 200}
+    failed, text = await call(client, secret, "list_sessions", {"limit": "5"})
+    assert failed and "whole number" in failure(text)["message"]
+    failed, text = await call(client, secret, "list_sessions", {"limit": True})
+    assert failed and failure(text)["field"] == "limit"
+    failed, text = await call(
+        client, secret, "create_project", {"name": "x", "allowedOrigins": "a"}
+    )
+    assert failed and failure(text)["field"] == "allowedOrigins"
+    failed, text = await call(
+        client, secret, "create_project", {"name": "x", "allowedOrigins": [1]}
+    )
+    assert failed and failure(text)["field"] == "allowedOrigins"
+    assert await world.raw["projects"].count_documents({"name": "x"}) == 0
+
+
+async def test_a_null_argument_is_one_left_out(client: httpx.AsyncClient, world: World):
+    secret, _ = await make_token(client, world, *ALL)
+    failed, text = await call(client, secret, "list_sessions", {"project": None, "cursor": None})
+    assert not failed and json.loads(text)["sessions"]
+    failed, text = await call(client, secret, "get_project", {"project_id": None})
+    assert failed and failure(text)["field"] == "project_id"  # required: a null is no answer
+
+
+async def test_ids_say_what_they_are_and_look_like(client: httpx.AsyncClient, world: World):
+    secret, _ = await make_token(client, world, *ALL)
+    tools = {t["name"]: t for t in (await rpc(client, secret, "tools/list"))["result"]["tools"]}
+    project = tools["get_project"]["inputSchema"]["properties"]["project_id"]
+    assert "prj_" in project["description"] and "listProjects" in project["description"]
+    assert project["pattern"].startswith("^") and project["examples"][0].startswith("prj_")
+    for name in ("get_session", "get_project", "revoke_project_key", "remove_member"):
+        for arg, schema in tools[name]["inputSchema"]["properties"].items():
+            if arg.endswith("_id"):
+                assert schema["description"].strip() and "pattern" in schema, (name, arg)
 
 
 async def test_the_tokens_scopes_and_creators_role_apply_to_tool_calls(
@@ -398,14 +493,17 @@ async def test_tool_calls_spend_the_tokens_rate_limit_and_the_protocol_does_not(
         assert failed and json.loads(text)["error"]["code"] == "rate_limited"
 
 
-async def test_a_huge_answer_is_cut_with_a_hint_to_page(
+async def test_a_huge_answer_is_an_error_that_says_how_to_ask_for_less(
     client: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
 ):
     secret, _ = await make_token(client, world, "projects:read")
     monkeypatch.setattr(mcp_module, "MAX_RESULT_CHARS", 120)
     failed, text = await call(client, secret, "list_projects")
-    assert not failed and text.endswith("or page with `cursor`.")
-    assert len(text) < 250
+    error = failure(text)  # whole JSON, never half of it
+    assert failed and error["code"] == "too_large"
+    assert "`limit`" in error["message"] and "`cursor`" in error["message"]
+    answer = (await rpc(client, secret, "tools/call", {"name": "list_projects"}))["result"]
+    assert "structuredContent" not in answer
 
 
 async def test_an_agent_is_offered_only_the_tools_its_token_can_use(
@@ -416,16 +514,20 @@ async def test_an_agent_is_offered_only_the_tools_its_token_can_use(
         return {t["name"] for t in tools}
 
     reader, _ = await make_token(client, world, "projects:read", "sessions:read")
-    assert await offered(reader) == {
+    assert DOCS <= await offered(reader)
+    assert await offered(reader) - DOCS == {
         "get_me",  # needs no scope
         "list_projects",
         "get_project",
         "list_allowed_origins",
+        "get_install_snippet",
+        "verify_install",
         "list_sessions",
         "get_session",
+        "get_session_triage_counts",
     }
     writer, _ = await make_token(client, world, "projects:write")  # write implies read
-    assert await offered(writer) == {
+    assert await offered(writer) - DOCS == {
         "get_me",
         "list_projects",
         "get_project",
@@ -434,8 +536,174 @@ async def test_an_agent_is_offered_only_the_tools_its_token_can_use(
         "list_allowed_origins",
         "add_allowed_origin",
         "remove_allowed_origin",
+        "get_install_snippet",
+        "verify_install",
     }
     # Not being listed is a courtesy to the agent, not the lock: the API still decides on every call.
     failed, text = await call(client, reader, "create_project", {"name": "Hidden"})
     assert failed and json.loads(text)["error"]["code"] == "insufficient_scope"
     assert await world.raw["projects"].count_documents({"name": "Hidden"}) == 0
+
+
+# --- what an agent gets back -----------------------------------------------------------------------
+
+
+async def test_an_answer_is_compact_json_and_also_structured(
+    client: httpx.AsyncClient, world: World
+):
+    secret, _ = await make_token(client, world, *ALL)
+    tools = {t["name"]: t for t in (await rpc(client, secret, "tools/list"))["result"]["tools"]}
+    assert tools["list_projects"]["outputSchema"]["properties"]["projects"]["type"] == "array"
+    assert "$ref" not in json.dumps(tools["list_projects"]["outputSchema"])
+    assert "outputSchema" in tools["get_me"] and "outputSchema" in tools["get_install_snippet"]
+    answer = (await rpc(client, secret, "tools/call", {"name": "list_projects"}))["result"]
+    text = answer["content"][0]["text"]
+    assert not answer["isError"] and "\n" not in text and ": " not in text.split('"name"')[0]
+    assert answer["structuredContent"] == json.loads(text)
+    # An error is not shaped like a success, so it carries no structured content.
+    failed = await rpc(client, secret, "tools/call", {"name": "get_project", "arguments": {}})
+    assert failed["result"]["isError"] and "structuredContent" not in failed["result"]
+    # A 204 and a list that is not an object have no schema to match.
+    assert "outputSchema" not in tools["remove_member"]
+
+
+async def test_list_sessions_answers_summaries_unless_asked_for_more(
+    client: httpx.AsyncClient, world: World
+):
+    secret, _ = await make_token(client, world, "sessions:read")
+    summary = {
+        "id", "projectId", "status", "title", "severity", "url", "startedAt", "endedAt",
+        "ticketStatus", "ticketUrl", "triage", "assigneeId", "priority",
+    }  # fmt: skip
+    failed, text = await call(client, secret, "list_sessions", {"limit": 2})
+    rows = json.loads(text)["sessions"]
+    assert not failed and rows and all(set(row) == summary for row in rows)
+    failed, text = await call(client, secret, "list_sessions", {"limit": 1, "view": "full"})
+    assert not failed and "transcript" in json.loads(text)["sessions"][0]
+    failed, text = await call(
+        client, secret, "list_sessions", {"limit": 1, "fields": "title,usage"}
+    )
+    assert not failed and set(json.loads(text)["sessions"][0]) == {"id", "title", "usage"}
+    failed, text = await call(client, secret, "list_sessions", {"fields": "title,nope"})
+    error = failure(text)
+    assert failed and error["code"] == "invalid_fields" and "transcript" in error["allowed"]
+    tools = {t["name"]: t for t in (await rpc(client, secret, "tools/list"))["result"]["tools"]}
+    sessions = tools["list_sessions"]["outputSchema"]["properties"]["sessions"]["items"]
+    assert sessions["required"] == ["id"]  # trimmed rows still match the schema
+
+
+async def test_every_answer_says_how_much_of_the_budget_is_left(services: Services, world: World):
+    clock = [0.0]
+    limited = dataclasses.replace(
+        services, token_limiter=RateLimiter(10, monotonic=lambda: clock[0])
+    )
+    async with api_client(make_platform_app(limited)) as client:
+        secret, _ = await make_token(client, world, "projects:read")
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        first = await client.post("/mcp", json=message, headers=bearer(secret))
+        assert (
+            first.headers["RateLimit-Limit"] == "10"
+            and first.headers["RateLimit-Remaining"] == "10"
+        )
+        call_message = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "list_projects", "arguments": {}},
+        }
+        spent = await client.post("/mcp", json=call_message, headers=bearer(secret))
+        assert spent.headers["RateLimit-Remaining"] == "9"  # the call's own number
+        peeked = await client.post("/mcp", json=message, headers=bearer(secret))
+        assert peeked.headers["RateLimit-Remaining"] == "9"  # asking costs nothing
+
+
+async def test_an_agent_can_get_the_install_snippet_with_this_servers_addresses(
+    client: httpx.AsyncClient, world: World
+):
+    secret, _ = await make_token(client, world, "projects:read")
+    failed, text = await call(
+        client,
+        secret,
+        "get_install_snippet",
+        {"project_id": world.a.project_id, "framework": "react"},
+    )
+    snippet = json.loads(text)
+    assert not failed and snippet["framework"] == "react" and snippet["snippet"] == snippet["react"]
+    # The in-process call carries the caller's own host, so the snippet names the address the agent used.
+    assert snippet["apiUrl"] == "http://test"
+    assert snippet["loaderUrl"].endswith("/sdk/loader.js") and snippet["publicKey"].startswith(
+        "pk_"
+    )
+    failed, text = await call(
+        client,
+        secret,
+        "get_install_snippet",
+        {"project_id": world.a.project_id, "framework": "vue"},
+    )
+    assert failed and failure(text)["allowed"] == ["html", "next-app", "react"]
+
+
+async def test_a_tool_that_returns_a_secret_says_to_store_it(
+    client: httpx.AsyncClient, world: World
+):
+    secret, _ = await make_token(client, world, *ALL)
+    tools = {t["name"]: t for t in (await rpc(client, secret, "tools/list"))["result"]["tools"]}
+    for name in ("create_webhook", "rotate_webhook_secret", "create_invite", "resend_invite"):
+        assert "secret store" in tools[name]["description"], name
+    assert "secret store" not in tools["create_project"]["description"]
+    initialized = (await rpc(client, secret, "initialize", {}))["result"]["instructions"]
+    assert "secret store" in initialized and "get_install_snippet" in initialized
+
+
+async def test_a_local_tool_is_offered_to_every_token_and_answers_in_process(
+    client: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+):
+    from app.tenancy.errors import Invalid
+
+    async def echo(app: FastAPI, actor: Any, args: dict[str, Any]) -> dict[str, Any]:
+        if args["word"] == "bad":
+            raise Invalid("invalid_name", field="word", allowed=["good"])
+        return {"echo": args["word"], "org": actor.api_token.org_id}
+
+    tool = mcp_module.LocalTool(
+        name="echo_word",
+        title="Echo a word",
+        description="Says it back.",
+        schema={
+            "type": "object",
+            "properties": {"word": {"type": "string", "maxLength": 5}},
+            "required": ["word"],
+            "additionalProperties": False,
+        },
+        handler=echo,
+        output_schema={"type": "object"},
+        open_world=True,
+    )
+    monkeypatch.setitem(mcp_module.LOCAL_TOOLS, tool.name, tool)
+    nothing, _ = await make_token(client, world, "org:read")  # the least a token can hold
+    listed = {t["name"]: t for t in (await rpc(client, nothing, "tools/list"))["result"]["tools"]}
+    assert listed["echo_word"]["annotations"] == {
+        "title": "Echo a word",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    }
+    result = (
+        await rpc(client, nothing, "tools/call", {"name": "echo_word", "arguments": {"word": "hi"}})
+    )["result"]
+    assert not result["isError"] and result["structuredContent"] == {
+        "echo": "hi",
+        "org": world.a.org_id,
+    }
+    failed, text = await call(client, nothing, "echo_word", {"word": "bad"})
+    assert failed and failure(text) == {
+        "code": "invalid_name",
+        "message": "A name must be 1 to 120 characters (80 for a token name).",
+        "field": "word",
+        "allowed": ["good"],
+    }
+    failed, text = await call(client, nothing, "echo_word", {"word": "toolongword"})
+    assert failed and failure(text)["allowed"] == {"maxLength": 5}
+    failed, text = await call(client, nothing, "echo_word", {})
+    assert failed and failure(text)["field"] == "word"

@@ -82,7 +82,14 @@ async def test_google_sign_in_creates_an_account_once(
     assert again.json()["user"]["id"] == user["id"]
     assert await world.raw["users"].count_documents({"google_sub": "g-100"}) == 1
     me = await client.get("/api/v1/me", headers=bearer(first.json()["token"]))
-    assert me.json() == {"user": {**user, "pictureUrl": None}, "orgs": []}
+    assert me.json() | {"apiUrl": "", "loaderUrl": "", "dashboardUrl": "", "docsUrl": ""} == {
+        "user": {**user, "pictureUrl": None},
+        "orgs": [],
+        "apiUrl": "",
+        "loaderUrl": "",
+        "dashboardUrl": "",
+        "docsUrl": "",
+    }
 
 
 async def test_the_token_is_stored_only_as_a_hash(

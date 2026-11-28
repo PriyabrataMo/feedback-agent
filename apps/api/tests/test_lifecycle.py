@@ -197,9 +197,17 @@ async def test_an_admin_reads_and_sets_the_retention_and_it_is_audited(
 ) -> None:
     auth = bearer(world.a.token)
     got = await client.get(org_url(world, "/retention"), headers=auth)
-    assert got.json() == {"retentionDays": 90, "default": 90, "min": 7, "max": 365}
+    assert got.json() == {
+        "retentionDays": 90,
+        "custom": False,
+        "default": 90,
+        "min": 7,
+        "max": 365,
+        "deletionGraceDays": 7,
+    }
     put = await client.put(org_url(world, "/retention"), json={"days": 30}, headers=auth)
     assert put.status_code == 200 and put.json()["retentionDays"] == 30
+    assert put.json()["custom"] is True
     assert (await client.get(org_url(world, "/retention"), headers=auth)).json()[
         "retentionDays"
     ] == 30
@@ -210,7 +218,7 @@ async def test_an_admin_reads_and_sets_the_retention_and_it_is_audited(
         "days": 30
     }
     reset = await client.put(org_url(world, "/retention"), json={"days": None}, headers=auth)
-    assert reset.json()["retentionDays"] == 90
+    assert (reset.json()["retentionDays"], reset.json()["custom"]) == (90, False)
     assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
 
 

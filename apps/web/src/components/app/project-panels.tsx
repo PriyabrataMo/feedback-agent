@@ -34,6 +34,7 @@ import { FormError, Lozenge } from "./bits";
 import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { Field } from "./field";
+import { InstallHint } from "./install-hints";
 import { LocalTime } from "./local-time";
 import { RelativeTime } from "./relative-time";
 import { time, useSort } from "./sort";
@@ -508,6 +509,18 @@ export function InstallSnippets({
         aria-labelledby={`snippet-tab-${tab}`}
       >
         <CodeBlock code={code[tab]} />
+        <div className="mt-3 space-y-1.5 text-body text-muted-foreground">
+          <p>
+            <strong className="font-semibold text-foreground">Where: </strong>
+            <InstallHint tab={tab} part="where" />
+          </p>
+          <p>
+            <strong className="font-semibold text-foreground">
+              Check it:{" "}
+            </strong>
+            <InstallHint tab={tab} part="confirm" />
+          </p>
+        </div>
       </div>
     </div>
   );

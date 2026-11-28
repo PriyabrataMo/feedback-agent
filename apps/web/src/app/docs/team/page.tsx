@@ -35,6 +35,7 @@ export default function TeamPage() {
             ["Rename the organisation; see the audit log", no, no, yes, yes],
             ["Retry a failed ticket", no, no, yes, yes],
             ["Make, demote or remove owners", no, no, no, yes],
+            ["Delete a project (erased after 7 days)", no, no, no, yes],
           ]}
         />
         <p>

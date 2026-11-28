@@ -10,6 +10,7 @@ const TOC = [
   ["origins", "Allowed origins"],
   ["rotate", "Rotating a key"],
   ["pause", "Pausing a project"],
+  ["delete", "Deleting a project"],
   ["security", "How your data is protected"],
 ] as const;
 
@@ -96,6 +97,38 @@ export default function ApiKeysPage() {
           To stop new reports without pausing, you can also set the hourly or
           monthly limit to 0.
         </p>
+      </Section>
+
+      <Section id="delete" title="Deleting a project">
+        <p>
+          Only an <strong>owner</strong> can delete a project: choose{" "}
+          <strong>Delete project</strong> at the bottom of the project page and
+          type the project’s slug to confirm. Admins can pause a project but not
+          delete it, and an API token can never delete one.
+        </p>
+        <Ul>
+          <li>
+            <strong>At once</strong>, the project is hidden. It leaves the
+            dashboard, nobody can open its sessions, and its widget stops
+            accepting reports on every site that uses its keys (within 30
+            seconds, as when a key is revoked).
+          </li>
+          <li>
+            <strong>After 7 days</strong>, it is erased for good: its keys,
+            sessions, recordings, replays, integrations and delivery log. The
+            organisation’s audit log keeps a record that it was deleted, and by
+            whom. Tickets already created in Linear or GitHub, and webhooks
+            already sent, stay where they are.
+          </li>
+        </Ul>
+        <Callout title="Changed your mind?">
+          <p>
+            Contact support within the 7 days and give them the project’s ID (
+            <C>prj_…</C>, shown at the top of its page). They can restore it as
+            it was, paused or active. After the 7 days nothing can bring it
+            back. To stop reports but keep the data, pause the project instead.
+          </p>
+        </Callout>
       </Section>
 
       <Section id="security" title="How your data is protected">

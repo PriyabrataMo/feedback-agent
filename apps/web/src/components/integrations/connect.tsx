@@ -39,7 +39,7 @@ import {
 
 type Ids = { orgId: string; projectId: string };
 
-const EVENT_LABEL: Record<string, string> = {
+export const EVENT_LABEL: Record<string, string> = {
   "session.completed": "Session completed",
   "ticket.created": "Ticket created",
 };

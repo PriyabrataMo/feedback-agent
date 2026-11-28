@@ -21,7 +21,7 @@ import httpx
 from .. import logs
 from ..mail import jobs as mail_jobs
 from ..state import Services
-from ..tenancy import finalize, lifecycle
+from ..tenancy import finalize, lifecycle, project_deletion
 from ..tenancy import jobs as queue_jobs
 from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope
@@ -51,6 +51,7 @@ JOBS: dict[str, queue_jobs.Handler] = {
     "finalize": finalize.run,
     "expire": lifecycle.expire,
     "purge_org": lifecycle.purge_org,
+    "purge_project": project_deletion.purge_project,
 }
 
 
@@ -92,7 +93,7 @@ class DeliveryWorker:
         self._queue = Queue(self._mongo)
         self._mail = Queue(self._mongo, "email_queue", "email_jobs")
         self._jobs = Queue(self._mongo, "job_queue", "jobs")
-        self._scheduler = lifecycle.Scheduler(services)
+        self._scheduler = project_deletion.Scheduler(services)
         self._next_tick = 0.0
         self._tickets = replace(
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
@@ -240,6 +241,9 @@ class DeliveryWorker:
     async def process(self, doc: dict[str, Any]) -> None:
         now = self._clock.now()
         views = self._mongo.project(ProjectScope.of_row(doc))
+        if await self._project_deleting(doc):
+            # Its owner deleted it: nothing is sent for it, and nothing is lost if an operator brings it back.
+            return await self._defer(views, doc, now + timedelta(hours=1), "project_deleting")
         dest = await views.coll("destinations").find_one(
             {"_id": doc["destination_id"]}, reveal=SECRETS
         )
@@ -279,6 +283,14 @@ class DeliveryWorker:
         else:
             await self._succeed(doc, dest, result, code, _ms(started))
 
+    async def _project_deleting(self, doc: dict[str, Any]) -> bool:
+        project = await (
+            self._mongo.org(OrgScope.of_row(doc))
+            .coll("projects")
+            .find_one({"_id": doc["project_id"]}, projection={"status": 1})
+        )
+        return project is not None and project["status"] == "deleting"
+
     async def _send(
         self,
         views: Any,
@@ -294,6 +306,13 @@ class DeliveryWorker:
             if session is None:
                 raise TicketError("the session no longer exists")
             draft = replace(await self._draft(views, session), idempotency_key=doc["key"])
+            if edited := doc.get("data"):
+                # A send by hand (app/integrations/issues.py) carries the title and body the person settled on.
+                draft = replace(
+                    draft,
+                    title=edited.get("title") or draft.title,
+                    body_markdown=edited.get("body") or draft.body_markdown,
+                )
         config = dest.get("config") or {}
         if dest["kind"] == "linear":
             assert draft is not None and conn is not None

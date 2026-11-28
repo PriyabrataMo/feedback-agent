@@ -1,81 +1,21 @@
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  test,
-} from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json";
-import { commands, type Io } from "../src/commands";
+import { commands } from "../src/commands";
 import { DEFAULT_API_URL, settings } from "../src/config";
-import { run } from "../src/main";
-import { ME, OTHER_TOKEN, TOKEN, fakeApi, type Seen } from "./fake-api";
+import { ME, OTHER_TOKEN, TOKEN, fakeApi } from "./fake-api";
+import { kit } from "./kit";
 
-const fake = fakeApi();
-let home = "";
-beforeEach(() => {
-  fake.reset();
-  home = mkdtempSync(join(tmpdir(), "showbug-cli-"));
-});
-afterEach(() => rmSync(home, { recursive: true, force: true }));
-afterAll(() => fake.stop());
-
-const CONFIG = () => join(home, "showbug", "config.json");
-const saveFile = (cfg: object) => {
-  mkdirSync(join(home, "showbug"), { recursive: true });
-  writeFileSync(CONFIG(), JSON.stringify(cfg));
-};
-const line = (s: Seen) => `${s.method} ${s.path.replace("/api/v1", "")}`;
-
-type Opts = {
-  env?: Record<string, string>;
-  stdin?: string;
-  tty?: boolean;
-  answers?: string[];
-};
-
-/** Runs the CLI in-process against the fake API; sleeps are recorded, not waited for. */
-async function sb(args: string[], o: Opts = {}) {
-  const out: string[] = [];
-  const err: string[] = [];
-  const sleeps: number[] = [];
-  const asked: { prompt: string; hidden?: boolean }[] = [];
-  const io: Io = {
-    env: {
-      HOME: home,
-      XDG_CONFIG_HOME: home,
-      SHOWBUG_TOKEN: TOKEN,
-      SHOWBUG_API_URL: fake.url,
-      SHOWBUG_ORG: "org_1",
-      ...o.env,
-    },
-    out: (s) => void out.push(s),
-    err: (s) => void err.push(s),
-    tty: !!o.tty,
-    readStdin: async () => o.stdin ?? "",
-    ask: async (prompt, hidden) => {
-      asked.push({ prompt, hidden });
-      return o.answers?.shift() ?? "";
-    },
-    sleep: async (ms) => void sleeps.push(ms),
-  };
-  const code = await run(args, io);
-  const r = { code, out: out.join(""), err: err.join(""), sleeps, asked };
-  expect(r.out + r.err).not.toContain(TOKEN); // no command may ever print the token
-  return r;
-}
+const k = kit();
+const { fake, sb, saveFile, line } = k;
+const CONFIG = k.config;
 
 describe("login, logout, whoami", () => {
   test("login checks the token with /me, then saves a private config", async () => {
@@ -91,7 +31,7 @@ describe("login, logout, whoami", () => {
       org: "org_1",
     });
     expect(statSync(CONFIG()).mode & 0o777).toBe(0o600);
-    expect(statSync(join(home, "showbug")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(k.home(), "showbug")).mode & 0o777).toBe(0o700);
     for (const text of [
       "Jane Doe <jane@acme.com>",
       "Acme (org_1), role admin",
@@ -115,23 +55,11 @@ describe("login, logout, whoami", () => {
     expect(JSON.parse(readFileSync(CONFIG(), "utf8")).token).toBe(TOKEN);
   });
 
-  test("login on a terminal prompts without echo", async () => {
-    const r = await sb(["login"], {
-      env: { SHOWBUG_TOKEN: "" },
-      tty: true,
-      answers: [TOKEN],
-    });
-    expect(r.code).toBe(0);
-    expect(r.asked).toEqual([
-      { prompt: expect.stringContaining("token"), hidden: true },
-    ]);
-  });
-
   test("a token of the wrong shape is rejected without a network call", async () => {
     for (const args of [
       ["--token", "sbp_short"],
       ["--token", `dbt_${"a".repeat(43)}`],
-      [],
+      ["--stdin"], // nothing on stdin
     ]) {
       const r = await sb(["login", ...args], { env: { SHOWBUG_TOKEN: "" } });
       expect(r.code).toBe(2);
@@ -454,9 +382,9 @@ describe("pagination", () => {
     expect(Object.keys(body)).toEqual(["sessions", "nextCursor"]);
     expect(body.nextCursor).toBeNull();
     expect(fake.seen.map((s) => s.query)).toEqual([
-      { limit: "2" },
-      { limit: "2", cursor: "c2" },
-      { limit: "2", cursor: "c4" },
+      { limit: "2", view: "summary" },
+      { limit: "2", cursor: "c2", view: "summary" },
+      { limit: "2", cursor: "c4", view: "summary" },
     ]);
   });
 
@@ -479,7 +407,11 @@ describe("pagination", () => {
 
   test("filters become query parameters", async () => {
     await sb(["sessions", "list", "--project", "prj_1", "--status", "ended"]);
-    expect(fake.seen[0].query).toEqual({ project: "prj_1", status: "ended" });
+    expect(fake.seen[0].query).toEqual({
+      project: "prj_1",
+      status: "ended",
+      view: "summary",
+    });
   });
 });
 
@@ -597,33 +529,33 @@ describe("configuration", () => {
   test("defaults, and flags > env > config file", () => {
     expect(settings({}, {}, {}).apiUrl).toBe(DEFAULT_API_URL);
     expect(DEFAULT_API_URL).toBe("https://api.showbugai.com");
-    expect(settings({ SHOWBUG_API_URL: "http://x.test/" }, {}, {}).apiUrl).toBe(
-      "http://x.test",
-    );
-    const file = { apiUrl: "http://file.test", token: "file", org: "o_file" };
+    expect(
+      settings({ SHOWBUG_API_URL: "https://x.test/" }, {}, {}).apiUrl,
+    ).toBe("https://x.test");
+    const file = { apiUrl: "https://file.test", token: "file", org: "o_file" };
     const env = {
-      SHOWBUG_API_URL: "http://env.test",
+      SHOWBUG_API_URL: "https://env.test",
       SHOWBUG_TOKEN: "env",
       SHOWBUG_ORG: "o_env",
     };
     expect(settings({}, {}, file)).toEqual({
-      apiUrl: "http://file.test",
+      apiUrl: "https://file.test",
       token: "file",
       org: "o_file",
     });
     expect(settings(env, {}, file)).toEqual({
-      apiUrl: "http://env.test",
+      apiUrl: "https://env.test",
       token: "env",
       org: "o_env",
     });
     expect(
       settings(
         env,
-        { apiUrl: "http://flag.test", token: "flag", org: "o_flag" },
+        { apiUrl: "https://flag.test", token: "flag", org: "o_flag" },
         file,
       ),
     ).toEqual({
-      apiUrl: "http://flag.test",
+      apiUrl: "https://flag.test",
       token: "flag",
       org: "o_flag",
     });
@@ -693,13 +625,12 @@ describe("configuration", () => {
     expect(line(fake.seen[0])).toBe("GET /orgs/org_1/projects");
   });
 
-  test("add-github's --github-token is the GitHub token and the global --token stays the Showbug credential", async () => {
+  test("connections add-github's --github-token is the GitHub token and the global --token stays the Showbug credential", async () => {
     fake.echo = true;
     const r = await sb(
       [
-        "integrations",
+        "connections",
         "add-github",
-        "prj_1",
         "--token",
         TOKEN,
         "--github-token",
@@ -799,15 +730,81 @@ describe("command table against the contract", () => {
       },
     },
     {
-      args: ["integrations", "add-linear", "prj_1", "--api-key", "lin_x"],
-      req: `POST ${I}/linear/api-key`,
+      args: [
+        "integrations",
+        "add-linear",
+        "prj_1",
+        "--connection",
+        "con_1",
+        "--team-id",
+        "t1",
+        "--team-name",
+        "Web",
+        "--label-ids",
+        "l1,l2",
+      ],
+      req: `POST ${I}`,
+      body: {
+        kind: "linear",
+        connectionId: "con_1",
+        teamId: "t1",
+        teamName: "Web",
+        labelIds: ["l1", "l2"],
+      },
+    },
+    {
+      args: [
+        "integrations",
+        "add-github",
+        "prj_1",
+        "--connection",
+        "con_2",
+        "--repo",
+        "acme/app",
+        "--repo-id",
+        "42",
+        "--labels",
+        "bug,triage",
+      ],
+      req: `POST ${I}`,
+      body: {
+        kind: "github",
+        connectionId: "con_2",
+        repo: "acme/app",
+        repoId: "42",
+        labels: ["bug", "triage"],
+      },
+    },
+    { args: ["connections", "list"], req: "GET /orgs/org_1/connections" },
+    {
+      args: ["connections", "add-linear", "--api-key", "lin_x"],
+      req: "POST /orgs/org_1/connections/linear/api-key",
       body: { apiKey: "lin_x" },
     },
     {
-      args: ["integrations", "add-github", "prj_1", "--github-token", "ghp_x"],
-      req: `POST ${I}/github/pat`,
+      args: ["connections", "add-github", "--github-token", "ghp_x"],
+      req: "POST /orgs/org_1/connections/github/pat",
       body: { token: "ghp_x" },
     },
+    {
+      args: ["connections", "options", "con_1", "--team", "team_1"],
+      req: "GET /orgs/org_1/connections/con_1/options",
+      query: { team: "team_1" },
+    },
+    {
+      args: ["connections", "test", "con_1"],
+      req: "POST /orgs/org_1/connections/con_1/test",
+    },
+    {
+      args: ["connections", "remove", "con_1", "--yes"],
+      req: "DELETE /orgs/org_1/connections/con_1",
+    },
+    {
+      args: ["snippet", "prj_1", "--framework", "next-app", "--key", "key_1"],
+      req: `GET ${P}/install`,
+      query: { framework: "next-app", key: "key_1" },
+    },
+    { args: ["tokens", "list"], req: "GET /orgs/org_1/tokens" },
     {
       args: [
         "integrations",
@@ -876,7 +873,42 @@ describe("command table against the contract", () => {
       args: ["deliveries", "retry", "prj_1", "del_1"],
       req: `POST ${I}/deliveries/del_1/retry`,
     },
-    { args: ["sessions", "list"], req: "GET /orgs/org_1/sessions" },
+    {
+      args: ["sessions", "list"],
+      req: "GET /orgs/org_1/sessions",
+      query: { view: "summary" },
+    },
+    {
+      args: [
+        "sessions",
+        "list",
+        "--q",
+        "cart",
+        "--from",
+        "2026-11-01T00:00:00Z",
+        "--to",
+        "2026-11-30T00:00:00Z",
+        "--order",
+        "asc",
+        "--full",
+        "--limit",
+        "5",
+      ],
+      req: "GET /orgs/org_1/sessions",
+      query: {
+        q: "cart",
+        from: "2026-11-01T00:00:00Z",
+        to: "2026-11-30T00:00:00Z",
+        order: "asc",
+        view: "full",
+        limit: "5",
+      },
+    },
+    {
+      args: ["sessions", "list", "--fields", "id,title"],
+      req: "GET /orgs/org_1/sessions",
+      query: { fields: "id,title" },
+    },
     {
       args: ["sessions", "get", "ses_1"],
       req: "GET /orgs/org_1/sessions/ses_1",
@@ -940,10 +972,22 @@ describe("command table against the contract", () => {
     "keys create",
     "invites create",
     "invites resend",
+    "connections add-linear",
+    "connections add-github",
     "integrations add-webhook",
     "integrations add-linear",
     "integrations add-github",
   ];
+  // Commands that are more than one request, a file or a wait have their own tests, in the files named here.
+  const OWN: Record<string, string> = {
+    login: "login.test.ts",
+    logout: "cli.test.ts",
+    init: "init.test.ts",
+    doctor: "doctor.test.ts",
+    "sessions open": "sessions.test.ts",
+    "sessions download": "sessions.test.ts",
+    "integrations options": "integrations.test.ts",
+  };
   const nameOf = (args: string[]) =>
     commands
       .find((c) => c.words.every((w, i) => args[i] === w))!
@@ -952,10 +996,12 @@ describe("command table against the contract", () => {
   test("every command is covered here", () => {
     const names = commands
       .map((c) => c.words.join(" "))
-      .filter((n) => n !== "login" && n !== "logout");
+      .filter((n) => !(n in OWN));
     expect([...new Set(MAP.map((m) => nameOf(m.args)))].sort()).toEqual(
       names.sort(),
     );
+    for (const own of Object.keys(OWN))
+      expect(commands.some((c) => c.words.join(" ") === own)).toBe(true);
   });
 
   for (const m of MAP)
@@ -993,8 +1039,8 @@ describe("process", () => {
     const p = Bun.spawn([...entry, ...args], {
       env: {
         PATH: process.env.PATH ?? "",
-        HOME: home,
-        XDG_CONFIG_HOME: home,
+        HOME: k.home(),
+        XDG_CONFIG_HOME: k.home(),
         SHOWBUG_API_URL: fake.url,
         ...env,
       },
@@ -1027,7 +1073,7 @@ describe("process", () => {
   });
 
   test("login from stdin, then commands use the saved config", async () => {
-    const login = await proc(["login"], `${TOKEN}\n`);
+    const login = await proc(["login", "--stdin"], `${TOKEN}\n`);
     expect(login.code).toBe(0);
     expect(login.out).toContain("Acme (org_1)");
     expect(statSync(CONFIG()).mode & 0o777).toBe(0o600);

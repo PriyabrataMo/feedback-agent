@@ -500,6 +500,10 @@ type OrgCollection = Literal[
     "idempotency_keys",
     "email_jobs",
     "jobs",
+    "saved_views",
+    "share_links",
+    "comments",
+    "notification_prefs",
 ]
 type ProjectCollection = Literal[
     "project_keys",
@@ -510,8 +514,10 @@ type ProjectCollection = Literal[
     "deliveries",
     "oauth_states",
     "jobs",
+    "share_links",
+    "comments",
 ]
-type IdentityName = Literal["users", "auth_tokens"]
+type IdentityName = Literal["users", "auth_tokens", "device_codes"]
 
 _ORG_ORDER: Final = (
     # Children first, so a purge interrupted half way never leaves rows pointing at a missing parent.
@@ -523,13 +529,31 @@ _ORG_ORDER: Final = (
     "oauth_states",
     "destinations",
     "connections",
+    "share_links",
+    "comments",
     "sessions",
     "project_keys",
     "api_tokens",
     "invites",
+    "saved_views",
+    "notification_prefs",
     "memberships",
     "audit_events",
     "projects",
+)
+
+# What one project owns, children first (a delivery names its destination and its session). Its audit events are
+# left out on purpose: the org's audit log is the record that the project existed, was deleted, and by whom.
+_PROJECT_ORDER: Final = (
+    "usage_counters",
+    "jobs",
+    "deliveries",
+    "oauth_states",
+    "destinations",
+    "share_links",
+    "comments",
+    "sessions",
+    "project_keys",
 )
 
 
@@ -676,6 +700,88 @@ class ProjectDb:
             scope_filter=fields,
             insert_fields=fields,
         )
+
+    def _own(self) -> dict[str, str]:
+        return {"org_id": self._org_id, "project_id": self._project_id}
+
+    async def count_all(self) -> dict[str, int]:
+        """Rows this project still owns, per collection, its own row included. After a purge every value is zero."""
+        counts: dict[str, int] = {}
+        with translate_errors("project"):
+            for name in _PROJECT_ORDER:
+                counts[name] = await self._db[name].count_documents(
+                    self._own(), maxTimeMS=MAX_TIME_MS, comment=self._comment, session=self._session
+                )
+            counts["projects"] = await self._db["projects"].count_documents(
+                {"_id": self._project_id, "org_id": self._org_id},
+                maxTimeMS=MAX_TIME_MS,
+                comment=self._comment,
+                session=self._session,
+            )
+        return counts
+
+    async def mark_deleting(self, *, now: datetime | None = None) -> bool:
+        """
+        Start deleting this project: `active` or `suspended` -> `deleting`, once. Atomic, so two owners pressing the
+        button cannot both start it; returns whether this call made the change. A tenant's own edits can never reach
+        `deleting` (tenancy/projects.py only writes `active` and `suspended`), and it hides the project at once and
+        stops its widget (tenancy/sdk_keys.py). The status it had is kept in `status_before`, so an operator can bring
+        the project back as it was.
+        """
+        stamp = now or datetime.now(UTC)
+        with translate_errors("project"):
+            res = await self._db["projects"].update_one(
+                {
+                    "_id": self._project_id,
+                    "org_id": self._org_id,
+                    "status": {"$in": ["active", "suspended"]},
+                },
+                # A pipeline, so `$status` is read in the same atomic step that replaces it.
+                [
+                    {
+                        "$set": {
+                            "status_before": "$status",
+                            "status": "deleting",
+                            "deleting_at": stamp,
+                            "updated_at": stamp,
+                        }
+                    }
+                ],
+                comment=self._comment,
+                session=self._session,
+            )
+        return res.modified_count == 1
+
+    async def purge_all(self) -> dict[str, int]:
+        """
+        Delete every row the project owns, children before parents, the project row last. Its audit events stay.
+        Refuses unless the project is already marked `deleting`, and is safe to run again after a crash: a project
+        row that is gone is where it ends. The final delete names `deleting` too, so a project an operator brought
+        back while this ran is never removed.
+        """
+        with translate_errors("project"):
+            row = await self._db["projects"].find_one(
+                {"_id": self._project_id, "org_id": self._org_id},
+                {"status": 1},
+                max_time_ms=MAX_TIME_MS,
+                comment=self._comment,
+                session=self._session,
+            )
+            if row is not None and row.get("status") != "deleting":
+                raise TenancyViolation("a project must be marked deleting before it can be purged")
+            deleted: dict[str, int] = {}
+            for name in _PROJECT_ORDER:
+                res = await self._db[name].delete_many(
+                    self._own(), comment=self._comment, session=self._session
+                )
+                deleted[name] = res.deleted_count
+            gone = await self._db["projects"].delete_one(
+                {"_id": self._project_id, "org_id": self._org_id, "status": "deleting"},
+                comment=self._comment,
+                session=self._session,
+            )
+            deleted["projects"] = gone.deleted_count
+        return deleted
 
 
 class IdentityDb:

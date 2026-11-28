@@ -69,9 +69,10 @@ async def test_a_failed_test_is_never_retried_into_the_queue(
 
     with pytest.raises(NotFound):
         await manage.retry_delivery(services, actor, access, world.a.project_id, dead["id"])
+    # The session page's "send ticket" is the other way in, and a test event carries the session id "test".
     session = SimpleNamespace(id="test", project_id=world.a.project_id)
     await manage.retry_session(services, access, session)
-    assert (await _log(services, world, access))[0]["status"] == "dead"
+    assert (await world.raw["deliveries"].find_one({"_id": dead["id"]}))["status"] == "dead"
     assert await world.raw["deliveries"].count_documents({"status": "pending", "test": True}) == 0
 
 

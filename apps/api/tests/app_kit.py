@@ -335,14 +335,28 @@ def make_platform_app(services: Services) -> FastAPI:
     document and `/mcp`, plus what those routes read from `app.state`. Integrations calls go to a fake
     provider that always answers 500, so a test that does not mean to reach one finds out.
     """
+    from app import docs_tools
     from app.openapi import install_openapi
-    from app.routes import dashboard, integrations, mcp, org_sessions, tokens
+    from app.routes import (
+        comments,
+        dashboard,
+        device,
+        install,
+        integrations,
+        mcp,
+        org_sessions,
+        tokens,
+    )
 
+    docs_tools.register()  # `create_app` does, and the tools list is part of what /mcp answers
     app = make_app(
         services,
         dashboard.router,
+        install.router,
+        device.router,
         tokens.router,
         org_sessions.router,
+        comments.router,
         integrations.router,
         integrations.connections,
         integrations.public,
@@ -392,17 +406,25 @@ def sdk_headers(
     return headers
 
 
-def assert_error(response: httpx.Response, status: int, code: str) -> None:
+ERROR_KEYS = {"code", "message", "field", "allowed", "requiredScope"}
+
+
+def assert_error(response: httpx.Response, status: int, code: str, **details: object) -> None:
     """
-    Every failure of the management API is `{"error": {"code", "message"}}` with `Cache-Control: no-store`
-    and nothing else: a program branches on `code`, and `message` is a fixed sentence that never echoes input.
+    Every failure of the management API is `{"error": {"code", "message"}}` with `Cache-Control: no-store`, plus
+    `field`, `allowed` and `requiredScope` when there is something to correct, and nothing else: a program
+    branches on `code`, and `message` never echoes input. Pass `field=...`, `allowed=...` or `requiredScope=...`
+    to check them.
     """
     assert response.status_code == status, response.text
     body = response.json()
     assert set(body) == {"error"}, body
-    assert set(body["error"]) == {"code", "message"}, body
-    assert body["error"]["code"] == code, body
-    assert isinstance(body["error"]["message"], str) and body["error"]["message"], body
+    error = body["error"]
+    assert {"code", "message"} <= set(error) <= ERROR_KEYS, body
+    assert error["code"] == code, body
+    assert isinstance(error["message"], str) and error["message"], body
+    for key, value in details.items():
+        assert error.get(key) == value, body
     assert response.headers.get("cache-control") == "no-store"
 
 

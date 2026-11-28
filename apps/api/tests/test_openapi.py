@@ -73,6 +73,9 @@ CONTRACT = {
     ("POST", f"{ORG}/projects", "createProject"),
     ("GET", PROJECT, "getProject"),
     ("PATCH", PROJECT, "updateProject"),
+    ("DELETE", PROJECT, "deleteProject"),
+    ("GET", f"{PROJECT}/install", "getInstallSnippet"),
+    ("POST", f"{PROJECT}/verify", "verifyInstall"),
     ("GET", f"{PROJECT}/origins", "listAllowedOrigins"),
     ("POST", f"{PROJECT}/origins", "addAllowedOrigin"),
     ("DELETE", f"{PROJECT}/origins", "removeAllowedOrigin"),
@@ -96,11 +99,20 @@ CONTRACT = {
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/test", "testIntegration"),
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/rotate-secret", "rotateWebhookSecret"),
     ("GET", f"{ORG}/sessions", "listSessions"),
+    ("GET", f"{ORG}/sessions/counts", "getSessionTriageCounts"),
+    ("POST", f"{ORG}/sessions/bulk", "bulkUpdateSessions"),
     ("GET", f"{ORG}/sessions/{{session_id}}", "getSession"),
+    ("PATCH", f"{ORG}/sessions/{{session_id}}", "updateSession"),
     ("GET", f"{ORG}/sessions/{{session_id}}/events", "getSessionEvents"),
     ("GET", f"{ORG}/sessions/{{session_id}}/media", "getSessionMedia"),
     ("POST", f"{ORG}/sessions/{{session_id}}/ticket/retry", "retrySessionTickets"),
+    ("GET", f"{ORG}/sessions/{{session_id}}/issue-draft", "getSessionIssueDraft"),
+    ("POST", f"{ORG}/sessions/{{session_id}}/issues", "createSessionIssue"),
     ("DELETE", f"{ORG}/sessions/{{session_id}}", "deleteSession"),
+    ("GET", f"{ORG}/sessions/{{session_id}}/comments", "listSessionComments"),
+    ("POST", f"{ORG}/sessions/{{session_id}}/comments", "createSessionComment"),
+    ("PATCH", f"{ORG}/sessions/{{session_id}}/comments/{{comment_id}}", "updateSessionComment"),
+    ("DELETE", f"{ORG}/sessions/{{session_id}}/comments/{{comment_id}}", "deleteSessionComment"),
 }
 DESTRUCTIVE = {
     "removeMember",
@@ -112,6 +124,8 @@ DESTRUCTIVE = {
     "disconnectConnection",
     "rotateWebhookSecret",
     "deleteSession",
+    "deleteProject",
+    "deleteSessionComment",
 }
 
 
@@ -156,7 +170,9 @@ async def test_the_document_is_openapi_3_1_and_says_who_it_is_for(client: httpx.
     assert [s["url"] for s in doc["servers"]][0] == "https://api.showbugai.com"
     scheme = doc["components"]["securitySchemes"]["bearerAuth"]
     assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
-    assert doc["security"] == [{"bearerAuth": []}]
+    assert doc["security"] == [{"bearerAuth": []}, {"sessionAuth": []}]
+    assert doc["components"]["securitySchemes"]["sessionAuth"]["scheme"] == "bearer"
+    assert "http://localhost:8000" in [s["url"] for s in doc["servers"]]
     assert {t["name"] for t in doc["tags"]} >= {"Projects", "API tokens", "Sessions"}
 
 
@@ -171,7 +187,7 @@ async def test_every_operation_is_described(client: httpx.AsyncClient):
         scope = op["x-required-scope"]
         assert scope is None or scope in scopes.SCOPES, label
         if scope is None and op.get("x-session-only"):
-            assert op["x-required-role"] == "admin" or path == "/api/v1/orgs", label
+            assert op["x-required-role"] in ("admin", "owner") or path == "/api/v1/orgs", label
         # Path parameters are all declared, and an operation that takes a body shows its schema.
         declared = {p["name"] for p in op.get("parameters", []) if p["in"] == "path"}
         in_path = {part[1:-1] for part in path.split("/") if part.startswith("{")}
@@ -181,6 +197,8 @@ async def test_every_operation_is_described(client: httpx.AsyncClient):
             assert content["schema"]["$ref"].startswith("#/components/schemas/"), label
         assert op["responses"], label
 
+
+ERROR_KEYS = {"code", "message", "field", "allowed", "requiredScope"}
 
 # The operations that take a JSON body, by id.
 BODY_OPERATIONS = {
@@ -198,6 +216,11 @@ BODY_OPERATIONS = {
     "createIntegration",
     "createWebhook",
     "updateIntegration",
+    "updateSession",
+    "bulkUpdateSessions",
+    "createSessionIssue",
+    "createSessionComment",
+    "updateSessionComment",
 }
 
 
@@ -241,10 +264,19 @@ async def test_every_failure_is_documented_in_the_one_error_shape(client: httpx.
                 schema = response["content"]["application/json"]["schema"]
                 assert schema == {"$ref": "#/components/schemas/Error"}, (label, status)
                 example = response["content"]["application/json"]["example"]["error"]
-                assert set(example) == {"code", "message"}
+                assert {"code", "message"} <= set(example) <= ERROR_KEYS
     error = doc["components"]["schemas"]["Error"]
     assert error["required"] == ["error"]
-    assert set(doc["components"]["schemas"]["ErrorBody"]["properties"]) == {"code", "message"}
+    body = doc["components"]["schemas"]["ErrorBody"]
+    assert set(body["properties"]) == ERROR_KEYS and body["required"] == ["code", "message"]
+    # An agent is shown what the extra keys look like where they matter.
+    scope = doc["paths"][f"{ORG}/projects"]["post"]["responses"]["403"]
+    assert (
+        scope["content"]["application/json"]["example"]["error"]["requiredScope"]
+        == "projects:write"
+    )
+    invalid = doc["paths"][f"{ORG}/sessions"]["get"]["responses"]["422"]
+    assert invalid["content"]["application/json"]["example"]["error"]["field"] == "status"
 
 
 async def test_destructive_operations_say_so_and_only_they_do(client: httpx.AsyncClient):
@@ -270,6 +302,8 @@ async def test_creates_document_the_idempotency_header(client: httpx.AsyncClient
         "createProjectKey",
         "createInvite",
         "createWebhook",
+        "createSessionComment",
+        "createSessionIssue",
         "createIntegration",
         "connectLinearApiKey",
         "connectGithubToken",
@@ -415,6 +449,13 @@ async def test_real_answers_parse_with_the_models_that_describe_them(
     check(list[dict[str, Any]], await get(f"{org}/sessions/{world.a.session_ids[1]}/events"))
     retry = await client.post(f"{org}/sessions/{world.a.session_ids[1]}/ticket/retry", headers=auth)
     check(m.TicketRetry, retry)
+    commenting = f"{org}/sessions/{world.a.session_ids[1]}/comments"
+    pinned = {"body": "Look at 0:42", "atMs": 42000, "mentions": [member.user_id]}
+    comment = check(m.Comment, await client.post(commenting, json=pinned, headers=auth), 201)
+    check(m.Comments, await get(commenting))
+    edited = await client.patch(f"{commenting}/{comment.id}", json={"body": "0:43"}, headers=auth)
+    check(m.Comment, edited)
+    assert (await client.delete(f"{commenting}/{comment.id}", headers=auth)).status_code == 204
     token = await client.post(
         f"{org}/tokens", json={"name": "t", "scopes": ["org:read"]}, headers=auth
     )
@@ -445,3 +486,77 @@ async def test_failures_parse_as_the_documented_error(client: httpx.AsyncClient,
         error = check(m.Error, response, status)
         assert error.error.code and error.error.message
     assert_error(cases[0][0], 401, "unauthenticated")
+
+
+# --- what an agent can rely on -------------------------------------------------------------------------
+
+
+async def test_every_operation_says_what_credential_it_needs(client: httpx.AsyncClient):
+    doc = await document(client)
+    for method, path, op in operations(doc):
+        label = f"{method} {path}"
+        scope = op["x-required-scope"]
+        if op.get("x-session-only"):
+            assert op["security"] == [{"sessionAuth": []}], label
+        else:
+            assert op["security"] == [
+                {"bearerAuth": [scope] if scope else []},
+                {"sessionAuth": []},
+            ], label
+
+
+async def test_every_request_body_has_an_example_its_model_accepts(client: httpx.AsyncClient):
+    doc = await document(client)
+    by_name = {model.__name__: model for model in m.REQUEST_MODELS}
+    assert set(m.REQUEST_EXAMPLES) == set(by_name)
+    shown = 0
+    for method, path, op in operations(doc):
+        if "requestBody" not in op:
+            continue
+        media = op["requestBody"]["content"]["application/json"]
+        model = by_name[media["schema"]["$ref"].rsplit("/", 1)[1]]
+        assert media["example"] == m.REQUEST_EXAMPLES[model.__name__], f"{method} {path}"
+        model.model_validate(media["example"])  # an example a client copies must be accepted
+        shown += 1
+    assert shown >= 16
+
+
+async def test_every_id_in_a_path_says_what_it_is_and_how_it_looks(client: httpx.AsyncClient):
+    doc = await document(client)
+    seen: set[str] = set()
+    for method, path, op in operations(doc):
+        for param in op.get("parameters", []):
+            if param["in"] != "path" or param["name"] == "provider":
+                continue
+            label = f"{method} {path} {param['name']}"
+            assert param["description"].strip() and param["schema"]["pattern"], label
+            assert param["schema"]["examples"][0].split("_")[0] in param["description"], label
+            seen.add(param["name"])
+    assert {"org_id", "project_id", "session_id", "key_id", "connection_id"} <= seen
+
+
+async def test_what_an_agent_should_know_names_operations_that_exist(client: httpx.AsyncClient):
+    from app import openapi as o
+
+    doc = await document(client)
+    ids = {op["operationId"] for _, _, op in operations(doc)}
+    named = o._OPEN_WORLD | o._READ_ONLY_POSTS | o._SECRET_ONCE | set(o._MCP_DEFAULTS)
+    assert named <= ids, sorted(named - ids)
+    flagged = {op["operationId"] for _, _, op in operations(doc) if op.get("x-open-world")}
+    assert flagged == o._OPEN_WORLD
+    verify = next(op for _, _, op in operations(doc) if op["operationId"] == "verifyInstall")
+    assert verify["x-read-only"] is True and verify["security"][0] == {
+        "bearerAuth": ["projects:read"]
+    }
+    listing = next(op for _, _, op in operations(doc) if op["operationId"] == "listSessions")
+    assert listing["x-mcp-defaults"] == {"view": "summary"}
+
+
+async def test_a_list_that_can_be_trimmed_says_only_the_id_is_certain(client: httpx.AsyncClient):
+    doc = await document(client)
+    schemas = doc["components"]["schemas"]
+    item = schemas["Sessions"]["properties"]["sessions"]["items"]
+    assert item == {"$ref": "#/components/schemas/SessionItem"}
+    assert schemas["SessionItem"]["required"] == ["id"]
+    assert set(schemas["SessionItem"]["properties"]) == set(schemas["Session"]["properties"])
+    assert "view" in {p["name"] for p in doc["paths"][f"{ORG}/sessions"]["get"]["parameters"]}

@@ -425,9 +425,11 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
             "oauth_states",
             "destinations",
             "connections",
+            "share_links",
             "sessions",
             "project_keys",
             "invites",
+            "saved_views",
             "memberships",
             "audit_events",
             "projects",
@@ -439,10 +441,12 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
         "usage_counters",
         "deliveries",
         "destinations",
+        "share_links",
         "sessions",
         "project_keys",
         "audit_events",
     )
+    assert deleted.index("share_links") < deleted.index("sessions")  # a link points at its session
     assert deleted.index("destinations") < deleted.index(
         "connections"
     )  # a destination points at one

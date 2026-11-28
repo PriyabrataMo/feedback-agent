@@ -44,6 +44,7 @@ const RESOURCES: Record<string, string> = {
   integrations: "Integrations",
   sessions: "Sessions",
   audit: "Audit log",
+  tokens: "API tokens",
 };
 
 const PRESETS: {

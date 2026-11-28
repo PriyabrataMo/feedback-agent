@@ -671,7 +671,9 @@ def test_the_system_clock_is_utc_and_follows_real_time() -> None:
     now = SystemClock().now()
     after = datetime.now(UTC)
     assert now.utcoffset() == timedelta(0)
-    assert before <= now <= after
+    # Whole milliseconds, which is all MongoDB stores: the clock may be up to one behind the real time.
+    assert before - timedelta(milliseconds=1) < now <= after
+    assert now.microsecond % 1000 == 0
 
 
 async def test_the_null_worker_does_nothing_however_often_it_is_asked() -> None:

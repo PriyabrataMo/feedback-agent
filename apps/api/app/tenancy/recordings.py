@@ -46,12 +46,24 @@ def session_of(row: dict[str, Any]) -> Session:
         repro_steps=row.get("repro_steps"),
         ticket_draft=row.get("ticket_draft"),
         final=row.get("final"),
+        triage=row.get("triage") or "new",
+        assignee_id=row.get("assignee_id"),
+        priority=row.get("priority"),
+        env=row.get("env"),
+        issue_id=row.get("issue_id"),
     )
 
 
 class Recordings(Protocol):
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,
     ) -> Session: ...
     async def delete(self, id: str) -> None: ...
     async def get(self, id: str) -> Session | None: ...
@@ -61,7 +73,13 @@ class Recordings(Protocol):
     async def claim_address(self, subject: str, limit: int) -> bool: ...
     async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool: ...
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        grouping: dict | None = None,
     ) -> bool: ...
 
 
@@ -79,7 +97,14 @@ class MongoSessions:
         self._org_rows = mongo.org(org).coll("sessions") if org else None
 
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,
     ) -> Session:
         row: dict[str, Any] = {
             "_id": id,
@@ -92,6 +117,7 @@ class MongoSessions:
             "user_agent": user_agent,
             "end_user": end_user,
             "realtime_provider": realtime_provider,
+            **({"env": env} if env else {}),
             "transcript": [],
             "context": None,
             "usage": None,
@@ -172,9 +198,18 @@ class MongoSessions:
         return row is not None
 
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        grouping: dict | None = None,
     ) -> bool:
-        """Mark the session ended and queue one delivery per active destination, atomically."""
+        """
+        Mark the session ended and queue one delivery per active destination, atomically. `grouping` is what
+        the report is filed under (`sig` and `issue_id`, app/insights/fingerprint.py), written with the end.
+        """
         now = self._now
 
         async def body(tx: Any) -> bool:
@@ -194,6 +229,7 @@ class MongoSessions:
                         "context": context,
                         "usage": usage,
                         "ticket_status": "pending" if trackers else "skipped",
+                        **(grouping or {}),
                     }
                 },
             )
@@ -217,7 +253,14 @@ class LocalSessions:
         self._store, self._project_id, self._base = store, project_id, prefix_base
 
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,  # the dev project's sqlite store keeps no environment
     ) -> Session:
         return self._store.create(
             id=id,
@@ -253,7 +296,13 @@ class LocalSessions:
         return self._store.count_up(id, counter, limit, by)
 
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        grouping: dict | None = None,  # the dev project's sqlite store files nothing under an issue
     ) -> bool:
         return self._store.end(id, transcript=transcript, context=context, usage=usage) is not None
 

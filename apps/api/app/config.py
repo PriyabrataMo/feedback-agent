@@ -50,8 +50,11 @@ class Settings:
     # Google OAuth client id: the audience every Google ID token must carry (docs/google-oauth.md).
     # Not a secret; the client secret lives only on the Next.js server.
     google_client_id: str | None = None
-    # Where the dashboard is served. Invite links are built from it.
+    # Where the dashboard is served. Invite links are built from it, and so is the loader URL of the install snippet.
     dashboard_base_url: str = "http://localhost:3000"
+    # The API origin as browsers and agents reach it, for the install snippet's `data-api`. Unset: the origin the
+    # request itself arrived on (behind the proxy that is the public host).
+    public_api_url: str | None = None
     # Single-account demo sign-in (POST /auth/demo). Off unless both are set. The hash is the
     # `scrypt$...` form app/tenancy/passwords.py writes.
     demo_login_email: str | None = None
@@ -154,6 +157,7 @@ class Settings:
             dashboard_base_url=(
                 os.environ.get("DASHBOARD_BASE_URL") or "http://localhost:3000"
             ).rstrip("/"),
+            public_api_url=(_opt("PUBLIC_API_URL") or "").rstrip("/") or None,
             demo_login_email=(os.environ.get("DEMO_LOGIN_EMAIL") or "").strip() or None,
             demo_login_password_hash=(os.environ.get("DEMO_LOGIN_PASSWORD_HASH") or "").strip()
             or None,

@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
 import { cn } from "cn";
-import { DOC_PAGES, DOC_SECTIONS, docPage } from "../_lib/pages";
+import { DOC_PAGES, DOC_SECTIONS, docPage, editUrl } from "../_lib/pages";
 import { OnThisPage, type Toc } from "./on-this-page";
 
-/** One docs page: title, body, an on-page contents list and links to the pages either side. */
+/** One docs page: title, body, an on-page contents list, a link to edit it, and links to the pages either side. */
 export function DocPage({
   href,
   toc,
@@ -35,9 +35,24 @@ export function DocPage({
 
         <div className="space-y-12 text-base leading-7">{children}</div>
 
+        {page.edit !== false && (
+          <p className="mt-14 text-sm">
+            <a
+              href={editUrl(href)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/60"
+            >
+              <Pencil aria-hidden="true" className="size-3.5" />
+              Edit this page on GitHub
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </p>
+        )}
+
         <nav
           aria-label="Previous and next page"
-          className="mt-16 grid gap-4 border-t border-border pt-8 sm:grid-cols-2"
+          className="mt-8 grid gap-4 border-t border-border pt-8 sm:grid-cols-2"
         >
           {prev ? <PageLink page={prev} dir="prev" /> : <span />}
           {next && <PageLink page={next} dir="next" />}

@@ -44,7 +44,10 @@ export default function FaqPage() {
           <strong>Delete session</strong>. The recording, replay, transcript,
           summary and ticket log are deleted for good. Tickets already created
           in Linear or GitHub stay where they are. To delete all of a project’s
-          data, ask your Showbug contact.
+          data, an owner deletes the project: it is hidden at once and erased
+          for good after <strong>7 days</strong>, and until then Showbug support
+          can restore it. See{" "}
+          <A href="/docs/api-keys#delete">Deleting a project</A>.
         </p>
       </Section>
 

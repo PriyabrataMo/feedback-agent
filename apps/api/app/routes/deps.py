@@ -42,8 +42,7 @@ async def capped_body(request: Request, limit: int) -> bytes:
     return bytes(raw)
 
 
-async def _body(request: Request) -> dict[str, Any]:
-    raw = await capped_body(request, MAX_BODY_BYTES)
+def _parse(raw: bytes) -> dict[str, Any]:
     if not raw:
         return {}
     try:
@@ -55,7 +54,20 @@ async def _body(request: Request) -> dict[str, Any]:
     return parsed
 
 
+async def _body(request: Request) -> dict[str, Any]:
+    return _parse(await capped_body(request, MAX_BODY_BYTES))
+
+
 Body = Annotated[dict[str, Any], Depends(_body)]
+
+
+def body_up_to(limit: int) -> Any:
+    """A JSON object body that may be larger than the usual 16 KiB: for the one route that takes a page's HTML."""
+
+    async def read(request: Request) -> dict[str, Any]:
+        return _parse(await capped_body(request, limit))
+
+    return Depends(read)
 
 
 async def _credential(request: Request, response: Response, services: ServicesDep) -> Actor:
@@ -117,9 +129,19 @@ IntegrationsRead = Annotated[OrgAccess, _needs("integrations:read", "viewer")]
 IntegrationsLookup = Annotated[OrgAccess, _needs("integrations:read", "admin")]
 IntegrationsWrite = Annotated[OrgAccess, _needs("integrations:write", "admin")]
 SessionsRead = Annotated[OrgAccess, _needs("sessions:read", "viewer")]
+# Triage, sharing, sending to a tracker and saved views: the day-to-day work of a member, not of a viewer.
+SessionsWrite = Annotated[OrgAccess, _needs("sessions:write", "member")]
+# Comments and @mentions on a session: anyone who can see it reads them, a member writes them.
+CommentsRead = Annotated[OrgAccess, _needs("comments:read", "viewer")]
+CommentsWrite = Annotated[OrgAccess, _needs("comments:write", "member")]
+# The caller's own email notification choices: a token acts as the person who made it.
+NotificationsRead = Annotated[OrgAccess, _needs("notifications:read", "viewer")]
+NotificationsWrite = Annotated[OrgAccess, _needs("notifications:write", "viewer")]
 # Erasing a recording is for signed-in admins and owners. No scope exists for it, so no API token can.
 SessionsDelete = Annotated[OrgAccess, _needs(None, "admin")]
 TokensAdmin = Annotated[OrgAccess, _needs(None, "admin")]
+# Listing tokens is open to a token that holds `tokens:read`; making and revoking them stay with `TokensAdmin`.
+TokensRead = Annotated[OrgAccess, _needs("tokens:read", "admin")]
 # The organisation's own settings, and deleting it: signed-in people only (no scope is declared, so no API token).
 OrgAdmin = Annotated[OrgAccess, _needs(None, "admin")]
 OrgOwner = Annotated[OrgAccess, _needs(None, "owner")]

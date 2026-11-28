@@ -28,6 +28,19 @@ export type Me = { user: User; orgs: OrgSummary[] };
 
 export type Org = OrgSummary & { createdAt: string };
 
+/** A terminal's request to sign in through the browser, as the approval page (`/device`) shows it. */
+export type DeviceRequest = {
+  /** `ABCD-EFGH`: what the terminal shows, so a person can check it is theirs. */
+  userCode: string;
+  clientName: string | null;
+  scopes: { name: string; description: string }[];
+  expiresInDays: number;
+  expiresAt: string;
+  status: "pending" | "approved" | "denied";
+  /** Only the organisations where this person is an owner or admin: the ones they may approve for. */
+  orgs: { id: string; name: string; role: Role }[];
+};
+
 export type Member = {
   userId: string;
   role: Role;
@@ -138,10 +151,21 @@ const MESSAGES: Record<string, string> = {
   oauth_state:
     "The sign-in attempt expired or was opened in another browser. Try again.",
   oauth_denied: "Sign-in was cancelled.",
+  invalid_retention:
+    "Retention must be a whole number of days within the allowed range.",
+  confirmation_mismatch:
+    "That is not the organisation's slug. Type it exactly as shown.",
   oauth_exchange: "Google did not complete the sign-in. Try again.",
   api_unreachable: "The Showbug API could not be reached. Try again shortly.",
   storage_unavailable:
     "The recordings could not be reached, so nothing was deleted. Try again shortly.",
+  // Approving a terminal's sign-in (/device)
+  expired_token:
+    "This sign-in code has expired. Run the login again in your terminal.",
+  already_decided: "This sign-in request was already approved or denied.",
+  invalid_org: "Choose an organisation you own or administer.",
+  token_limit:
+    "This organisation has reached its limit of active API tokens. Revoke one in Settings → API tokens, then approve again.",
 };
 
 export const messageFor = (code: string) =>

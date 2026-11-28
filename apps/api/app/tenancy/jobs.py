@@ -23,7 +23,7 @@ log = logging.getLogger("showbug.jobs")
 
 # A chunk's upload link lives 300 s (routes/sdk.py), so none can land later than this after the session ends.
 FINALIZE_DELAY: Final = timedelta(minutes=5)
-MAX_ATTEMPTS: Final = {"finalize": 8, "expire": 3, "purge_org": 12}
+MAX_ATTEMPTS: Final = {"finalize": 8, "expire": 3, "purge_org": 12, "purge_project": 12}
 
 # True: the job is done. False: there is more of it, so run it again now (a long purge goes in slices).
 type Handler = Callable[[Services, Mapping[str, Any]], Awaitable[bool]]
@@ -80,6 +80,11 @@ def purge_job(org_id: str, now: datetime) -> dict[str, Any]:
     )  # again tomorrow if it failed
 
 
+def purge_project_job(project_id: str, now: datetime) -> dict[str, Any]:
+    """The job's row is the project's own (`project_id`), so its purge removes the row too, as an org's does."""
+    return new_job("purge_project", f"purge_project:{project_id}:{now:%Y%m%d}", now)
+
+
 # --- the worker's side ------------------------------------------------------------------------------
 
 
@@ -118,8 +123,10 @@ async def process(
             owner,
             {"status": "succeeded", "done_at": now, "last_error": None},
         )
-        # A purge deletes the org's rows, this job's own among them: the row being gone is how it succeeded.
-        return _emit("done" if ok or doc["kind"] == "purge_org" else "lease_lost", doc)
+        # A purge deletes the org's (or project's) rows, this job's own among them: the row being gone is how it
+        # succeeded.
+        purge = doc["kind"] in ("purge_org", "purge_project")
+        return _emit("done" if ok or purge else "lease_lost", doc)
     # More to do: back to the queue at once, without spending an attempt.
     ok = await _settle(
         services, doc, owner, {"status": "pending", "next_attempt_at": now}, spend=False

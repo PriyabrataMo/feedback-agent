@@ -72,13 +72,16 @@ class ProjectScope:
 
 async def narrow(views: Mongo | Tx, scope: OrgScope, project_id: object) -> ProjectScope:
     """
-    The scope of one project of this org. A project id that is malformed, unknown, or another org's
-    gets the same NotFound, so a caller cannot tell "not yours" from "not there".
+    The scope of one project of this org. A project id that is malformed, unknown, another org's, or being
+    deleted (app/tenancy/project_deletion.py) gets the same NotFound, so a caller cannot tell "not yours" from
+    "not there".
     """
     if not is_id(project_id):
         raise NotFound()
     found = (
-        await views.org(scope).coll("projects").find_one({"_id": project_id}, projection={"_id": 1})
+        await views.org(scope)
+        .coll("projects")
+        .find_one({"_id": project_id, "status": {"$ne": "deleting"}}, projection={"_id": 1})
     )
     if found is None:
         raise NotFound()

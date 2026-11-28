@@ -37,6 +37,7 @@ async def delete_session(
     async def body(tx: Tx) -> None:
         views = tx.project(scope)
         await views.coll("deliveries").delete_many({"session_id": session.id})
+        await views.coll("comments").delete_many({"session_id": session.id})
         if not await views.coll("sessions").delete_one({"_id": session.id}):
             raise NotFound()  # another request deleted it first
         await audit.record(

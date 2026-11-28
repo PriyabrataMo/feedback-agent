@@ -12,6 +12,13 @@ from pydantic.alias_generators import to_camel
 SessionStatus = Literal["active", "ended", "abandoned"]
 # pending: queued; creating: claimed by a worker; created/failed: terminal; skipped: project has no sink.
 TicketStatus = Literal["pending", "creating", "created", "failed", "skipped"]
+# Where a report is in the team's workflow, who has it and how urgent it is (app/tenancy/triage.py). A row from
+# before triage existed has none of these and reads as `new`, unassigned, with no priority. The migration that
+# validates them (0011) keeps its own copy of the lists: it must never change once applied.
+TriageState = Literal["new", "triaged", "in_progress", "resolved", "ignored"]
+Priority = Literal["urgent", "high", "medium", "low"]
+TRIAGE_STATES: tuple[TriageState, ...] = ("new", "triaged", "in_progress", "resolved", "ignored")
+PRIORITIES: tuple[Priority, ...] = ("urgent", "high", "medium", "low")
 # What the summary wrote that a list or a page shows, read out of `ticket_draft` (app/integrations/summary.py).
 DRAFT_FIELDS = (
     "title",
@@ -64,6 +71,15 @@ class Session(BaseModel):
     missing_info: list[str] | None = None
     # ready: drafted. pending: ended and waiting for it. None: still recording, or abandoned.
     summary_status: Literal["ready", "pending"] | None = None
+    triage: TriageState = "new"
+    # A member of the organisation, or None.
+    assignee_id: str | None = None
+    priority: Priority | None = None
+    # Where the visit came from: browser, OS, device, release, environment, host, page (app/insights/facets.py).
+    # None for a session from before it existed; a key it has no value for is left out.
+    env: dict | None = None
+    # The issue this report belongs to: reports with the same page and failure share one (app/insights/fingerprint.py).
+    issue_id: str | None = None
     # The full rendered draft, kept so a retry never re-bills the LLM. Internal: not in the API shape.
     ticket_draft: dict | None = Field(default=None, exclude=True)
     # What the worker made of the recording when the session ended (app/tenancy/finalize.py): its one media

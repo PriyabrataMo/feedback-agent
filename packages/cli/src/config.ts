@@ -48,23 +48,46 @@ export function saveConfig(env: Env, cfg: Config) {
   renameSync(tmp, file); // atomic, and keeps the tmp file's 0600
 }
 
+/** This machine: localhost, 127.0.0.0/8, ::1 and *.localhost. Plain http is fine there and nowhere else. */
+export const isLocalHost = (hostname: string) => {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "::1" ||
+    /^127(\.\d{1,3}){3}$/.test(h)
+  );
+};
+
 /** flags > env > config file > default. A saved org belongs to the saved token, so it is only used with it. */
 export function settings(
   env: Env,
-  flags: { token?: string; apiUrl?: string; org?: string },
+  flags: {
+    token?: string;
+    apiUrl?: string;
+    org?: string;
+    allowInsecure?: boolean;
+  },
   file: Config,
 ) {
   const token = flags.token || env.SHOWBUG_TOKEN || file.token;
   const url =
     flags.apiUrl || env.SHOWBUG_API_URL || file.apiUrl || DEFAULT_API_URL;
-  let valid = false;
+  let parsed: URL | undefined;
   try {
-    valid = /^https?:$/.test(new URL(url).protocol);
+    parsed = new URL(url);
   } catch {
     // not a URL at all
   }
-  if (!valid)
+  if (!parsed || !/^https?:$/.test(parsed.protocol))
     throw usage(`invalid API URL '${url}' (expected http:// or https://)`);
+  const insecureOk =
+    flags.allowInsecure === true ||
+    ["1", "true"].includes((env.SHOWBUG_ALLOW_INSECURE ?? "").toLowerCase());
+  if (parsed.protocol === "http:" && !isLocalHost(parsed.hostname) && !insecureOk)
+    throw usage(
+      `refusing to send your token over plain http to ${parsed.host}: use https, or pass --allow-insecure (SHOWBUG_ALLOW_INSECURE=1) on a network you trust`,
+    );
   const org =
     flags.org ||
     env.SHOWBUG_ORG ||

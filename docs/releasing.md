@@ -100,6 +100,33 @@ Every deploy ends with a smoke check: `https://<web>/login`, `https://<api>/heal
 
 Unchanged: `AWS_PROFILE=personal3 scripts/deploy-api-aws.sh dev`. The script uses `AWS_PROFILE` when it is set and otherwise the credentials in the environment, which is what CI provides.
 
+## Publishing the CLI and MCP packages
+
+`@showbug/cli` (the `showbug` command) and `@showbug/mcp` (`showbug-mcp`) are what the docs tell customers and agents to run with `npx`. They are published by their own manual workflow, **Release packages** (`.github/workflows/release-packages.yml`), not by the app's release: a merge to `main` never publishes them. The workflow does nothing, and says so, until the `NPM_TOKEN` secret exists. CI's **packages** job proves on every pull request that the packed tarballs run: `scripts/smoke-packages.sh` builds and packs both, checks what is inside, and runs them with `npx` on Node 20 and 22 against a stub API. Run it yourself the same way (`bash scripts/smoke-packages.sh`); nothing is published.
+
+**Once**
+
+1. npm: own the `@showbug` scope (create the organisation `showbug` on npmjs.com).
+2. npm: create a **granular access token** with read and write on packages. The packages do not exist yet, so for the first publish scope it to `@showbug`; give it the shortest expiry you can live with, and tick *bypass two-factor authentication* if the account requires 2FA to publish (CI has no one-time code to type).
+3. GitHub: Settings → Environments → **npm-publish**. Add yourself as a required reviewer, limit deployment branches to `main`, and add the token as the environment secret **`NPM_TOKEN`**. An environment secret is only released to a run a reviewer approved.
+4. Provenance: both packages publish with `--provenance` (`publishConfig.provenance` is `true` in their `package.json`), which signs where and how they were built. It only works from a **public** GitHub repository, and `repository.url` in both `package.json` files (`git+https://github.com/PriyabrataMo/feedback-agent.git`, with `directory` `packages/cli` and `packages/mcp`) must name that repository: after a rename or a transfer, change it first. A publish from a laptop fails on purpose.
+5. Licence: both packages say `SEE LICENSE IN LICENSE`, which grants nothing (all rights reserved). Choose a real licence (MIT, say) and replace the `LICENSE` file and the `license` field in both before the first publish, or nobody has the right to run what they install.
+
+**Each release**
+
+1. Raise `version` in `packages/cli/package.json` or `packages/mcp/package.json` (they are versioned separately, and the bundle prints its own, so there is nothing else to edit). Merge it to `main` with a title that releases no app version, such as `chore(cli): release 0.2.0`: a `feat` or `fix` title would also cut an app release and deploy prod.
+2. Actions → **Release packages** → Run workflow. Choose `cli`, `mcp` or `both` and leave **dry run** ticked. It runs the type checks, the tests, the npx smoke test and `npm publish --dry-run`: read the version and the file list (four files each).
+3. Run it again with **dry run** unticked and approve the deployment. A real publish only runs from a commit on `main`, and stops early if the version already exists on npm.
+4. Check: `npm view @showbug/cli version`, the provenance badge on the package's npm page, and `npx @showbug/cli@latest --version` from an empty directory.
+5. Optionally tag the release: `git tag -a cli-v0.2.0 -m "@showbug/cli 0.2.0" && git push origin cli-v0.2.0` (`mcp-v0.2.0` for the other). These tags do not match `vX.Y.Z`, so they start no deploy and semantic-release ignores them.
+
+**When something fails**
+
+- *The version already exists*: npm never lets a version be published twice. Raise it.
+- *One package published and the other failed*: run the workflow again with just the other one.
+- *A bad release*: publish a fixed patch version and `npm deprecate @showbug/cli@0.2.0 "reason"`. Unpublishing is not a fix.
+- *The token expired or was revoked*: create a new one and replace the `NPM_TOKEN` secret.
+
 ## Setup (done once)
 
 - AWS: the `showbug-github-deploy` stack (`infra/aws/github-deploy.cfn.yaml`) creates the OIDC provider and the deploy role. The role trusts only jobs bound to the `dev`, `preprod` or `prod` GitHub environment of this repository, so every deploy job sets `environment:`.

@@ -74,7 +74,9 @@ export type Delivery = {
   id: string;
   destinationId: string;
   kind: DestinationKind;
-  sessionId: string;
+  /** null for a test event, which is about no session. */
+  sessionId: string | null;
+  /** "ping" for a test event. */
   event: string;
   eventId: string;
   status: "pending" | "running" | "succeeded" | "dead" | "cancelled";

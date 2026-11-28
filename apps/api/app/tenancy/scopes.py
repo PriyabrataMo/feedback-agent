@@ -21,7 +21,14 @@ SCOPES: Final[dict[str, str]] = {
     "integrations:read": "View integrations and the delivery log.",
     "integrations:write": "Connect, change, test and remove integrations; retry deliveries and tickets.",
     "sessions:read": "View recorded sessions, replays and tickets.",
+    "sessions:write": "Triage sessions (status, assignee, priority), share them, send them to a tracker and keep saved views.",
+    "comments:read": "View comments on sessions.",
+    "comments:write": "Comment on sessions and mention teammates; edit and delete your own comments.",
+    "notifications:read": "View the token owner's email notification choices.",
+    "notifications:write": "Change the token owner's email notification choices.",
     "audit:read": "Read the audit log.",
+    # Only reading: making or revoking a token stays with a signed-in owner or admin, so a token cannot mint another.
+    "tokens:read": "View API tokens (their names, scopes and expiry, never the secrets).",
 }
 MAX_SCOPES: Final = len(SCOPES)
 
@@ -36,6 +43,11 @@ def allows(granted: Collection[str], needed: str) -> bool:
         return True
     resource, _, action = needed.partition(":")
     return action == "read" and f"{resource}:write" in granted
+
+
+def effective(granted: Collection[str]) -> list[str]:
+    """Every scope the granted ones allow, sorted: `projects:write` also lists `projects:read`."""
+    return sorted(name for name in SCOPES if allows(granted, name))
 
 
 def check_scopes(value: object) -> list[str]:

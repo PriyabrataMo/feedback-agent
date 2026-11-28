@@ -1,3 +1,5 @@
+import type { Priority, Triage } from "./triage";
+
 /** The shape of a recorded session, as the FastAPI backend (apps/api) returns it. */
 export type TranscriptSegment = {
   role: "user" | "agent";
@@ -45,6 +47,11 @@ export type Session = {
   ticketStatus?: string | null;
   ticketError?: string | null;
   reproSteps?: unknown[] | null;
+  /** Triage: where the report stands, who has it, how urgent it is (app/tenancy/triage.py). Absent reads as `new`. */
+  triage?: Triage;
+  /** A member's user id, or null. */
+  assigneeId?: string | null;
+  priority?: Priority | null;
 };
 
 export type SessionDetail = Session & {

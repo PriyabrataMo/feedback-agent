@@ -18,7 +18,7 @@ from typing import Any, Final, cast
 from ..db import DuplicateKey
 from ..ratelimit import address_key
 from ..state import Services
-from . import tokens
+from . import scopes, tokens
 from .dashboard_auth import API_TOKEN_ROLE_CAP, SESSION_LIFETIME, Actor, rank
 from .errors import DomainError, Forbidden, Invalid, NotFound, RateLimited, Unauthenticated
 from .google import GoogleIdentity
@@ -48,10 +48,10 @@ def check_email(value: object) -> str:
 
 def check_name(value: object, *, code: str = "invalid_name", max_len: int = 120) -> str:
     if not isinstance(value, str):
-        raise Invalid(code)
+        raise Invalid(code, allowed={"maxLength": max_len})
     name = " ".join(value.split())
     if not name or len(name) > max_len:
-        raise Invalid(code)
+        raise Invalid(code, allowed={"maxLength": max_len})
     return name
 
 
@@ -249,7 +249,7 @@ async def me(services: Services, actor: Actor) -> dict[str, Any]:
         answer["token"] = {
             "id": grant.id,
             "name": grant.name,
-            "scopes": sorted(grant.scopes),
+            "scopes": scopes.effective(grant.scopes),  # what it can do, not only what it was given
             "expiresAt": grant.expires_at,
         }
     return answer

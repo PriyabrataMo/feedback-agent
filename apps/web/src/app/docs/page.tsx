@@ -67,7 +67,10 @@ export default function OverviewPage() {
                   className="absolute top-9 bottom-1 left-4 w-0.5 -translate-x-1/2 bg-border"
                 />
               )}
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">
+              <span
+                aria-hidden="true"
+                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground"
+              >
                 {i + 1}
               </span>
               <div className="pt-0.5">
@@ -127,7 +130,7 @@ export default function OverviewPage() {
       </Section>
 
       <Section id="next" title="Where to go next">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <ul className="grid gap-3 sm:grid-cols-2">
           {[
             ["/docs/quick-start", "Developers", "Install it in five minutes"],
             ["/docs/sessions", "Product managers", "See what a report shows"],
@@ -142,16 +145,19 @@ export default function OverviewPage() {
               "Send reports to your tracker",
             ],
           ].map(([href, who, what]) => (
-            <Link
-              key={href}
-              href={href}
-              className="rounded-md border border-border p-4 outline-none hover:border-primary focus-visible:ring-3 focus-visible:ring-ring/60"
-            >
-              <span className="block text-sm text-muted-foreground">{who}</span>
-              <span className="font-semibold">{what} →</span>
-            </Link>
+            <li key={href}>
+              <Link
+                href={href}
+                className="block h-full rounded-md border border-border p-4 outline-none hover:border-primary focus-visible:ring-3 focus-visible:ring-ring/60"
+              >
+                <span className="block text-sm text-muted-foreground">
+                  {who}
+                </span>{" "}
+                <span className="font-semibold">{what} →</span>
+              </Link>
+            </li>
           ))}
-        </div>
+        </ul>
       </Section>
     </DocPage>
   );

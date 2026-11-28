@@ -13,7 +13,8 @@ from ..tenancy.secretbox import SecretBox
 SECRETS: Final = ("secret_enc", "refresh_enc", "previous_secret_enc")
 MAX_PER_PROJECT: Final = 10
 # Deliveries per destination per minute. GitHub's secondary limit for content creation is 80/min.
-RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120}
+# Slack asks for about one message a second to a webhook.
+RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120, "slack": 30}
 
 
 def context(row: Mapping[str, Any], purpose: str) -> str:
@@ -73,12 +74,14 @@ def view(row: dict[str, Any], connection: Mapping[str, Any] | None = None) -> di
 
 
 def delivery_view(row: dict[str, Any]) -> dict[str, Any]:
+    # A test is stored like any delivery (so it sits in the log), but what was sent was a `ping`, about no session.
+    test = bool(row.get("test"))
     return {
         "id": row["_id"],
         "destinationId": row["destination_id"],
         "kind": row["kind"],
-        "sessionId": row["session_id"],
-        "event": row["event"],
+        "sessionId": None if test else row["session_id"],
+        "event": "ping" if test else row["event"],
         "eventId": row["event_id"],
         "status": row["status"],
         "attempts": row["attempts"],
@@ -92,5 +95,5 @@ def delivery_view(row: dict[str, Any]) -> dict[str, Any]:
         "createdAt": row["created_at"],
         "updatedAt": row.get("updated_at"),
         # A "Send test event" or "Test connection": in the log so it can be seen, never retried.
-        "test": bool(row.get("test")),
+        "test": test,
     }

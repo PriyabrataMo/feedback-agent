@@ -61,16 +61,11 @@ class RateLimiter:
         self._max_keys = max_keys
         self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens, last refill)
 
-    def hit(self, key: str) -> Decision:
-        now = self._monotonic()
+    def _refilled(self, key: str, now: float) -> float:
         tokens, at = self._buckets.get(key, (float(self.limit), now))
-        tokens = min(float(self.limit), tokens + (now - at) * self._rate)
-        allowed = tokens >= 1.0
-        if allowed:
-            tokens -= 1.0
-        if key not in self._buckets and len(self._buckets) >= self._max_keys:
-            self._forget_idle(now)
-        self._buckets[key] = (tokens, now)
+        return min(float(self.limit), tokens + (now - at) * self._rate)
+
+    def _decision(self, tokens: float, allowed: bool) -> Decision:
         return Decision(
             allowed=allowed,
             limit=self.limit,
@@ -78,6 +73,22 @@ class RateLimiter:
             reset=math.ceil((self.limit - tokens) / self._rate),
             retry_after=0 if allowed else max(1, math.ceil((1.0 - tokens) / self._rate)),
         )
+
+    def hit(self, key: str) -> Decision:
+        now = self._monotonic()
+        tokens = self._refilled(key, now)
+        allowed = tokens >= 1.0
+        if allowed:
+            tokens -= 1.0
+        if key not in self._buckets and len(self._buckets) >= self._max_keys:
+            self._forget_idle(now)
+        self._buckets[key] = (tokens, now)
+        return self._decision(tokens, allowed)
+
+    def peek(self, key: str) -> Decision:
+        """Where the bucket stands, without spending a request: for answers that cost nothing."""
+        tokens = self._refilled(key, self._monotonic())
+        return self._decision(tokens, tokens >= 1.0)
 
     def _forget_idle(self, now: float) -> None:
         """Drop buckets that have refilled completely: forgetting them changes nothing."""

@@ -38,6 +38,14 @@ from .tenancy.secretbox import SecretBox
 WAITLIST_DATABASE = "showbug"
 # Sign-ups one visitor may make a minute (app/routes/waitlist.py).
 WAITLIST_RATE_PER_MINUTE: Final = 5
+# The browser sign-in for machines (app/routes/device.py): codes one address may start a minute, and the polls and
+# lookups one address (a terminal) or one signed-in person (the approval page) may make. A terminal polls every
+# 5 seconds, so the second is generous: it only stops a flood.
+DEVICE_START_PER_MINUTE: Final = 10
+DEVICE_POLL_PER_MINUTE: Final = 120
+# Reading a shared session by its link (app/routes/share.py): requests one client address may make a minute. A page
+# fetches the view, the replay and the video in ranges (a player seeks), so it is generous; it only stops a flood.
+SHARE_PER_MINUTE: Final = 240
 
 
 class ConfigError(RuntimeError):
@@ -56,7 +64,10 @@ class Clock(Protocol):
 
 class SystemClock:
     def now(self) -> datetime:
-        return datetime.now(UTC)
+        # Whole milliseconds, which is all MongoDB keeps: what a create answers is then exactly what a later
+        # read of the same row says (it used to differ in the last three digits).
+        now = datetime.now(UTC)
+        return now.replace(microsecond=now.microsecond // 1000 * 1000)
 
 
 class Worker(Protocol):
@@ -106,6 +117,15 @@ class Services:
     waitlist_limiter: RateLimiter = field(
         default_factory=lambda: RateLimiter(WAITLIST_RATE_PER_MINUTE)
     )
+    # Starting a device-code sign-in (per address) and polling or looking one up (per address or person).
+    device_start_limiter: RateLimiter = field(
+        default_factory=lambda: RateLimiter(DEVICE_START_PER_MINUTE)
+    )
+    device_poll_limiter: RateLimiter = field(
+        default_factory=lambda: RateLimiter(DEVICE_POLL_PER_MINUTE)
+    )
+    # The public page a share link opens, per client address.
+    share_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(SHARE_PER_MINUTE))
 
 
 type WorkerFactory = Callable[[Services], Worker]

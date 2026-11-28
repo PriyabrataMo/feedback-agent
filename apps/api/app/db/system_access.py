@@ -134,6 +134,13 @@ PURPOSES: Final[dict[str, Purpose]] = {
             api_tokens={FIND_ONE: keyed("token_hash"), UPDATE_ONE: keyed("token_hash")},
         ),
         _purpose(
+            "share_lookup",
+            "Resolve a presented share-link secret, by its hash, to the one session it was made for before any "
+            "scope exists. The session is then read under its own scope, and only while the link is "
+            "unexpired and not revoked.",
+            share_links={FIND_ONE: keyed("token_hash")},
+        ),
+        _purpose(
             "my_memberships",
             "List the orgs the signed-in user belongs to; keyed by the verified user id.",
             memberships={FIND: keyed("user_id")},
@@ -210,10 +217,17 @@ PURPOSES: Final[dict[str, Purpose]] = {
         ),
         _purpose(
             "purge_discovery",
-            "Find the organisations the lifecycle jobs are for, the ones marked deleting (to purge their "
-            "data) and the active ones (to expire their old sessions), and queue each its job.",
+            "Find what the lifecycle jobs are for: the organisations and projects marked deleting (to purge "
+            "their data) and the active organisations (to expire their old sessions), and queue each its job.",
             orgs={FIND: ANY},
+            projects={FIND: ANY},
             jobs={INSERT_ONE: ANY},
+        ),
+        _purpose(
+            "operator_projects",
+            "Operator CLI `restore-project`: look up one project by its own ids and bring back one that is "
+            "waiting to be purged.",
+            projects={FIND_ONE: keyed("_id", "org_id"), UPDATE_ONE: keyed("_id", "org_id")},
         ),
         _purpose(
             "integrity_scan",

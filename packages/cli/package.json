@@ -2,22 +2,46 @@
   "name": "@showbug/cli",
   "version": "0.1.0",
   "description": "Command line for the Showbug API: manage projects, keys, integrations and sessions from a terminal or an AI agent.",
+  "keywords": [
+    "showbug",
+    "cli",
+    "bug-reporting",
+    "ai-agent",
+    "claude-code",
+    "mcp"
+  ],
+  "homepage": "https://showbugai.com/docs/cli",
+  "bugs": {
+    "url": "https://github.com/PriyabrataMo/feedback-agent/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PriyabrataMo/feedback-agent.git",
+    "directory": "packages/cli"
+  },
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "bin": {
-    "showbug": "./dist/cli.js"
+    "showbug": "dist/cli.js"
+  },
+  "exports": {
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "bun build src/cli.ts --outdir dist --target node --banner '#!/usr/bin/env node' && chmod +x dist/cli.js",
-    "prepublishOnly": "bun run build",
+    "prepack": "bun run build && node ../../scripts/check-bin.mjs dist/cli.js",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

@@ -23,6 +23,8 @@ KEYS: Tag = "SDK keys"
 INTEGRATIONS: Tag = "Integrations"
 DELIVERIES: Tag = "Deliveries"
 SESSIONS: Tag = "Sessions"
+COMMENTS: Tag = "Comments"
+VIEWS: Tag = "Saved views"
 
 TAGS: list[dict[str, str]] = [
     {"name": ACCOUNT, "description": "Who the credential is."},
@@ -37,6 +39,8 @@ TAGS: list[dict[str, str]] = [
     {"name": INTEGRATIONS, "description": "Where reports go: Linear, GitHub or your webhook."},
     {"name": DELIVERIES, "description": "The log of what was sent to integrations."},
     {"name": SESSIONS, "description": "Recorded sessions and the tickets made from them."},
+    {"name": COMMENTS, "description": "Comments on a session, pinned to a moment of its replay."},
+    {"name": VIEWS, "description": "Named filters over the sessions list, personal or shared."},
 ]
 
 

@@ -18,6 +18,12 @@ from . import (
     m0006_sessions_list,
     m0007_connections,
     m0008_jobs,
+    m0009_project_purge,
+    m0010_device_codes,
+    m0011_triage,
+    m0012_session_facets,
+    m0013_comments,
+    m0014_notifications,
 )
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
@@ -29,4 +35,10 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     m0006_sessions_list.MIGRATION,
     m0007_connections.MIGRATION,
     m0008_jobs.MIGRATION,
+    m0009_project_purge.MIGRATION,
+    m0010_device_codes.MIGRATION,
+    m0011_triage.MIGRATION,
+    m0012_session_facets.MIGRATION,
+    m0013_comments.MIGRATION,
+    m0014_notifications.MIGRATION,
 )

@@ -8,6 +8,7 @@ export const metadata = docMetadata("/docs/api-tokens");
 const TOC = [
   ["what", "What a token is"],
   ["create", "Creating a token"],
+  ["browser-login", "Sign in from the CLI"],
   ["scopes", "Scopes"],
   ["expiry", "Expiry"],
   ["revoke", "Revoking and rotating"],
@@ -51,6 +52,10 @@ const JOBS = [
   ],
   ["A report on who changed what", "audit:read"],
 ] as const;
+
+const BROWSER_LOGIN = `showbug login                      # read-only
+showbug login --scopes developer   # projects, SDK keys and integrations, and viewing sessions
+showbug login --scopes full        # every permission`;
 
 const CHECK = `curl https://api.showbugai.com/api/v1/me \\
   -H "Authorization: Bearer $SHOWBUG_TOKEN"`;
@@ -162,6 +167,63 @@ export default function ApiTokensPage() {
           <C>{"{org_id}"}</C> in the other paths, as shown on the{" "}
           <A href="/docs/rest-api">REST API</A> page.
         </p>
+      </Section>
+
+      <Section id="browser-login" title="Sign in from the CLI">
+        <p>
+          The <A href="/docs/cli">CLI</A> can make its own token, so nothing is
+          copied or pasted. It asks you to approve in the browser, the way many
+          command-line tools sign in.
+        </p>
+        <Ol>
+          <li>
+            Run <C>showbug login</C>. It prints a short code such as{" "}
+            <C>BCDF-GHJK</C> and opens <C>/device</C> in your browser. Add{" "}
+            <C>--no-browser</C> to open the page yourself, on a server for
+            example.
+          </li>
+          <li>
+            Sign in to the dashboard if you are not already. The page says which
+            tool is asking and what it will be able to do, and shows the code:
+            check that it matches your terminal.
+          </li>
+          <li>
+            Choose the organisation and select <strong>Approve</strong>. Only an
+            owner or admin of an organisation can approve for it, the same rule
+            as making a token by hand.
+          </li>
+          <li>
+            The terminal collects the token once and saves it. The page tells
+            you to return to your terminal.
+          </li>
+        </Ol>
+        <CodeBlock code={BROWSER_LOGIN} />
+        <Ul>
+          <li>
+            <strong>It is read-only unless it asks for more.</strong> Without{" "}
+            <C>--scopes</C> the token can view everything and change nothing.
+            When a tool asks for write scopes, the approval page lists them in
+            words before you approve.
+          </li>
+          <li>
+            <strong>It is an ordinary token.</strong> It is listed under{" "}
+            <strong>Settings → API tokens</strong> as “showbug CLI … (browser
+            login)”, expires after 30 days, acts with your role (never above
+            admin) and can be revoked at any time. The audit log records{" "}
+            <C>token.created</C> with <C>via</C> set to <C>device_login</C> and
+            the tool’s name.
+          </li>
+          <li>
+            <strong>A code works for ten minutes, and once.</strong> If it
+            expires, or you select Deny, run <C>showbug login</C> again. Only
+            approve a code that your own terminal is showing.
+          </li>
+          <li>
+            <strong>A token cannot approve a sign-in.</strong> It takes a person
+            signed in to the dashboard. For CI, where nobody can approve, create
+            a token by hand and set <C>SHOWBUG_TOKEN</C>.
+          </li>
+        </Ul>
       </Section>
 
       <Section id="scopes" title="Scopes">

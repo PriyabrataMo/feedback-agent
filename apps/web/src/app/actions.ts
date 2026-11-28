@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { deletedPath, type Retention } from "@/lib/retention";
 import {
   messageFor,
   safeNext,
@@ -130,6 +131,34 @@ export async function renameOrg(orgId: string, name: string) {
   );
 }
 
+/** `null` goes back to the platform's default. Admins and owners; the API decides. */
+export async function setRetention(orgId: string, days: number | null) {
+  return attempt(() =>
+    authed<Retention>(`/orgs/${seg(orgId)}/retention`, {
+      method: "PUT",
+      body: { days },
+    }),
+  );
+}
+
+/**
+ * Owner only. The organisation is hidden at once and erased after a grace period, so on success this leaves for a
+ * page of its own that says when: nothing under the organisation can be shown any more.
+ */
+export async function deleteOrg(
+  orgId: string,
+  confirm: string,
+): Promise<Result> {
+  const result = await attempt(() =>
+    authed<{ status: string; purgeAfter: string }>(`/orgs/${seg(orgId)}`, {
+      method: "DELETE",
+      body: { confirm },
+    }),
+  );
+  if (!result.ok) return result;
+  redirect(deletedPath(orgId, result.data.purgeAfter));
+}
+
 // ---- Members and invites ----------------------------------------------------------------------
 
 export async function changeRole(orgId: string, userId: string, role: Role) {
@@ -257,6 +286,30 @@ export async function revokeKey(
     );
     return null;
   });
+}
+
+/**
+ * Owner only (the API decides). The project is hidden at once and erased after a grace period, so on success the
+ * caller leaves its page; `purgeAfter` says when. The slug typed is checked by the API, not trusted from the page.
+ */
+export async function deleteProject(
+  orgId: string,
+  projectId: string,
+  confirm: string,
+) {
+  const result = await attempt(() =>
+    authed<{ status: string; purgeAfter: string }>(
+      `/orgs/${seg(orgId)}/projects/${seg(projectId)}`,
+      { method: "DELETE", body: { confirm } },
+    ),
+  );
+  // The shared sentence for this code names the organisation's slug; this one is the project's.
+  return !result.ok && result.code === "confirmation_mismatch"
+    ? {
+        ...result,
+        error: "That is not the project's slug. Type it exactly as shown.",
+      }
+    : result;
 }
 
 /** Sends the session again to what failed, and to each destination it has not reached; says how many were queued. */

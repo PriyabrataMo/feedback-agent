@@ -4,21 +4,18 @@ import pkg from "../package.json";
 import {
   CliError,
   type Client,
+  type Fetcher,
   type Query,
   createClient,
+  createFetcher,
   usage,
 } from "./client";
 import {
-  type Args,
   type Cmd,
-  type Ctx,
-  type Flag,
   type HttpCmd,
-  type Io,
-  type Vals,
   PAGE,
+  WAIT,
   commands,
-  str,
 } from "./commands";
 import {
   DEFAULT_API_URL,
@@ -28,6 +25,15 @@ import {
   settings,
 } from "./config";
 import { type Row, isRow, kv, list, redact } from "./output";
+import { pause, timeout } from "./sessions";
+import {
+  type Args,
+  type Ctx,
+  type Flag,
+  type Io,
+  type Vals,
+  str,
+} from "./types";
 
 type Opt = { type: "string" | "boolean"; short?: string; multiple?: boolean };
 const GLOBAL: Record<string, Opt> = {
@@ -37,6 +43,7 @@ const GLOBAL: Record<string, Opt> = {
   version: { type: "boolean", short: "v" },
   org: { type: "string" },
   "api-url": { type: "string" },
+  "allow-insecure": { type: "boolean" },
   token: { type: "string" },
   "idempotency-key": { type: "string" },
 };
@@ -47,6 +54,10 @@ const GLOBAL_HELP = [
   ["--json", "Machine output: the API's JSON body (errors as JSON on stderr)"],
   ["--org <id>", "Organisation (default: the token's only organisation)"],
   ["--api-url <url>", `API base URL (default ${DEFAULT_API_URL})`],
+  [
+    "--allow-insecure",
+    "Allow plain http:// to a host that is not this machine (SHOWBUG_ALLOW_INSECURE=1)",
+  ],
   [
     "--token <sbp_...>",
     "API token (default: SHOWBUG_TOKEN, then the saved login)",
@@ -67,6 +78,7 @@ const aligned = (rows: string[][]) => {
 
 const flagsOf = (c: Cmd): Record<string, Flag> => ({
   ...(c.paged ? PAGE : {}),
+  ...(c.waits ? WAIT : {}),
   ...c.flags,
 });
 
@@ -82,7 +94,7 @@ const topHelp = () =>
     "Global flags:",
     aligned(GLOBAL_HELP),
     "",
-    "Environment: SHOWBUG_TOKEN, SHOWBUG_API_URL, SHOWBUG_ORG",
+    "Environment: SHOWBUG_TOKEN, SHOWBUG_API_URL, SHOWBUG_ORG, SHOWBUG_ALLOW_INSECURE",
     "Config file: $XDG_CONFIG_HOME/showbug/config.json (default ~/.config/showbug/config.json)",
     "Exit codes: 0 ok, 1 API error, 2 usage error, 3 auth error (401/403, no token), 4 network error",
     "",
@@ -112,6 +124,31 @@ const cmdHelp = (c: Cmd) => {
     aligned(GLOBAL_HELP),
   ].join("\n");
 };
+
+// --- errors, said so that the next step is clear -------------------------------------------------
+
+const allowed = (x: unknown) =>
+  Array.isArray(x)
+    ? x.join(", ")
+    : isRow(x)
+      ? Object.entries(x)
+          .map(([k, v]) => `${k} ${v}`)
+          .join(", ")
+      : String(x);
+
+/** The API's `field`, `allowed` and `requiredScope` (when it sent them) under the message. */
+function failure(err: CliError, json: boolean) {
+  if (json)
+    return `${JSON.stringify({ error: { ...err.body, code: err.code, message: err.message, status: err.status } })}\n`;
+  const b = err.body as Row;
+  const more = [
+    typeof b.field === "string" && `  field: ${b.field}`,
+    b.allowed !== undefined && `  allowed: ${allowed(b.allowed)}`,
+    typeof b.requiredScope === "string" &&
+      `  needs the ${b.requiredScope} scope: make a token that has it (showbug login --scopes ...)`,
+  ].filter(Boolean);
+  return `error: ${err.message} (${err.code})\n${more.map((l) => `${l}\n`).join("")}`;
+}
 
 // --- running a command -------------------------------------------------------------------------
 
@@ -155,8 +192,7 @@ export async function run(argv: string[], raw: Io): Promise<number> {
       io.out(`${cmdHelp(cmd)}\n`);
       return 0;
     }
-    await execute(cmd, argv, io, json);
-    return 0;
+    return await execute(cmd, argv, io, json);
   } catch (e) {
     const err =
       e instanceof CliError
@@ -166,11 +202,7 @@ export async function run(argv: string[], raw: Io): Promise<number> {
             e instanceof Error ? e.message : String(e),
             1,
           );
-    io.err(
-      json
-        ? `${JSON.stringify({ error: { ...err.body, code: err.code, message: err.message, status: err.status } })}\n`
-        : `error: ${err.message} (${err.code})\n`,
-    );
+    io.err(failure(err, json));
     return err.exit;
   }
 }
@@ -202,8 +234,9 @@ async function execute(cmd: Cmd, argv: string[], io: Io, json: boolean) {
     if (x.required && v[k] === undefined)
       throw usage(`missing --${k}; ${hint}`);
   const a: Args = Object.fromEntries(cmd.args.map((n, i) => [n, pos[i]]));
-  const c = context(cmd, io, a, v, json);
+  const c = context(io, a, v, json);
 
+  cmd.check?.(c);
   if (!("run" in cmd)) needToken(c.s.token); // fail before prompting
   const risky =
     typeof cmd.destructive === "function"
@@ -219,7 +252,8 @@ async function execute(cmd: Cmd, argv: string[], io: Io, json: boolean) {
       throw new CliError("aborted", "not confirmed, nothing was changed", 1);
   }
 
-  const data = "run" in cmd ? await cmd.run(c) : await call(cmd, c);
+  const answer = "run" in cmd ? await cmd.run(c) : await call(cmd, c);
+  const data = cmd.after ? await cmd.after(answer, c) : answer;
   io.out(
     `${
       json
@@ -233,45 +267,55 @@ async function execute(cmd: Cmd, argv: string[], io: Io, json: boolean) {
               : JSON.stringify(data, null, 2)
     }\n`,
   );
-  if (!json && cmd.note) io.out(`${cmd.note}\n`);
+  const note = typeof cmd.note === "function" ? cmd.note(data) : cmd.note;
+  if (!json && note) io.out(`${note}\n`);
+  return cmd.exit?.(data) ?? 0;
 }
 
-function context(cmd: Cmd, io: Io, a: Args, v: Vals, json: boolean): Ctx {
+function context(io: Io, a: Args, v: Vals, json: boolean): Ctx {
   const file = loadConfig(io.env);
   const s = settings(
     io.env,
     {
-      // add-github has its own --token (the GitHub one); it must not become the Showbug credential.
-      token: cmd.flags?.token ? undefined : str(v.token),
+      token: str(v.token),
       apiUrl: str(v["api-url"]),
       org: str(v.org),
+      allowInsecure: v["allow-insecure"] === true,
     },
     file,
   );
-  const clientFor = (token: string) =>
-    createClient({
-      apiUrl: s.apiUrl,
-      token,
-      ua: `showbug-cli/${pkg.version}`,
-      sleep: io.sleep,
-      onRetry: json ? undefined : (note) => io.err(`${note}\n`),
-    });
+  const options = (token?: string) => ({
+    apiUrl: s.apiUrl,
+    token,
+    ua: `showbug-cli/${pkg.version}`,
+    sleep: io.sleep,
+    onRetry: json ? undefined : (note: string) => io.err(`${note}\n`),
+  });
+  const clientFor = (token?: string) => createClient(options(token));
   let main: Client | undefined;
-  const client: Client = (m, p, r) =>
-    (main ??= clientFor(needToken(s.token)))(m, p, r);
-  let org = s.org;
+  let raw: Fetcher | undefined;
   return {
     io,
     a,
     v,
     s,
     file,
-    client,
+    json,
+    client: (m, p, r) => (main ??= clientFor(needToken(s.token)))(m, p, r),
+    fetcher: (m, p, r) =>
+      (raw ??= createFetcher(options(needToken(s.token))))(m, p, r),
     clientFor,
+    useToken: (token, org) => {
+      s.token = token;
+      s.org ??= org;
+      main = raw = undefined;
+    },
     // The token's only org, looked up on first need.
     org: async () => {
-      if (org) return org;
-      const me = (await client("GET", "/me")) as { orgs?: { id: string }[] };
+      if (s.org) return s.org;
+      const me = (await clientFor(needToken(s.token))("GET", "/me")) as {
+        orgs?: { id: string }[];
+      };
       const orgs = me.orgs ?? [];
       if (orgs.length !== 1)
         throw orgs.length
@@ -279,20 +323,25 @@ function context(cmd: Cmd, io: Io, a: Args, v: Vals, json: boolean): Ctx {
               `this token reaches several organisations: pass --org <id> (${orgs.map((o) => o.id).join(", ")})`,
             )
           : new CliError("config", "this token belongs to no organisation", 3);
-      org = orgs[0].id;
+      s.org = orgs[0].id;
       if (s.token === file.token) {
         try {
-          saveConfig(io.env, { ...file, org });
+          saveConfig(io.env, { ...file, org: s.org });
         } catch {
           // only a cache: a read-only config dir must not fail the command
         }
       }
-      return org;
+      return s.org;
     },
   };
 }
 
-/** Builds the request from the table entry, follows --all, and returns the answer. */
+const has = (d: unknown, key: string) => {
+  const items = isRow(d) ? d[key] : undefined;
+  return Array.isArray(items) && items.length > 0;
+};
+
+/** Builds the request from the table entry, waits for a first result, follows --all, and returns the answer. */
 async function call(cmd: HttpCmd, c: Ctx) {
   const method = typeof cmd.method === "function" ? cmd.method(c) : cmd.method;
   const tpl = typeof cmd.url === "function" ? cmd.url(c) : cmd.url;
@@ -305,6 +354,7 @@ async function call(cmd: HttpCmd, c: Ctx) {
     throw usage(
       `nothing to change: pass at least one flag (see 'showbug ${cmd.words.join(" ")} --help')`,
     );
+  const limit = cmd.waits && c.v.wait === true ? timeout(c) * 1000 : 0;
   const vars: Args = {
     ...c.a,
     ...(tpl.includes("{org}") && { org: await c.org() }),
@@ -319,7 +369,24 @@ async function call(cmd: HttpCmd, c: Ctx) {
     ...(cmd.paged && { limit: str(c.v.limit), cursor: str(c.v.cursor) }),
   };
   const get = (q: Query) => c.client(method, path, { query: q, body, key });
-  const first = await get(query);
+  let first = await get(query);
+  if (limit && cmd.items) {
+    // --wait: ask again, gently, until there is something (the clock is the sum of the pauses)
+    let waited = 0;
+    for (let attempt = 0; !has(first, cmd.items); attempt++) {
+      if (waited >= limit)
+        throw new CliError(
+          "timeout",
+          `no ${cmd.items} arrived within ${limit / 1000} seconds`,
+          1,
+        );
+      if (attempt === 0 && !c.json) c.io.err(`waiting for ${cmd.items}...\n`);
+      const ms = Math.min(pause(attempt), limit - waited);
+      await c.io.sleep(ms);
+      waited += ms;
+      first = await get(query);
+    }
+  }
   return cmd.paged && c.v.all === true && cmd.items && isRow(first)
     ? drain(first, cmd.items, get, query)
     : first;

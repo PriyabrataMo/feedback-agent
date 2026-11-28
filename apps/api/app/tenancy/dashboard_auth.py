@@ -196,7 +196,12 @@ async def org_access(
         if org_id != grant.org_id:
             raise NotFound()
         if not scopes.allows(grant.scopes, scope):
-            raise Forbidden("insufficient_scope")
+            raise Forbidden(
+                "insufficient_scope",
+                required_scope=scope,
+                message=f"This API token does not have the `{scope}` scope this endpoint needs. "
+                "Make a token that has it under Settings, API tokens.",
+            )
     if not is_id(org_id):
         raise NotFound()
     # `authenticate` read these when the URL named this org; otherwise read them together here.

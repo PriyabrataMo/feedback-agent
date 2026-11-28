@@ -22,7 +22,7 @@ from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope, narrow
 from ..tickets import TicketError
 from ..tickets.sanitize import clean_line
-from . import connections, github, webhook
+from . import connections, github, slack, webhook
 from .connections import required_text
 from .destinations import MAX_PER_PROJECT, SECRETS, delivery_view, open_, seal, storable, view
 from .queue import TRACKERS, new_delivery, wants
@@ -220,6 +220,36 @@ async def create_webhook(
     return {"destination": view(created), "secret": secret}
 
 
+def _slack_label(value: object) -> str:
+    """What the destination is called on a card: the channel the admin names, else just Slack."""
+    return required_text(value, 80, "invalid_label") if value else "Slack"
+
+
+async def create_slack(
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    project_id: object,
+    body: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The incoming-webhook URL is sealed here and never shown again, so the answer is the destination alone."""
+    if set(body) - {"url", "minSeverity", "label"}:
+        raise Invalid()
+    url = slack.check_url(body.get("url"))
+    minimum = slack.check_min_severity(body.get("minSeverity"))
+    label = _slack_label(body.get("label"))
+    scope = await _scope(services, access, project_id)
+    dest = _base(scope, "slack", "secret", actor, services.clock.now())
+    dest |= {
+        "status": "active",
+        "account": {"name": label},
+        "config": {"events": list(slack.EVENTS), "min_severity": minimum},
+    }
+    dest["secret_enc"] = seal(services.secrets, dest, "slack", url)
+    created = await _insert(services, actor, scope, dest, {"auth": "secret"})
+    return {"destination": view(created)}
+
+
 async def _linked(services: Services, access: OrgAccess, row: dict[str, Any]) -> dict[str, Any]:
     """The destination as the dashboard sees it, with the connection it sends through."""
     found = await connections.summaries(
@@ -350,21 +380,34 @@ async def update(
     dest = await _dest(services, scope, destination_id)
     config = dict(dest.get("config") or {})
     kind = dest["kind"]
-    allowed = {**TRACKER_FIELDS, "webhook": {"url", "events"}}[kind] | {"status"}
+    allowed = {
+        **TRACKER_FIELDS,
+        "webhook": {"url", "events"},
+        "slack": {"url", "minSeverity", "label"},
+    }[kind] | {"status"}
     if not patch or set(patch) - allowed:
         raise Invalid()
+    fields: dict[str, Any] = {}
     if kind == "webhook":
         if "url" in patch:
             config["url"] = await _check_hook_url(services, patch["url"], resolve)
         if "events" in patch:
             config["events"] = _events(patch["events"])
         ready = True
+    elif kind == "slack":
+        if "url" in patch:  # the URL is the credential: it lives sealed, not in the config
+            fields["secret_enc"] = seal(services.secrets, dest, "slack", slack.check_url(patch["url"]))
+        if "minSeverity" in patch:
+            config["min_severity"] = slack.check_min_severity(patch["minSeverity"])
+        if "label" in patch:
+            fields["account"] = {"name": _slack_label(patch["label"])}
+        ready = True
     else:
         ready = _tracker_config(kind, patch, config) and bool(dest.get("connection_id"))
     status = dest["status"]
     if "status" in patch:
         if patch["status"] not in ("active", "paused"):
-            raise Invalid("invalid_status")
+            raise Invalid("invalid_status", field="status", allowed=["active", "paused"])
         status = patch["status"]
     elif status == "setup" and ready:
         status = "active"
@@ -387,7 +430,7 @@ async def update(
         actor,
         scope,
         dest,
-        {"$set": {"config": config, "status": status, "health.open_until": None}},
+        {"$set": {"config": config, "status": status, "health.open_until": None, **fields}},
         "integration.updated",
         {"fields": sorted(patch)},
         resume,
@@ -428,7 +471,7 @@ async def test(
     http: httpx.AsyncClient,
     resolve: Resolver = system_resolver,
 ) -> dict[str, Any]:
-    """Webhook: a signed `ping` event. Linear and GitHub: the connection's credentials reach the target."""
+    """Webhook: a signed `ping` event. Slack: a message in the channel. Linear and GitHub: the connection's credentials reach the target."""
     scope = await _scope(services, access, project_id)
     dest = await _dest(services, scope, destination_id, reveal=True)
     started = time.monotonic()
@@ -451,6 +494,14 @@ async def test(
                 secrets_=[open_(services.secrets, dest, "secret_enc", "webhook") or ""],
                 production=services.settings.is_production,
                 resolve=resolve,
+            )
+        elif dest["kind"] == "slack":
+            named = await services.mongo.org(access.scope).coll("projects").find_one(
+                {"_id": scope.project_id}, projection={"name": 1}
+            )
+            message = slack.ping_message((named or {}).get("name", ""))
+            code = await slack.post(
+                http, open_(services.secrets, dest, "secret_enc", "slack") or "", message
             )
         elif not dest.get("connection_id"):
             error = "this destination is not connected to an account"

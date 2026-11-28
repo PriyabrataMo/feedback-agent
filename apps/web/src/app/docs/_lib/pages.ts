@@ -1,6 +1,19 @@
 import type { Metadata } from "next";
 
-export type DocLink = { href: string; title: string; description: string };
+export type DocLink = {
+  href: string;
+  title: string;
+  description: string;
+  /** False when the page is not written in the repository (the changelog), so it has nothing to edit. */
+  edit?: false;
+};
+
+/** The repository the docs are written in: "Edit this page" opens its source there. */
+export const DOCS_REPO = "https://github.com/PriyabrataMo/feedback-agent";
+
+/** Where a docs page's source can be edited on GitHub. */
+export const editUrl = (href: string) =>
+  `${DOCS_REPO}/edit/main/apps/web/src/app/docs${href === "/docs" ? "" : href.slice("/docs".length)}/page.tsx`;
 
 /** The docs, in reading order. The nav, the page titles and prev/next all come from here. */
 export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
@@ -117,6 +130,12 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
           "Per-project limits, their defaults and ranges, and the fixed platform limits.",
       },
       {
+        href: "/docs/data-retention",
+        title: "Data retention and deletion",
+        description:
+          "How long recordings are kept, and how to delete a session, a project or an organisation.",
+      },
+      {
         href: "/docs/troubleshooting",
         title: "Troubleshooting",
         description:
@@ -127,6 +146,12 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         title: "FAQ",
         description:
           "Where data is stored, how long it is kept, and other common questions.",
+      },
+      {
+        href: "/docs/changelog",
+        title: "Changelog",
+        description: "What changed in each Showbug release.",
+        edit: false,
       },
     ],
   },

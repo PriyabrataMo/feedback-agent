@@ -1,7 +1,8 @@
 """
-API tokens, as the dashboard's Settings page manages them. Owners and admins only, and only signed in: no
-route here accepts an API token as its credential, so a token can never mint, list or revoke tokens
-(`TokensAdmin` declares no scope, which is how `org_access` knows). Logic: app/tenancy/api_tokens.py.
+API tokens, as the dashboard's Settings page manages them. Owners and admins only. Making and revoking a token
+is for signed-in people alone: those routes accept no API token, so a token can never mint another
+(`TokensAdmin` declares no scope, which is how `org_access` knows). Listing is also open to a token that holds
+`tokens:read`, so an agent can see when its own and its siblings' tokens expire. Logic: app/tenancy/api_tokens.py.
 """
 
 from typing import Any
@@ -12,7 +13,7 @@ from .. import api_docs as docs
 from ..api_models import ApiToken, ApiTokens, CreatedApiToken, CreateTokenBody
 from ..state import ServicesDep
 from ..tenancy import api_tokens
-from .deps import ActorDep, Body, TokensAdmin, no_store
+from .deps import ActorDep, Body, TokensAdmin, TokensRead, no_store
 
 router = APIRouter(prefix="/api/v1/orgs/{org_id}/tokens", dependencies=[Depends(no_store)])
 
@@ -24,11 +25,11 @@ router = APIRouter(prefix="/api/v1/orgs/{org_id}/tokens", dependencies=[Depends(
         "List the organisation's API tokens",
         tag=docs.TOKENS,
         ok=ApiTokens,
-        description="Also lists every scope a new token can be given. Needs a signed-in owner or admin.",
-        mcp=False,
+        description="Also lists every scope a new token can be given. Needs a signed-in owner or admin, or an "
+        "API token with the `tokens:read` scope (which sees names, scopes and expiry, never a secret).",
     ),
 )
-async def list_tokens(access: TokensAdmin, services: ServicesDep) -> dict[str, Any]:
+async def list_tokens(access: TokensRead, services: ServicesDep) -> dict[str, Any]:
     return await api_tokens.list_tokens(services, access)
 
 

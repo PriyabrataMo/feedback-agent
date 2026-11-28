@@ -105,6 +105,33 @@ SPECS: Final[dict[str, CollectionSpec]] = {
         # The rest of the worker's work: finalise a recording, expire old sessions, purge a deleted org.
         # A job is org-wide, or a project's when it is about one of its sessions.
         _spec("jobs", Kind.ORG, immutable=("kind", "key", "created_at"), project_aware=True),
+        # Named filters over the sessions list, one person's or the whole organisation's (app/tenancy/views.py).
+        _spec("saved_views", Kind.ORG, immutable=("owner_id", "created_at")),
+        # An expiring read-only link to one session for people outside the organisation. Only the hash of its
+        # secret is stored, and it is only matched by that hash (the `share_lookup` door).
+        _spec(
+            "share_links",
+            Kind.ORG,
+            immutable=(
+                "session_id",
+                "token_hash",
+                "created_by",
+                "created_at",
+                "expires_at",
+                "purge_at",
+            ),
+            project_aware=True,
+            secret_fields=("token_hash",),
+        ),
+        # A comment on a session, optionally pinned to a moment of its recording (app/tenancy/comments.py).
+        _spec(
+            "comments",
+            Kind.ORG,
+            immutable=("session_id", "author_id", "created_at"),
+            project_aware=True,
+        ),
+        # Which emails one member wants from one organisation (app/notifications). One row per member.
+        _spec("notification_prefs", Kind.ORG, immutable=("user_id",)),
         # A token's secret is only ever matched by its hash (the `api_token_lookup` door), never read.
         _spec(
             "api_tokens",
@@ -171,6 +198,23 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             Kind.IDENTITY,
             immutable=("user_id", "created_at", "expires_at"),
             lookup_keys=("_id", "user_id"),
+        ),
+        # A terminal's request to sign in through a browser (app/tenancy/device_login.py). It exists before anyone
+        # is known, so it belongs to no tenant: found by the hash of the device code (`_id`, the terminal's poll) or
+        # of the short code a person types, never scanned. The new API token waits in it, sealed, until collected.
+        _spec(
+            "device_codes",
+            Kind.IDENTITY,
+            immutable=(
+                "user_code_hash",
+                "scopes",
+                "client_name",
+                "expires_in_days",
+                "created_at",
+                "expires_at",
+            ),
+            lookup_keys=("_id", "user_code_hash"),
+            secret_fields=("token_enc", "user_code_hash"),
         ),
         _spec("schema_migrations", Kind.INTERNAL),
     )

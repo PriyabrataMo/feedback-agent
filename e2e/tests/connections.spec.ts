@@ -354,4 +354,16 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
   );
   await expect.poll(() => hook.received.length).toBe(1);
   expect(hook.received[0].body.type).toBe("session.completed");
+
+  // Which events it is sent can be changed afterwards.
+  await act.click(page.getByRole("button", { name: "Change events" }));
+  const dialog = page.getByRole("dialog", {
+    name: "Events this webhook is sent",
+  });
+  await dialog.getByRole("checkbox", { name: /Ticket created/ }).check();
+  await dialog.getByRole("button", { name: "Save events" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(destinationsOf(page)).toContainText(
+    "Events: session.completed, ticket.created",
+  );
 });

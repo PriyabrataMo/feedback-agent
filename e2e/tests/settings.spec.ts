@@ -17,7 +17,12 @@ test.describe("settings", () => {
 
     await act.fill(page.getByLabel("Organisation name"), `${org.name}-renamed`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Organisation renamed")).toBeVisible();
+    // The toast, not the audit log's row for the same event (which reads the same once the log has refreshed).
+    await expect(
+      page.locator("[data-sonner-toast]").filter({
+        hasText: "Organisation renamed",
+      }),
+    ).toBeVisible();
     await expect(
       page.getByRole("button", {
         name: `Organisation: ${org.name}-renamed. Switch organisation`,

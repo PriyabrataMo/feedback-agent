@@ -12,6 +12,7 @@ The token's organisation is implied, so tools never take an `org_id`.
 """
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import quote
@@ -20,6 +21,8 @@ import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from ..api_errors import error_body
+from ..mcp_args import check_arguments
 from ..openapi import API_VERSION, operation_name
 from ..state import ServicesDep
 from ..tenancy import scopes as token_scopes
@@ -34,6 +37,8 @@ router = APIRouter()
 
 _CHALLENGE: Final = {"WWW-Authenticate": 'Bearer realm="showbug"'}
 _ID_TYPES: Final = (str, int)
+# What a tool call tells the client about the token's budget, taken from the real call's answer.
+_RATE_HEADERS: Final = ("RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Retry-After")
 
 
 class RpcError(Exception):
@@ -60,6 +65,8 @@ class Tool:
     schema: dict[str, Any]
     annotations: dict[str, Any]
     scope: str | None  # what a token must hold to use it; None: any token
+    output_schema: dict[str, Any] | None  # the shape of a successful answer, when it is an object
+    defaults: dict[str, Any]  # arguments filled in when the agent leaves them out (`view: summary`)
 
     @property
     def arguments(self) -> set[str]:
@@ -70,13 +77,16 @@ class Tool:
         return self.scope is None or token_scopes.allows(granted, self.scope)
 
     def definition(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "name": self.name,
             "title": self.annotations["title"],
             "description": self.description,
             "inputSchema": self.schema,
             "annotations": self.annotations,
         }
+        if self.output_schema is not None:
+            found["outputSchema"] = self.output_schema
+        return found
 
 
 def _inline(node: Any, doc: dict[str, Any], depth: int = 0) -> Any:
@@ -126,10 +136,18 @@ def _tool(path: str, method: str, op: dict[str, Any], doc: dict[str, Any]) -> To
             body_args.append(field)
         required += resolved.get("required", [])
     destructive = bool(op.get("x-destructive"))
+    read_only = method == "get" or bool(
+        op.get("x-read-only")
+    )  # a check that is a POST changes nothing
     scope, role = op.get("x-required-scope"), op.get("x-required-role")
     text = [f"{op['summary']}."]
     if op.get("description"):
         text.append(op["description"])
+    if op.get("x-secret-once"):
+        text.append(
+            "The answer holds a secret that is shown only once: write it to the user's secret store "
+            "before you do anything else."
+        )
     if scope:
         text.append(f"Needs the `{scope}` scope and the {role} role or higher.")
     if destructive:
@@ -153,13 +171,80 @@ def _tool(path: str, method: str, op: dict[str, Any], doc: dict[str, Any]) -> To
         },
         annotations={
             "title": op["summary"],
-            "readOnlyHint": method == "get",
+            "readOnlyHint": read_only,
             "destructiveHint": destructive,
-            "idempotentHint": method in ("get", "delete"),
-            "openWorldHint": False,
+            "idempotentHint": read_only or method == "delete",
+            "openWorldHint": bool(
+                op.get("x-open-world")
+            ),  # it calls Linear, GitHub, a webhook or a page
         },
         scope=scope,
+        output_schema=_output_schema(op, doc),
+        defaults=dict(op.get("x-mcp-defaults") or {}),
     )
+
+
+def _output_schema(op: dict[str, Any], doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The documented shape of a success, for clients that check `structuredContent`. Only an object can be one."""
+    for status in ("200", "201", "202"):
+        found = (
+            op.get("responses", {})
+            .get(status, {})
+            .get("content", {})
+            .get("application/json", {})
+            .get("schema")
+        )
+        if found is not None:
+            inline = _inline(found, doc)
+            return inline if inline.get("type") == "object" else None
+    return None
+
+
+type LocalHandler = Callable[[FastAPI, Actor, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True, slots=True)
+class LocalTool:
+    """
+    A tool that is not an API operation, answered in this process for every token (searching the docs, say).
+    `handler(app, actor, arguments)` returns a JSON object, which is the tool's structured result; it raises a
+    DomainError for a failure the caller should see as an error result.
+    """
+
+    name: str
+    title: str
+    description: str
+    # The input schema: an object with `properties`, `required` and no extras.
+    schema: dict[str, Any]
+    handler: LocalHandler
+    output_schema: dict[str, Any] | None = None
+    open_world: bool = False  # it reaches outside Showbug (fetches a page)
+
+    def definition(self) -> dict[str, Any]:
+        found: dict[str, Any] = {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.schema,
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": self.open_world,
+            },
+        }
+        if self.output_schema is not None:
+            found["outputSchema"] = self.output_schema
+        return found
+
+
+LOCAL_TOOLS: dict[str, LocalTool] = {}
+
+
+def register_local_tool(tool: LocalTool) -> None:
+    """Add a tool to every token's tool list. Call it at import time, from a module `app/main.py` imports."""
+    LOCAL_TOOLS[tool.name] = tool
 
 
 def tools_of(app: FastAPI) -> dict[str, Tool]:
@@ -181,25 +266,44 @@ def tools_of(app: FastAPI) -> dict[str, Tool]:
 # --- JSON-RPC ---------------------------------------------------------------------------------------
 
 
-def _text_result(text: str, *, error: bool = False) -> dict[str, Any]:
+def _json_result(data: Any, *, error: bool = False) -> dict[str, Any]:
+    """Compact JSON as the text content (a client that ignores `structuredContent` still reads it)."""
+    text = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     if len(text) > MAX_RESULT_CHARS:
-        text = (
-            text[:MAX_RESULT_CHARS]
-            + "\n... truncated: ask for less with `limit`, or page with `cursor`."
+        # Cut JSON is not JSON: say how to ask for less instead of handing over half an answer.
+        text = json.dumps(
+            error_body(
+                413,
+                "too_large",
+                message=f"The answer is {len(text):,} characters, over the {MAX_RESULT_CHARS:,} a tool "
+                "result may hold. Ask for less: a smaller `limit`, `fields` or `view: summary`, or page "
+                "with `cursor`.",
+            ),
+            separators=(",", ":"),
         )
+        error = True
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
+def _structured(result: dict[str, Any], data: Any, tool_has_schema: bool) -> dict[str, Any]:
+    if tool_has_schema and not result["isError"] and isinstance(data, dict):
+        result["structuredContent"] = data
+    return result
+
+
 async def _call(
-    app: FastAPI, tool: Tool, args: dict[str, Any], actor: Actor, auth: str
+    app: FastAPI,
+    tool: Tool,
+    args: dict[str, Any],
+    actor: Actor,
+    auth: str,
+    base_url: str,
+    seen: dict[str, str],
 ) -> dict[str, Any]:
-    unknown = sorted(set(args) - tool.arguments)
-    missing = [name for name in tool.required if args.get(name) in (None, "")]
-    if unknown or missing:
-        problem = (f"Unknown argument(s): {', '.join(unknown)}. " if unknown else "") + (
-            f"Missing required argument(s): {', '.join(missing)}." if missing else ""
-        )
-        return _text_result(problem.strip(), error=True)
+    args = {name: value for name, value in args.items() if value is not None}  # a null is left out
+    if bad := check_arguments(tool.schema, args):
+        return _json_result(bad, error=True)
+    args = {**tool.defaults, **args}
     assert actor.api_token is not None
     path = tool.path.replace("{org_id}", quote(actor.api_token.org_id, safe=""))
     for name in tool.path_args:
@@ -207,8 +311,10 @@ async def _call(
     headers = {"Authorization": auth}
     headers |= {header: str(args[arg]) for arg, header in tool.headers.items() if args.get(arg)}
     body = {name: args[name] for name in tool.body_args if name in args}
+    # The call arrives as the caller's own request (same host and scheme), so what the route says about where
+    # Showbug lives (the install snippet's URLs) is right for this caller.
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://showbug.internal") as client:
+    async with httpx.AsyncClient(transport=transport, base_url=base_url) as client:
         response = await client.request(
             tool.method,
             path,
@@ -216,13 +322,43 @@ async def _call(
             json=body if tool.has_body else None,
             headers=headers,
         )
+    seen.update(
+        {name: response.headers[name] for name in _RATE_HEADERS if name in response.headers}
+    )
     if response.status_code == 204:
-        return _text_result('{"ok": true}')
+        return _json_result({"ok": True})
     try:
-        text = json.dumps(response.json(), indent=2)
+        data = response.json()
     except ValueError:
-        text = response.text
-    return _text_result(text, error=response.status_code >= 400)
+        return {
+            "content": [{"type": "text", "text": response.text}],
+            "isError": response.status_code >= 400,
+        }
+    result = _json_result(data, error=response.status_code >= 400)
+    return _structured(result, data, tool.output_schema is not None)
+
+
+async def _call_local(
+    app: FastAPI, tool: LocalTool, args: dict[str, Any], actor: Actor
+) -> dict[str, Any]:
+    args = {name: value for name, value in args.items() if value is not None}
+    if bad := check_arguments(tool.schema, args):
+        return _json_result(bad, error=True)
+    try:
+        answer = await tool.handler(app, actor, args)
+    except DomainError as error:
+        return _json_result(
+            error_body(
+                error.status,
+                error.code,
+                message=error.message,
+                field=error.field,
+                allowed=error.allowed,
+                required_scope=error.required_scope,
+            ),
+            error=True,
+        )
+    return _structured(_json_result(answer), answer, tool.output_schema is not None)
 
 
 def _initialize(actor: Actor, params: dict[str, Any]) -> dict[str, Any]:
@@ -237,13 +373,19 @@ def _initialize(actor: Actor, params: dict[str, Any]) -> dict[str, Any]:
             f"Showbug records bug reports from a website's visitors (screen, voice, page replay) and sends "
             f"them to Linear, GitHub or a webhook. These tools manage organisation {grant.org_id} as "
             f"{actor.email}, limited to the token's scopes. Tools marked DESTRUCTIVE cannot be undone: "
-            f"confirm with the user first. Lists are paged: pass `cursor` from `nextCursor`. For creates, "
-            f"pass `idempotencyKey` so a retry cannot make a duplicate."
+            f"confirm with the user first. Lists are paged: pass `cursor` from `nextCursor`; `list_sessions` "
+            f"returns summaries, so call `get_session` for one session's transcript. For creates, pass "
+            f"`idempotencyKey` so a retry cannot make a duplicate. A secret in an answer (a webhook signing "
+            f"secret, an invite link) is shown once: write it to the user's secret store before you go on. "
+            f"After creating a project, `get_install_snippet` gives the code to put on the page and "
+            f"`verify_install` checks that it works."
         ),
     }
 
 
-async def _dispatch(app: FastAPI, actor: Actor, auth: str, message: Any) -> dict[str, Any] | None:
+async def _dispatch(
+    app: FastAPI, actor: Actor, auth: str, base_url: str, seen: dict[str, str], message: Any
+) -> dict[str, Any] | None:
     """The JSON-RPC answer to one message, or None when it needs none (a notification or a reply)."""
     if not isinstance(message, dict):
         return _failure(None, -32600, "Invalid Request")
@@ -273,15 +415,21 @@ async def _dispatch(app: FastAPI, actor: Actor, auth: str, message: Any) -> dict
                 granted = actor.api_token.scopes
                 result = {
                     "tools": [
-                        t.definition() for t in tools_of(app).values() if t.offered_to(granted)
+                        *(t.definition() for t in tools_of(app).values() if t.offered_to(granted)),
+                        *(t.definition() for t in LOCAL_TOOLS.values()),
                     ]
                 }
             case "tools/call":
-                tool = tools_of(app).get(str(params.get("name")))
+                name = str(params.get("name"))
                 args = params.get("arguments") or {}
-                if tool is None or not isinstance(args, dict):
+                if not isinstance(args, dict):
                     raise RpcError(-32602, f"Unknown tool: {params.get('name')}")
-                result = await _call(app, tool, args, actor, auth)
+                if (local := LOCAL_TOOLS.get(name)) is not None:
+                    result = await _call_local(app, local, args, actor)
+                elif (tool := tools_of(app).get(name)) is not None:
+                    result = await _call(app, tool, args, actor, auth, base_url, seen)
+                else:
+                    raise RpcError(-32602, f"Unknown tool: {params.get('name')}")
             case _:
                 raise RpcError(-32601, f"Method not found: {method}")
     except RpcError as error:
@@ -315,14 +463,20 @@ async def mcp(request: Request, services: ServicesDep) -> Response:
     except (ValueError, UnicodeDecodeError):
         return JSONResponse(_failure(None, -32700, "Parse error"), status_code=400)
     batch = isinstance(message, list)
+    seen: dict[str, str] = {}  # the budget headers of the real calls this message made
     answers = [
-        await _dispatch(request.app, actor, auth, item)
+        await _dispatch(request.app, actor, auth, str(request.base_url), seen, item)
         for item in (message if batch else [message])
     ]
     answers = [answer for answer in answers if answer is not None]
     if not answers:
         return Response(status_code=202)  # notifications and replies get no answer
-    return JSONResponse(answers if batch else answers[0], headers={"Cache-Control": "no-store"})
+    assert actor.api_token is not None
+    # Every answer says how much of the token's budget is left: a call's own numbers, else where it stands now.
+    budget = seen or services.token_limiter.peek(actor.api_token.id).headers()
+    return JSONResponse(
+        answers if batch else answers[0], headers={"Cache-Control": "no-store", **budget}
+    )
 
 
 @router.api_route("/mcp", methods=["GET", "DELETE"], include_in_schema=False)

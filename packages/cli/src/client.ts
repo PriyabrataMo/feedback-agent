@@ -16,15 +16,33 @@ export class CliError extends Error {
 export const usage = (message: string) => new CliError("usage", message, 2);
 
 export type Query = Record<string, string | undefined>;
+export type Req = {
+  query?: Query;
+  body?: unknown;
+  /** Idempotency-Key: makes a retried create safe, so it is retried. */
+  key?: string;
+  /** Retry although the request has no key (a poll: asking twice changes nothing). */
+  retry?: boolean;
+  /** Hand back a 3xx as it is instead of following it (the caller decides what to send onward). */
+  manual?: boolean;
+  /** For a body that streams (a recording): the whole request may take this long. Default 30 s. */
+  timeoutMs?: number;
+};
 export type Client = (
   method: string,
   path: string,
-  req?: { query?: Query; body?: unknown; key?: string },
+  req?: Req,
 ) => Promise<unknown>;
+export type Fetcher = (
+  method: string,
+  path: string,
+  req?: Req,
+) => Promise<Response>;
 
 type Options = {
   apiUrl: string;
-  token: string;
+  /** None for the endpoints that sign in (no Authorization header is sent). */
+  token?: string;
   ua: string;
   sleep: (ms: number) => Promise<void>;
   onRetry?: (note: string) => void;
@@ -49,7 +67,8 @@ const wait = (header: string | null, attempt: number) => {
   );
 };
 
-async function read(res: Response): Promise<unknown> {
+/** The answer's JSON, or the CliError its status and `{error:{code,message,...}}` body make. */
+export async function read(res: Response): Promise<unknown> {
   const text = res.status === 204 ? "" : await res.text();
   let data: unknown;
   try {
@@ -79,22 +98,27 @@ async function read(res: Response): Promise<unknown> {
   );
 }
 
-export function createClient(o: Options): Client {
-  return async (method, path, { query = {}, body, key } = {}) => {
+/** One request to the API with the retries below; hands back the final response unread. */
+export function createFetcher(o: Options): Fetcher {
+  return async (
+    method,
+    path,
+    { query = {}, body, key, retry, manual, timeoutMs = 30_000 } = {},
+  ) => {
     const url = new URL(
       o.apiUrl + (path.startsWith("/api/") ? path : `/api/v1${path}`),
     );
     for (const [k, v] of Object.entries(query))
       if (v !== undefined) url.searchParams.set(k, v);
     const headers: Record<string, string> = {
-      authorization: `Bearer ${o.token}`,
       accept: "application/json",
       "user-agent": o.ua,
     };
+    if (o.token) headers.authorization = `Bearer ${o.token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     if (key) headers["idempotency-key"] = key;
-    // A repeated POST/PATCH could duplicate its effect; only the key makes it safe.
-    const safe = method === "GET" || method === "DELETE" || !!key;
+    // A repeated POST/PATCH could duplicate its effect; only the key (or a poll) makes it safe.
+    const safe = method === "GET" || method === "DELETE" || !!key || !!retry;
     for (let attempt = 0; ; attempt++) {
       let res: Response | undefined;
       let why = "";
@@ -103,7 +127,8 @@ export function createClient(o: Options): Client {
           method,
           headers,
           body: body === undefined ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(30_000),
+          redirect: manual ? "manual" : "follow",
+          signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (e) {
         why = reason(e);
@@ -123,7 +148,12 @@ export function createClient(o: Options): Client {
           `cannot reach ${o.apiUrl}: ${why}`,
           4,
         );
-      return read(res);
+      return res;
     }
   };
+}
+
+export function createClient(o: Options): Client {
+  const send = createFetcher(o);
+  return async (method, path, req) => read(await send(method, path, req));
 }

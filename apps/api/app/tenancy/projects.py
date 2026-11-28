@@ -17,7 +17,7 @@ from .accounts import check_name
 from .dashboard_auth import Actor, OrgAccess
 from .errors import Conflict, Invalid, NotFound
 from .ids import is_id, new_id, slugify, with_suffix
-from .limits import check_limits_patch, effective_limits
+from .limits import MAX_ORIGIN_LENGTH, check_limits_patch, effective_limits
 from .origins import check_allowed_origins, normalize_origin
 from .scope import ProjectScope
 
@@ -26,6 +26,8 @@ MAX_ACTIVE_KEYS: Final = 10
 MAX_KEYS_SHOWN: Final = 100
 _SLUG_ATTEMPTS: Final = 5
 _STATUSES: Final = ("active", "suspended")
+# What the origins endpoints take (`origin`): the same rule as an entry of `allowedOrigins`.
+_ONE_ORIGIN: Final = {"format": "scheme://host[:port], no path", "maxLength": MAX_ORIGIN_LENGTH}
 
 
 def project_view(row: dict[str, Any]) -> dict[str, Any]:
@@ -144,6 +146,14 @@ async def _project(services: Services, access: OrgAccess, project_id: object) ->
     return row
 
 
+async def live_row(services: Services, access: OrgAccess, project_id: object) -> dict[str, Any]:
+    """
+    The row of a project that is active or paused. A project that is being deleted is gone as far as its org can
+    tell (app/tenancy/project_deletion.py), so it is NotFound, the same as one that never existed.
+    """
+    return await _project(services, access, project_id)
+
+
 def _scope(access: OrgAccess, row: dict[str, Any]) -> ProjectScope:
     """The scope of a project row `_project` just read from this org: proven, so no second read."""
     return ProjectScope(access.scope.org_id, row["_id"])
@@ -172,7 +182,7 @@ async def update_project(
         changes["review_required"] = patch["reviewRequired"]
     if "status" in patch:
         if patch["status"] not in _STATUSES:
-            raise Invalid("invalid_status")
+            raise Invalid("invalid_status", field="status", allowed=list(_STATUSES))
         changes["status"] = patch["status"]
     if "limits" in patch:
         for name, number in check_limits_patch(patch["limits"]).items():
@@ -261,7 +271,7 @@ async def add_origin(
     """Adding an origin the project already has changes nothing."""
     normal = normalize_origin(origin)
     if normal is None:
-        raise Invalid("invalid_origins")
+        raise Invalid("invalid_origins", field="origin", allowed=_ONE_ORIGIN)
     return await _edit_origins(
         services,
         actor,
@@ -278,7 +288,7 @@ async def remove_origin(
     """Removing one the project does not have changes nothing. Pages on that origin stop being accepted."""
     normal = normalize_origin(origin)
     if normal is None:
-        raise Invalid("invalid_origins")
+        raise Invalid("invalid_origins", field="origin", allowed=_ONE_ORIGIN)
     return await _edit_origins(
         services,
         actor,

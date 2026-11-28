@@ -9,16 +9,19 @@ import { LocalTime } from "@/components/app/local-time";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/app/field";
 import { friendlyError, lastErrorIsCurrent } from "@/lib/delivery-text";
 import { changes, reloadIntegrations } from "@/lib/query/changes";
-import { SecretOnce } from "./connect";
+import { EVENT_LABEL, SecretOnce } from "./connect";
 import {
   TargetPicker,
   hasTarget,
@@ -102,6 +105,84 @@ function TrackerSettings({
         </Button>
       )}
     </div>
+  );
+}
+
+/** Which events this webhook is sent. Changes apply to the reports that finish after it. */
+function EditEvents({ ids, dest }: { ids: Ids; dest: Destination }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
+      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+        Change events
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Events this webhook is sent</DialogTitle>
+          <DialogDescription>
+            Reports that finish from now on are sent for the events you tick.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const events = new FormData(event.currentTarget)
+              .getAll("events")
+              .map(String);
+            setError(null);
+            start(async () => {
+              const result = await changes.updateDestination(
+                ids.orgId,
+                ids.projectId,
+                dest.id,
+                { events },
+              );
+              if (!result.ok) return setError(result.error);
+              toast.success("Saved");
+              setOpen(false);
+            });
+          }}
+        >
+          <fieldset className="space-y-2">
+            <legend className="sr-only">Events</legend>
+            {Object.entries(EVENT_LABEL).map(([event, label]) => (
+              <label key={event} className="flex items-center gap-2 text-body">
+                <input
+                  type="checkbox"
+                  name="events"
+                  value={event}
+                  defaultChecked={(dest.config.events ?? []).includes(event)}
+                />
+                {label}
+                <code className="sb-code text-muted-foreground">{event}</code>
+              </label>
+            ))}
+          </fieldset>
+          {error && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button type="submit" disabled={pending}>
+              {pending ? "Saving…" : "Save events"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -192,6 +273,7 @@ function WebhookSettings({
       </form>
       <p className="text-sm text-muted-foreground">
         Events: {(dest.config.events ?? []).join(", ")}
+        {canEdit && <EditEvents ids={ids} dest={dest} />}
         {dest.previousSecretUntil && (
           <>
             {" "}

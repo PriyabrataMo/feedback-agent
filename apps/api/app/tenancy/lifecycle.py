@@ -51,11 +51,15 @@ def retention_days(settings: Settings, org: Mapping[str, Any]) -> int:
 
 
 def retention_view(settings: Settings, org: Mapping[str, Any]) -> dict[str, Any]:
+    """What the dashboard's settings page needs: the value, whether it is the org's own, its range, and the
+    grace period of a deletion (so the screen never states a number of its own)."""
     return {
         "retentionDays": retention_days(settings, org),
+        "custom": isinstance(org.get("retention_days"), int),
         "default": settings.retention_days,
         "min": MIN_RETENTION_DAYS,
         "max": MAX_RETENTION_DAYS,
+        "deletionGraceDays": DELETION_GRACE.days,
     }
 
 
@@ -175,7 +179,7 @@ async def _storage_call[T](what: str, call: Awaitable[T]) -> T:
 
 
 async def _erase(services: Services, scope: OrgScope, rows: Sequence[Mapping[str, Any]]) -> int:
-    """Deletes these sessions: their objects first, then in one transaction their rows and delivery logs."""
+    """Deletes these sessions: their objects first, then in one transaction their rows, delivery logs and comments."""
     objects = 0
     for row in rows:
         storage = TenantStorage(services.storage, ProjectScope(scope.org_id, row["project_id"]))
@@ -188,6 +192,7 @@ async def _erase(services: Services, scope: OrgScope, rows: Sequence[Mapping[str
         for project_id, ids in by_project.items():
             views = tx.project(ProjectScope(scope.org_id, project_id))
             await views.coll("deliveries").delete_many({"session_id": {"$in": ids}})
+            await views.coll("comments").delete_many({"session_id": {"$in": ids}})
             await views.coll("sessions").delete_many({"_id": {"$in": ids}})
 
     await services.mongo.transaction(body)

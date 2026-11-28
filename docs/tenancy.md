@@ -46,8 +46,8 @@ Three things are deliberately *not* tenant-scoped, and each is narrow and listed
 - **System doors** (`Mongo.system(purpose)`): jobs that start with no tenant, such as "which project owns
   this public key?" or "claim the next ticket job". Each is a registered purpose that grants exact
   collections and operations, and most must be addressed by exact key.
-- **The identity door** (`Mongo.identity()`): `users` and `auth_tokens` belong to people, not tenants.
-  Reachable only by keyed lookup.
+- **The identity door** (`Mongo.identity()`): `users`, `auth_tokens` and `device_codes` belong to people (or to a
+  terminal's sign-in request), not tenants. Reachable only by keyed lookup.
 - **The operator**: a person with shell access to the API host and the database URI, using the CLI.
 
 Why pooled rather than a database per tenant: pilots are many and small, a shared schema means one
@@ -93,6 +93,7 @@ These are the properties the design stands on. Each names where it is enforced a
 | I7 | Secrets are write-only: no read returns one, no filter can probe one, no sort can leak one | `secret_fields` in `specs.py`, `guards.py` | `test_db_guards.py`, `test_db_scoped.py` |
 | I8 | The database refuses malformed tenant rows whatever code wrote them | `$jsonSchema` validators in `app/db/migrations/m0001_init.py` | `tests/test_db_migrations.py` |
 | I9 | Deleting an org removes its rows and objects, in an order that never strands a child, and removes nothing of anyone else's | `OrgDb.purge_all`, `TenantStorage.purge`, `app/tenancy/lifecycle.py` (planned) | `test_db_scoped.py` (purge isolation); `test_lifecycle.py` (planned) |
+| I10 | Deleting a project removes its rows and objects, children first, and nothing of another project's or tenant's; its audit events stay, and the row of a project an operator restored meanwhile is never removed | `ProjectDb.purge_all`, `TenantStorage.purge`, `app/tenancy/project_deletion.py` | `test_project_deletion.py` |
 
 Two properties are checked at the wire rather than in behaviour, because a behavioural test cannot see
 them: every CRUD command sent to MongoDB carries a `comment` tag naming its scope, and every command a
@@ -107,6 +108,7 @@ view sends inside a transaction really joins that transaction (`tests/mongo_spy.
 | Browser SDK, in a session | the above plus `X-Session-Token: sst_…` | session row matched by `{_id, session_token_hash}` inside that project; not expired | `ProjectScope` and the session row | `app/tenancy/sdk_auth.py` (planned) |
 | Dashboard user | `Authorization: Bearer dbt_…` | token hash → `auth_tokens` (unexpired) → user (active); org id from the URL → membership → org status | `OrgScope` and a role, then `narrow()` for project routes | `app/tenancy/dashboard_auth.py` (planned) |
 | Invitee | `ivt_…` in the request body | hash → pending, unexpired invite, consumed atomically | none until accepting creates a membership | `app/tenancy/invites.py` (planned) |
+| Terminal signing in (the CLI's browser login) | the `deviceCode` in the request body of `POST /api/v1/device/token` | hash → `device_codes` row: approved by a person, unexpired, collected once (the claim is a conditional update) | none: it only receives the API token that an owner or admin made for their organisation when they approved | `app/tenancy/device_login.py` |
 | Ticket worker | none: an internal job | claims a session row that needs a ticket | `ProjectScope` taken from the claimed row | `app/tenancy/jobs.py` (planned) |
 | Sweeper and purge | none: internal jobs | read rows through their own purposes | scopes taken from the rows | `app/tenancy/jobs.py`, `lifecycle.py` (planned) |
 | Operator | shell access to the host and `MONGODB_URI` | there is no HTTP surface | system doors, through the CLI | `app/cli.py` calls `app/tenancy/*` (planned) |
@@ -141,9 +143,10 @@ reachable only by keyed lookup.
 | `orgs` | self | `_id` is the org id. `status` (`active`, `suspended`, `deleting`) and `deleting_at` are changed only by the operator or the kernel's lifecycle calls. Unique `slug` |
 | `users` | identity | Global. `email_lc` unique; lookups by `_id` or `email_lc` only. `password_hash` is secret. `failed_logins`, `locked_until` drive lockout |
 | `auth_tokens` | identity | `_id` is the SHA-256 of a `dbt_` token. TTL index on `expires_at` removes expired rows. Lookups by `_id` or `user_id` only |
+| `device_codes` | identity | A terminal's request to sign in through a browser (the CLI's `login`). `_id` is the SHA-256 of the long device code only the terminal knows; `user_code_hash` (unique, secret) is the hash of the short code a person types. Lookups by those two keys only. `status` is `pending`, `approved`, `denied` or `consumed`. From approval until the terminal collects it the new API token waits in `token_enc` (sealed, secret); collecting unsets it, so the row never holds a token in plain text and answers once. Ten-minute life; TTL index on `expires_at` removes the row an hour later |
 | `memberships` | org | Unique `(org_id, user_id)`. `role` is `owner`, `admin`, `member` or `viewer`. `user_id` never changes |
 | `invites` | org | `token_hash` unique and secret. `email_lc`, `role`, `expires_at` never change. `status` is `pending`, `accepted` or `revoked` |
-| `projects` | org | Unique `(org_id, slug)`. `allowed_origins` (≤ 50), `review_required`, `limits`, `sink` with the sealed `sink.secret_enc` (secret). Partial index on `allowed_origins` for active projects, used by CORS preflight |
+| `projects` | org | Unique `(org_id, slug)`. `allowed_origins` (≤ 50), `review_required`, `limits`, `sink` with the sealed `sink.secret_enc` (secret). Partial index on `allowed_origins` for active projects, used by CORS preflight. `status` is `active`, `suspended` (paused by an admin) or `deleting` (its owner deleted it: `deleting_at` says when, `status_before` what it was; a partial index `deleting_due` on `deleting_at` finds the ones due for purging) |
 | `project_keys` | project | `public_key` unique and immutable. `status` is `active` or `revoked` |
 | `sessions` | project | A recording. `prefix` must equal `{org_id}/{project_id}/{_id}` (the database checks this). `session_token_hash` is secret. `status` is `active`, `ended`, `abandoned` or `cancelled`. Carries the transcript, context, usage and ticket fields |
 | `usage_counters` | project | One row per `(kind, bucket, subject)`; its `_id` is `{project_id}:{kind}:{bucket}:{subject}`, so an upsert on the id is race-free. TTL index on `expires_at` |
@@ -209,6 +212,7 @@ means the operation scans by design.
 | `cors_preflight` | `projects.find_one(allowed_origins)` | `app/tenancy/sdk_auth.py` | A browser preflight carries no project key, so the only question is whether any project allows this Origin |
 | `sdk_key_lookup` | `project_keys.find_one(public_key)`, `project_keys.update_one(public_key)`, `projects.find_one(_id,org_id)`, `orgs.find_one(_id)` | `app/tenancy/sdk_auth.py` | Resolve the public key on an SDK request to its project and check the org is active. The project is looked up by the key row's own org and project ids, so a key resolves only to the project it was issued for. A started session stamps the key's last use |
 | `membership_check` | `memberships.find_one(org_id,user_id)`, `orgs.find_one(_id)` | `app/tenancy/dashboard_auth.py` | Prove a dashboard user belongs to the org named in the URL before an `OrgScope` exists |
+| `share_lookup` | `share_links.find_one(token_hash)` | `app/tenancy/shares.py` | Resolve a share-link secret, by its hash, to the one session it was made for before any scope exists. The scope is then built from that row and the session is read through it, only while the link is unexpired and not revoked |
 | `my_memberships` | `memberships.find(user_id)`, `orgs.find_one(_id)` | `app/tenancy/dashboard_auth.py` | List the orgs the signed-in user belongs to, keyed by the verified user id |
 | `invite_lookup` | `invites.find_one(token_hash)`, `invites.find_one_and_update(token_hash)` | `app/tenancy/invites.py` | Find and atomically consume an invite by its token hash; the invitee has no org yet |
 | `provision_org` | `orgs.insert_one(*)` | `app/tenancy/orgs.py` | Create a tenant; there is no scope until the org row exists |
@@ -218,11 +222,13 @@ means the operation scans by design.
 | `job_queue` | `jobs.find_one_and_update(*)`, `jobs.update_many(*)`, `jobs.count(*)`, `jobs.find_one(*)` | `app/integrations/queue.py` | Worker: claim the next due job (finalise a recording, expire old sessions, purge a deleted org) or one whose lease expired, release leases on shutdown, and report queue depth. The job then runs under its own org's scope |
 | `session_sweeper` | `sessions.find(*)`, `sessions.update_many(*)`, `jobs.insert_one(*)` | `app/tenancy/lifecycle.py` | Mark sessions that never ended as abandoned once their deadline plus grace has passed, and queue the job that finalises their recording |
 | `session_budget` | `sessions.count(*)` | `app/tenancy/recordings.py` | Count the sessions started in the last day across every tenant, so the platform's daily ceiling on realtime spend holds whichever organisation asks for the next session |
-| `purge_discovery` | `orgs.find(*)`, `jobs.insert_one(*)` | `app/tenancy/lifecycle.py` | Find the organisations the lifecycle jobs are for, the ones marked deleting (to purge their data) and the active ones (to expire their old sessions), and queue each its job |
+| `purge_discovery` | `orgs.find(*)`, `projects.find(*)`, `jobs.insert_one(*)` | `app/tenancy/lifecycle.py`, `app/tenancy/project_deletion.py` | Find what the lifecycle jobs are for: the organisations and projects marked deleting (to purge their data) and the active organisations (to expire their old sessions), and queue each its job |
+| `operator_projects` | `projects.find_one(_id,org_id)`, `projects.update_one(_id,org_id)` | `app/tenancy/project_deletion.py` | Operator CLI `restore-project`: look up one project by its own ids and bring back one that is waiting to be purged |
 | `integrity_scan` | `orgs.find(*)`, `projects.find(*)`, `project_keys.find(*)`, `sessions.find(*)`, `memberships.find(*)`, `invites.find(*)`, `usage_counters.find(*)`, `audit_events.find(*)` | `app/tenancy/integrity.py` | Operator `verify`: read-only sweep for orphaned rows and mismatched tenant references |
 
-The identity door (`Mongo.identity()`, `users` and `auth_tokens` by keyed lookup only) may be opened only
-from `app/tenancy/accounts.py` and `app/tenancy/dashboard_auth.py`. The CLI and the routes never open a
+The identity door (`Mongo.identity()`, `users`, `auth_tokens` and `device_codes` by keyed lookup only) may be opened only
+from `app/tenancy/accounts.py`, `app/tenancy/dashboard_auth.py` and, for the sign-in of machines,
+`app/tenancy/device_login.py`. The CLI and the routes never open a
 door or construct a scope: they call functions in `app/tenancy/` and use the scopes those return.
 
 ## Storage contract
@@ -324,6 +330,7 @@ role gets `403`.
 | `POST /api/v1/orgs/{org}/projects` | admin | creates the project and its first public key |
 | `GET …/projects/{project}` | viewer | |
 | `PATCH …/projects/{project}` | admin | name, allowed origins, status (pause), limits within the platform ceilings |
+| `DELETE …/projects/{project}` | owner, signed in (no API token) | the body `{"confirm": "<the project's slug>"}`; `202 {status: "deleting", purgeAfter}`; a second call is `404`. See "Tenant lifecycle and deletion" |
 | `GET/POST …/projects/{project}/keys`, `DELETE …/keys/{key}` | viewer to list, admin to change | revocation reaches the data plane within 30 s (key cache) |
 | `GET /api/v1/orgs/{org}/sessions[?project=]` and `/{id}` | viewer | |
 | `GET …/sessions/{id}/events`, `…/media` | viewer | replay data, streamed (events a segment at a time; media from the stored chunks one byte range at a time); media supports `Range` |
@@ -334,7 +341,7 @@ Dashboard-only routes, outside the machine API's document (signed-in people, nev
 `DELETE /api/v1/orgs/{org}` (owner; the body `{"confirm": "<the org's slug>"}`; `202`), see "Tenant lifecycle and
 deletion". `GET …/sessions/{id}/media` and `…/events` take `?redirect=true` (see "Recordings after the session").
 
-Not built yet: deleting a project from the dashboard, and a screen for the two routes above; the per-project ticket sink
+Not built yet: a screen for the two routes above; the per-project ticket sink
 (`PUT …/sink`); the ticket review queue. Session rows of the built-in dev project still live in SQLite behind a
 bridge (`docs/platform-plan.md`, section 4).
 
@@ -438,7 +445,7 @@ An org is `active`, `suspended` or `deleting`.
   are global and are not deleted with an org; a user with no memberships left simply has no access.
 - **Verify** (`python -m app.cli verify`): a read-only sweep through `integrity_scan` for orphaned rows,
   rows whose project belongs to another org, and sessions whose prefix does not match their ids.
-- Project deletion is the same sequence one level down.
+- Project deletion is the same sequence one level down (see "Deleting a project" below).
 - **Delete one session** (`DELETE /api/v1/orgs/{org}/sessions/{id}`, a signed-in admin or owner; no scope exists
   for it, so an API token gets `403 session_required`). The session's objects go first
   (`TenantStorage.purge` of `<org>/<project>/<session>/`, in `DeleteObjects` batches of 1,000), then one
@@ -477,6 +484,23 @@ are switched off" and is tried again when the switch is back on. Finalising a re
   line (`org deletion requested`, `org purged`). Until the purge runs an operator can bring the org back:
   `python -m app.cli restore-org <org_id>` (audit event `org.deletion_cancelled`, actor `operator`). A purge that
   fails (storage down) leaves the org `deleting`, is retried with backoff and asked for again each day.
+- **Deleting a project.** The same, one level down (`app/tenancy/project_deletion.py`). Only an owner, signed in (an
+  API token never acts above admin, so none can): `DELETE /api/v1/orgs/{org}/projects/{project}` with the project's
+  slug typed in the body. The project is marked `deleting` at once (`ProjectDb.mark_deleting`, atomic, so two owners
+  cannot both start it; the status it had is kept in `status_before`) and the audit event
+  `project.deletion_requested` is written in the same transaction. From then on it is gone for its org: `404` on
+  every route, not in any list, not counted against the project limit, its sessions cannot be opened by id, its
+  integrations answer `404` (`narrow()`), its widget is refused (`sdk_keys` reads only active projects, within the
+  30 s key cache) and its origin is no longer approved for a browser's preflight. Deliveries queued for it are put
+  back for an hour at a time and sent if it comes back. After seven days (`DELETION_GRACE`, the org's) the scheduler
+  queues a `purge_project` job: every object under the project's prefix, then every row it owns, the project's own
+  last (`ProjectDb.purge_all`). **Its audit events stay**: the org's audit log is how anyone learns the project existed and who
+  deleted it, and the job adds `project.purged` (actor `system`, with the counts). Until the purge runs an operator
+  can bring it back as it was: `python -m app.cli restore-project <org_id> <project_id>` (audit event
+  `project.deletion_cancelled`, actor `operator`). `LIFECYCLE=off` stops it like the org's jobs. A purge that fails
+  (storage down) leaves the project `deleting`, is retried with backoff and asked for again each day. Restore well
+  before the grace ends: one that lands while the job is already deleting can lose the rows it removed by then (the
+  org's purge has the same window), though the project's own row is never removed once it is no longer `deleting`.
 
 ### Recordings after the session
 
@@ -515,6 +539,7 @@ Operator CLI, `python -m app.cli` (planned; it composes functions in `app/tenanc
 | `suspend-org ID`, `resume-org ID` | changes `orgs.status` |
 | `delete-org ID` | marks `deleting` |
 | `restore-org ID` | built: brings back an org that is `deleting` and not yet purged (an owner's deletion has a seven-day grace) |
+| `restore-project ORG PROJECT` | built: brings back a project that is `deleting` and not yet purged, as it was (active or paused) |
 | `purge` | purges every org marked `deleting` and verifies |
 | `verify` | integrity sweep, exit code 1 on findings |
 | `reencrypt` | reseals every stored secret under the current `SECRETS_KEY` |

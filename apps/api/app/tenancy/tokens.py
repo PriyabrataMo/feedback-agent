@@ -20,10 +20,13 @@ DASHBOARD: Final = "dbt"
 SESSION: Final = "sst"
 INVITE: Final = "ivt"
 API: Final = "sbp"  # a machine's credential: org-scoped, with scopes (app/tenancy/api_tokens.py)
+SHARE: Final = (
+    "shl"  # the secret in a share link: read-only access to one session (app/tenancy/shares.py)
+)
 
 _BODY: Final = r"[A-Za-z0-9_-]{43}"
 _SHAPES: Final = {
-    kind: re.compile(rf"^{kind}_{_BODY}$") for kind in (DASHBOARD, SESSION, INVITE, API)
+    kind: re.compile(rf"^{kind}_{_BODY}$") for kind in (DASHBOARD, SESSION, INVITE, API, SHARE)
 }
 _PUBLIC_KEY: Final = re.compile(r"^pk_[A-Za-z0-9_-]{6,64}$")
 

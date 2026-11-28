@@ -123,18 +123,30 @@ async def test_an_admin_manages_tokens(client: httpx.AsyncClient, world: World):
     assert secret
 
 
-async def test_a_token_can_never_make_list_or_revoke_tokens(
+async def test_a_token_can_never_make_or_revoke_tokens_and_lists_them_only_with_tokens_read(
     client: httpx.AsyncClient, world: World
 ):
     secret, made = await make_token(client, world, scopes_=tuple(scopes.SCOPES))
     base = f"/api/v1/orgs/{world.a.org_id}/tokens"
     for response in (
-        await client.get(base, headers=bearer(secret)),
         await client.post(base, json={"name": "x", "scopes": ["org:read"]}, headers=bearer(secret)),
         await client.delete(f"{base}/{made['id']}", headers=bearer(secret)),
     ):
         assert_error(response, 403, "session_required")
     assert await world.raw["api_tokens"].count_documents({}) == 1
+    # It may read them (to see when its own and its siblings' tokens expire), and never sees a secret.
+    listed = await client.get(base, headers=bearer(secret))
+    assert listed.status_code == 200
+    assert [t["id"] for t in listed.json()["tokens"]] == [made["id"]]
+    assert "token_hash" not in listed.text and secret not in listed.text
+    # Without the scope it is refused, and told which one it needs.
+    narrow, _ = await make_token(client, world, scopes_=("projects:read",))
+    assert_error(
+        await client.get(base, headers=bearer(narrow)),
+        403,
+        "insufficient_scope",
+        requiredScope="tokens:read",
+    )
 
 
 async def test_tokens_of_another_org_do_not_exist(client: httpx.AsyncClient, world: World):

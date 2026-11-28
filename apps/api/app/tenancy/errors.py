@@ -11,6 +11,7 @@ exactly as a row that does not exist does, so an id cannot be used to probe who 
 """
 
 from collections.abc import Mapping
+from typing import Any
 
 
 class DomainError(Exception):
@@ -23,10 +24,21 @@ class DomainError(Exception):
         *,
         status: int | None = None,
         headers: Mapping[str, str] | None = None,
+        field: str | None = None,
+        allowed: Any = None,
+        required_scope: str | None = None,
+        message: str | None = None,
     ):
         self.code = code or self.default_code
         self.status = status or self.default_status
         self.headers: dict[str, str] = dict(headers or {})
+        # What an agent needs to correct itself, sent in the error body (app/api_errors.py): the parameter that
+        # was wrong, the values or range it may take, the scope a token lacked, and a sentence that names them.
+        # Only our own names and limits, never what the client sent.
+        self.field = field
+        self.allowed = allowed
+        self.required_scope = required_scope
+        self.message = message
         super().__init__(self.code)
 
 

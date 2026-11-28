@@ -5,7 +5,7 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from . import logs
+from . import docs_tools, logs
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Unavailable
@@ -20,7 +20,21 @@ from .realtime import RealtimeProvider
 from .realtime.calls import CallReaper
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import dashboard, integrations, mcp, org_sessions, sdk, storage, tokens, waitlist
+from .routes import (
+    comments,
+    dashboard,
+    device,
+    install,
+    integrations,
+    mcp,
+    org_sessions,
+    sdk,
+    session_issues,
+    storage,
+    tokens,
+    views,
+    waitlist,
+)
 from .sessions import SessionStore
 from .state import open_services
 from .storage import LocalStorage
@@ -158,12 +172,18 @@ def create_app(
         # the data plane without a database keeps the responses its SDK was built against.
         install_error_handlers(app)
         app.include_router(dashboard.router)
+        app.include_router(device.router)
+        app.include_router(install.router)
         app.include_router(org_sessions.router)
+        app.include_router(session_issues.router)
+        app.include_router(comments.router)
         app.include_router(integrations.router)
         app.include_router(integrations.connections)
         app.include_router(integrations.public)
         app.include_router(tokens.router)
+        app.include_router(views.router)
         app.include_router(mcp.router)
+        docs_tools.register()  # `search_docs` and `get_doc`, for every token
         app.include_router(waitlist.router)
         install_openapi(app)
     return app

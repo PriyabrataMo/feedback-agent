@@ -22,11 +22,13 @@ from ..api_models import (
     CreateKeyBody,
     CreateOrgBody,
     CreateProjectBody,
+    DeleteProjectBody,
     Invites,
     Me,
     Members,
     Org,
     Origins,
+    ProjectDeletion,
     ProjectKey,
     ProjectKeys,
     Projects,
@@ -35,8 +37,9 @@ from ..api_models import (
     RoleChanged,
     UpdateProjectBody,
 )
+from ..public_urls import public_urls
 from ..state import ServicesDep
-from ..tenancy import accounts, audit, lifecycle, orgs, projects
+from ..tenancy import accounts, audit, lifecycle, orgs, project_deletion, projects
 from .deps import (
     ActorDep,
     AuditPage,
@@ -111,11 +114,13 @@ async def sign_out(actor: SessionActorDep, services: ServicesDep) -> None:
         tag=docs.ACCOUNT,
         ok=Me,
         description="With an API token, `orgs` lists only the token's organisation and `token` describes "
-        "the token (its scopes and expiry). Use it to check a token works.",
+        "the token (its scopes, including the reads its writes imply, and its expiry). Use it to check a "
+        "token works. Also says where things are: the API, the widget's loader, the dashboard and the docs.",
     ),
 )
-async def me(actor: ActorDep, services: ServicesDep) -> dict[str, Any]:
-    return await accounts.me(services, actor)
+async def me(actor: ActorDep, services: ServicesDep, request: Request) -> dict[str, Any]:
+    urls = public_urls(services.settings, request)
+    return {**await accounts.me(services, actor), **urls.as_dict()}
 
 
 # --- organisations ----------------------------------------------------------------------------------
@@ -387,6 +392,30 @@ async def update_project(
     project_id: str, body: Body, access: ProjectsWrite, actor: ActorDep, services: ServicesDep
 ) -> dict[str, Any]:
     return await projects.update_project(services, actor, access, project_id, body)
+
+
+@router.delete(
+    "/orgs/{org_id}/projects/{project_id}",
+    **docs.op(
+        "deleteProject",
+        "Delete a project",
+        tag=docs.PROJECTS,
+        status=202,
+        ok=ProjectDeletion,
+        body=DeleteProjectBody,
+        destructive=True,
+        description="Hides the project at once (its widget stops and its sessions can no longer be opened) and "
+        "erases it for good after seven days: its keys, sessions, recordings, integrations and delivery log. "
+        "Its audit events stay. Until then an operator can restore it. `confirm` must be the project's slug. "
+        "Only an organisation owner can do this, signed in: an API token never can (403 `session_required`).",
+    ),
+)
+async def delete_project(
+    project_id: str, body: Body, access: OrgOwner, actor: ActorDep, services: ServicesDep
+) -> dict[str, Any]:
+    return await project_deletion.request_deletion(
+        services, actor, access, project_id, body.get("confirm")
+    )
 
 
 # --- allowed origins --------------------------------------------------------------------------------

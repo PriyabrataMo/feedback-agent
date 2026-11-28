@@ -1,9 +1,10 @@
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import type { Io } from "./commands";
 import { run } from "./main";
+import type { Io } from "./types";
 
-/** One line from the terminal on stderr; `hidden` swallows the echo (tokens). */
+/** One line from the terminal on stderr; `hidden` swallows the echo. */
 function ask(prompt: string, hidden = false) {
   let muted = false;
   const output = new Writable({
@@ -25,6 +26,23 @@ function ask(prompt: string, hidden = false) {
   });
 }
 
+/** Show a page in the default browser, if there is one. Failing is fine: the link was printed too. */
+function open(url: string) {
+  const [cmd, ...args] =
+    process.platform === "darwin"
+      ? ["open", url]
+      : process.platform === "win32"
+        ? ["cmd", "/c", "start", "", url]
+        : ["xdg-open", url];
+  try {
+    spawn(cmd, args, { stdio: "ignore", detached: true })
+      .on("error", () => {})
+      .unref();
+  } catch {
+    // no browser here
+  }
+}
+
 const io: Io = {
   env: process.env,
   out: (s) => void process.stdout.write(s),
@@ -38,6 +56,9 @@ const io: Io = {
   },
   ask,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  cwd: process.cwd(),
+  now: Date.now,
+  open,
 };
 
 process.stdout.on("error", () => {}); // a closed pipe, as in `showbug ... | head`

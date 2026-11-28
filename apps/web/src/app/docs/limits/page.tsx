@@ -92,7 +92,10 @@ export default function LimitsPage() {
         <RefTable
           head={["What", "Limit"]}
           rows={[
-            ["Projects per organisation", "50"],
+            [
+              "Projects per organisation",
+              "50 (one being deleted does not count)",
+            ],
             ["Active keys per project", "10"],
             ["Allowed origins per project", "50"],
             ["Members per organisation", "200"],

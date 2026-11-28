@@ -33,6 +33,11 @@ const nextConfig: NextConfig = {
         source: "/sdk/:path*",
         headers: [{ key: "Access-Control-Allow-Origin", value: "*" }],
       },
+      {
+        // A docs page is HTML for a browser and Markdown for an agent that asks (src/proxy.ts): caches must know.
+        source: "/docs/:path*",
+        headers: [{ key: "Vary", value: "Accept" }],
+      },
     ];
   },
   turbopack: {

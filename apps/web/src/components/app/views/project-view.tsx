@@ -1,8 +1,15 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
-import { PageHeader, Section, StatusDot } from "@/components/app/bits";
+import {
+  ListSkeleton,
+  PageHeader,
+  Section,
+  StatusDot,
+} from "@/components/app/bits";
 import { LinkButton } from "@/components/app/link-button";
+import { DeleteProject } from "@/components/app/project-delete";
 import {
   InstallSnippets,
   KeysPanel,
@@ -127,6 +134,14 @@ export function ProjectView({
           }
         >
           <PauseProject orgId={org.id} project={project} />
+        </Section>
+      )}
+
+      {atLeast(org.role, "owner") && (
+        <Section title="Delete project" className="border-destructive/40">
+          <Suspense fallback={<ListSkeleton rows={2} />}>
+            <DeleteProject orgId={org.id} project={project} />
+          </Suspense>
         </Section>
       )}
     </>
