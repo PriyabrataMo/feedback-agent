@@ -9,26 +9,12 @@ import sys
 
 import httpx
 
+from .. import logs
 from ..config import Settings
 from ..integrations.worker import DeliveryWorker
 from ..state import open_services
 
 HEARTBEAT = os.environ.get("WORKER_HEARTBEAT", "/tmp/showbug-worker.alive")
-
-
-class JsonFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        message = record.getMessage()
-        try:
-            fields = json.loads(message)
-        except ValueError:
-            fields = {"msg": message}
-        if not isinstance(fields, dict):
-            fields = {"msg": message}
-        out = {"ts": self.formatTime(record), "level": record.levelname, "logger": record.name}
-        if record.exc_info:
-            out["exc"] = self.formatException(record.exc_info)
-        return json.dumps({**out, **fields}, default=str)
 
 
 async def main() -> None:
@@ -51,7 +37,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    handler = logging.StreamHandler()
-    handler.setFormatter(JsonFormatter())
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    logs.configure()  # the same JSON lines as the API (app/logs.py)
     asyncio.run(main())

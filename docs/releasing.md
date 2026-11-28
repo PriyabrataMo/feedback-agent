@@ -76,6 +76,16 @@ Deploy the previous good tag by hand: Actions → Deploy → Run workflow → *U
 
 A rollback moves code only. It creates no tag, and the next release is still numbered from the highest tag. Migrations are forward-only (see Rollback in [deploy.md](deploy.md)): if the bad release ran one, fix forward or restore a backup. dev and preprod keep following `main`; merge a `fix:` PR to ship the repair.
 
+## Migrations are expand-then-contract
+
+A deploy migrates the database with the new image first, while the running version still serves, and only then switches over (`infra/aws/server/deploy.sh`). If the new containers never answer `/readyz`, nothing that runs was touched; if something fails after the switch, the script starts the previous image again by itself (kept as `showbug-api:<env>-prev`, and the same for the web). Rolling back by hand does the same. Either way **the previous release runs on the schema the new one migrated**, so a migration must leave the release before it working.
+
+- **Expand** in one release: add a collection, field or index as optional, make the code write it, backfill old rows.
+- **Contract** in a later release, once nothing that can still run reads the old shape: make the field required or tighten a `$jsonSchema` validator, then drop the old field, collection or index.
+- A validator that starts requiring a field fails the previous release's writes at once, so it never ships in the release that first writes the field. A rename is an expand (add the new field, write both, backfill), a switch of the reads, and a contract (drop the old one), each in its own release.
+- Take a backup before a migration that is not purely additive (`bun run backup:mongo -- --db showbug_app`, see [deploy.md](deploy.md)) and say so in the PR.
+- The automatic rollback moves code only: a migration is never undone.
+
 ## When something fails
 
 - **The release job fails after the tag was pushed** (for example the GitHub Release could not be created): the tag exists, prod was skipped, and a re-run finds nothing new to release. Create the release by hand (`gh release create vX.Y.Z --generate-notes --verify-tag`), then run Deploy by hand for `prod` from that tag.

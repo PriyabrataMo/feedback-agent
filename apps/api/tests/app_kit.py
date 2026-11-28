@@ -23,12 +23,13 @@ to send requests to:
 Never call `Settings.from_env()` in a test: it loads apps/api/.env, which can hold live credentials.
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import IO, Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -77,8 +78,10 @@ class MemoryStorage(StorageProvider):
 
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}  # key -> (body, content type)
+        self.encodings: dict[str, str] = {}  # key -> Content-Encoding, for what was stored with one
         self.presigned: list[Presigned] = []
         self.gets: list[str] = []
+        self.lists: list[str] = []  # the prefixes it was asked to list
         self.reads: list[tuple[str, int, int]] = []
         self.piece = 256 * 1024
 
@@ -128,6 +131,17 @@ class MemoryStorage(StorageProvider):
     async def put_object(self, key: str, body: bytes, content_type: str) -> None:
         self.objects[key] = (body, content_type)
 
+    async def put_file(
+        self, key: str, source: IO[bytes], content_type: str, *, content_encoding: str | None = None
+    ) -> None:
+        def read() -> bytes:  # off the event loop, as the real providers do
+            source.seek(0)
+            return source.read()
+
+        self.objects[key] = (await asyncio.to_thread(read), content_type)
+        if content_encoding:
+            self.encodings[key] = content_encoding
+
     async def get_object(self, key: str) -> bytes | None:
         self.gets.append(key)
         found = self.objects.get(key)
@@ -135,11 +149,13 @@ class MemoryStorage(StorageProvider):
 
     # `list_sizes` stays above `list`: below the method `list`, the name no longer means the builtin type.
     async def list_sizes(self, prefix: str) -> list[tuple[str, int]]:
+        self.lists.append(prefix)
         return sorted(
             (k, len(body)) for k, (body, _) in self.objects.items() if k.startswith(prefix)
         )
 
     async def list(self, prefix: str) -> list[str]:
+        self.lists.append(prefix)
         return sorted(key for key in self.objects if key.startswith(prefix))
 
     async def read_range(self, key: str, start: int, end: int) -> AsyncIterator[bytes]:

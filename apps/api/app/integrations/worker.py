@@ -18,8 +18,11 @@ from typing import Any
 
 import httpx
 
+from .. import logs
 from ..mail import jobs as mail_jobs
 from ..state import Services
+from ..tenancy import finalize, lifecycle
+from ..tenancy import jobs as queue_jobs
 from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope
 from ..tickets import TicketDraft, TicketError, TicketResult
@@ -37,11 +40,18 @@ log = logging.getLogger("showbug.deliveries")
 
 JOB_TIMEOUT = 120.0
 STOP_GRACE = 20.0
+TICK_EVERY = 300.0  # seconds between asking for lifecycle work (app/tenancy/lifecycle.py)
 IDLE_MIN, IDLE_MAX = 0.5, 5.0
 BREAKER_AFTER = 5  # consecutive endpoint failures that open a destination's circuit
 BREAKER_MAX = 3600.0
 
 type Handler = Callable[[dict[str, Any]], Awaitable[None]]
+# What each kind of job in the `jobs` queue runs (app/tenancy/jobs.py).
+JOBS: dict[str, queue_jobs.Handler] = {
+    "finalize": finalize.run,
+    "expire": lifecycle.expire,
+    "purge_org": lifecycle.purge_org,
+}
 
 
 def _emit(outcome: str, doc: dict[str, Any], **fields: Any) -> None:
@@ -81,6 +91,9 @@ class DeliveryWorker:
         self.owner = owner or f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
         self._queue = Queue(self._mongo)
         self._mail = Queue(self._mongo, "email_queue", "email_jobs")
+        self._jobs = Queue(self._mongo, "job_queue", "jobs")
+        self._scheduler = lifecycle.Scheduler(services)
+        self._next_tick = 0.0
         self._tickets = replace(
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
             dashboard_base_url=settings.dashboard_base_url,
@@ -125,6 +138,7 @@ class DeliveryWorker:
             )  # ids are unique across queues, so each release takes only its own
             released = await self._queue.release(self.owner, left, now)
             released += await self._mail.release(self.owner, left, now)
+            released += await self._jobs.release(self.owner, left, now)
             if released:
                 log.warning(json.dumps({"msg": "released leases on shutdown", "count": released}))
 
@@ -143,6 +157,7 @@ class DeliveryWorker:
                 claimed = None
                 idle = IDLE_MAX
             await self._beat()
+            await self._tick()
             if claimed is None:
                 slots.release()
                 await self._nap(idle)
@@ -155,16 +170,32 @@ class DeliveryWorker:
             task.add_done_callback(self._done(doc["_id"], slots))
 
     async def _claim(self) -> tuple[dict[str, Any], Handler] | None:
-        """The next due job. Mail goes first: a person is waiting on an invitation."""
+        """The next due job. Mail goes first (a person is waiting on an invitation), then deliveries."""
         now = self._clock.now()
         if doc := await self._mail.claim(self.owner, now):
             return doc, self._send_mail
         if doc := await self._queue.claim(self.owner, now):
             return doc, self.process
+        if doc := await self._jobs.claim(self.owner, now):
+            return doc, self._run_job
         return None
 
     async def _send_mail(self, doc: dict[str, Any]) -> None:
         await mail_jobs.process(self._services, doc, self.owner)
+
+    async def _run_job(self, doc: dict[str, Any]) -> None:
+        await queue_jobs.process(self._services, doc, self.owner, JOBS)
+
+    async def _tick(self) -> None:
+        """Every few minutes, put the lifecycle work that is due on the queue. Never fatal."""
+        if time.monotonic() < self._next_tick or not self._services.settings.lifecycle:
+            return
+        self._next_tick = time.monotonic() + TICK_EVERY
+        try:
+            if await self._scheduler.tick():
+                self.wake()
+        except Exception:
+            log.exception("scheduling lifecycle work failed")
 
     def _done(self, delivery_id: str, slots: asyncio.Semaphore) -> Any:
         def done(_task: asyncio.Task) -> None:
@@ -187,8 +218,9 @@ class DeliveryWorker:
 
     async def _job(self, doc: dict[str, Any], handler: Handler) -> None:
         try:
-            async with asyncio.timeout(JOB_TIMEOUT):
-                await handler(doc)
+            with logs.context(job=doc["_id"], org=doc.get("org_id"), project=doc.get("project_id")):
+                async with asyncio.timeout(JOB_TIMEOUT):
+                    await handler(doc)
         except asyncio.CancelledError:
             raise
         except Exception:

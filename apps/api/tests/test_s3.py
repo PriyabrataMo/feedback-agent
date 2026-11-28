@@ -1,4 +1,5 @@
 import asyncio
+import tempfile
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -63,6 +64,39 @@ def test_put_get_roundtrip_and_content_type(s3):
 
 def test_get_missing_returns_none(s3):
     assert run(s3.get_object("nope/missing")) is None
+
+
+def test_put_file_stores_the_object_with_its_type_and_encoding(s3):
+    key = "p/s/final/events.json.gz"
+    with tempfile.TemporaryFile() as source:
+        source.write(b"packed")  # left at its end: put_file reads from the start
+        run(s3.put_file(key, source, "application/json", content_encoding="gzip"))
+    head = boto3.client("s3", region_name=REGION).head_object(Bucket=BUCKET, Key=key)
+    assert (head["ContentType"], head["ContentEncoding"], head["ContentLength"]) == (
+        "application/json",
+        "gzip",
+        6,
+    )
+    assert run(s3.get_object(key)) == b"packed"
+
+
+def test_put_file_sends_a_large_file_in_parts_and_without_an_encoding_when_none_is_given(s3):
+    body = bytes(range(256)) * (9 * 4096)  # 9 MB: past the 8 MB part size
+    key = "p/s/final/media.webm"
+    with tempfile.TemporaryFile() as source:
+        source.write(body)
+        run(s3.put_file(key, source, "video/webm"))
+    head = boto3.client("s3", region_name=REGION).head_object(Bucket=BUCKET, Key=key)
+    assert head["ContentLength"] == len(body) and "ContentEncoding" not in head
+    assert run(s3.get_object(key)) == body
+
+
+def test_local_put_file_writes_the_whole_file(tmp_path):
+    local = LocalStorage(tmp_path, "secret")
+    with tempfile.TemporaryFile() as source:
+        source.write(b"abcdef")
+        run(local.put_file("o/p/s/final/media.webm", source, "video/webm"))
+    assert run(local.get_object("o/p/s/final/media.webm")) == b"abcdef"
 
 
 def test_list_sorted_directory_semantics_and_pagination(s3):

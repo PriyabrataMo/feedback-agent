@@ -6,7 +6,8 @@ of another organisation is a 404, the same as one that does not exist.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable
+import zlib
+from collections.abc import AsyncIterator, Awaitable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -32,6 +33,18 @@ from .deps import ActorDep, IntegrationsWrite, SessionsDelete, SessionsPage, Ses
 
 router = APIRouter(prefix="/api/v1/orgs/{org_id}/sessions", dependencies=[Depends(no_store)])
 
+# How long a link to a recording in storage stays valid. A player may sit paused, and the browser reuses the
+# link for every seek, so it is an hour; the link is signed for one object and nothing else.
+LINK_SECONDS = 3600
+Redirect = Annotated[
+    bool,
+    Query(
+        description="`true`: a finished recording is answered with `307` to a short-lived link to the file in "
+        "storage, so it never passes through this server, when the server is set to hand those out. "
+        "Anything else is streamed as usual."
+    ),
+]
+
 
 async def _project_ids(services: ServicesDep, access: SessionsRead) -> list[str]:
     return [project["id"] for project in await projects_logic.list_projects(services, access)]
@@ -56,6 +69,13 @@ def _storage(request: Request, session: Session) -> StorageProvider:
 
 
 async def detail_of(request: Request, session: Session) -> dict:
+    # A finalised session was counted when it was finalised: no need to list the bucket.
+    if (final := session.final) is not None:
+        return {
+            **session.to_api(),
+            "mediaChunks": (final.get("media") or {}).get("chunks", 0),
+            "replaySegments": (final.get("events") or {}).get("segments", 0),
+        }
     storage = _storage(request, session)
     media, events = await asyncio.gather(
         storage.list(f"{session.prefix}/media"), storage.list(f"{session.prefix}/events")
@@ -83,14 +103,43 @@ async def _events(storage: StorageProvider, keys: list[str]) -> AsyncIterator[by
     yield b"]"
 
 
-async def events_of(request: Request, session: Session) -> Response:
-    """The rrweb events of every stored NDJSON segment, in segment order, streamed as one JSON array."""
+async def _final_events(storage: StorageProvider, key: str, size: int) -> AsyncIterator[bytes]:
+    """The compacted events (one gzip object, tenancy/finalize.py) unpacked a piece at a time."""
+    unpack = zlib.decompressobj(wbits=31)
+    async for piece in storage.read_range(key, 0, size - 1):
+        if out := unpack.decompress(piece):
+            yield out
+    if tail := unpack.flush():
+        yield tail
+
+
+async def _link(
+    request: Request, storage: StorageProvider, stored: Mapping[str, Any]
+) -> Response | None:
+    """A 307 to a short-lived signed link to the object, if this server is set to hand those out (PLAYBACK_DIRECT)."""
+    if not request.app.state.settings.playback_direct:
+        return None
+    url = await storage.presign_get(stored["key"], expires_in_sec=LINK_SECONDS)
+    if not url.startswith(("https://", "http://")):
+        return None  # the dev disk's link is relative to this server: no browser could use it from the dashboard
+    return Response(status_code=307, headers={"Location": url, "Cache-Control": "no-store"})
+
+
+async def events_of(request: Request, session: Session, direct: bool = False) -> Response:
+    """
+    The rrweb events as one JSON array. A finalised session has them in one object: handed over as a link
+    when `direct` and the server allows it, else unpacked here. Older ones are joined from their NDJSON segments.
+    """
     storage = _storage(request, session)
-    keys = await storage.list(f"{session.prefix}/events")
+    if session.final is not None:
+        final = session.final.get("events")
+        if final and direct and (link := await _link(request, storage, final)):
+            return link
+        body = _final_events(storage, final["key"], final["bytes"]) if final else iter([b"[]"])
+    else:
+        body = _events(storage, await storage.list(f"{session.prefix}/events"))
     return StreamingResponse(
-        _events(storage, keys),
-        media_type="application/json",
-        headers={"Cache-Control": "no-store"},
+        body, media_type="application/json", headers={"Cache-Control": "no-store"}
     )
 
 
@@ -109,14 +158,26 @@ async def _media(
             return
 
 
-async def media_of(request: Request, session: Session) -> Response:
-    """One stream laid out from the session's chunks, with byte ranges so a player can seek. Never joined in memory."""
+async def media_of(request: Request, session: Session, direct: bool = False) -> Response:
+    """
+    One stream with byte ranges so a player can seek, never joined in memory. A finalised session has its
+    recording in one object: handed over as a link when `direct` and the server allows it, else read from it in
+    ranges. Older ones are laid out from their chunks.
+    """
     storage = _storage(request, session)
-    chunks = await storage.list_sizes(f"{session.prefix}/media")
-    if not chunks:
-        raise HTTPException(404, "no media")
+    if session.final is not None:
+        final = session.final.get("media")
+        if final is None:
+            raise HTTPException(404, "no media")
+        if direct and (link := await _link(request, storage, final)):
+            return link
+        chunks, media_type = [(final["key"], final["bytes"])], final["type"]
+    else:
+        chunks = await storage.list_sizes(f"{session.prefix}/media")
+        if not chunks:
+            raise HTTPException(404, "no media")
+        media_type = "video/mp4" if chunks[0][0].endswith(".mp4") else "video/webm"
     total = sum(size for _, size in chunks)
-    media_type = "video/mp4" if chunks[0][0].endswith(".mp4") else "video/webm"
     # Byte ranges: without them <video> can't seek (transcript click-to-seek in the dashboard).
     rng = _parse_range(request.headers.get("range"), total)
     if rng == "invalid":
@@ -303,9 +364,13 @@ async def session_detail(
     ),
 )
 async def session_events(
-    session_id: str, request: Request, services: ServicesDep, access: SessionsRead
+    session_id: str,
+    request: Request,
+    services: ServicesDep,
+    access: SessionsRead,
+    redirect: Redirect = False,
 ) -> Response:
-    return await events_of(request, await _owned(services, access, session_id))
+    return await events_of(request, await _owned(services, access, session_id), redirect)
 
 
 @router.get(
@@ -319,9 +384,13 @@ async def session_events(
     ),
 )
 async def session_media(
-    session_id: str, request: Request, services: ServicesDep, access: SessionsRead
+    session_id: str,
+    request: Request,
+    services: ServicesDep,
+    access: SessionsRead,
+    redirect: Redirect = False,
 ) -> Response:
-    return await media_of(request, await _owned(services, access, session_id))
+    return await media_of(request, await _owned(services, access, session_id), redirect)
 
 
 @router.post(

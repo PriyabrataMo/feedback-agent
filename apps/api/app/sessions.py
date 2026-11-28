@@ -66,6 +66,9 @@ class Session(BaseModel):
     summary_status: Literal["ready", "pending"] | None = None
     # The full rendered draft, kept so a retry never re-bills the LLM. Internal: not in the API shape.
     ticket_draft: dict | None = Field(default=None, exclude=True)
+    # What the worker made of the recording when the session ended (app/tenancy/finalize.py): its one media
+    # object and its one events object. None until then, and for a session from before it existed. Internal.
+    final: dict | None = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def _from_draft(self) -> Self:

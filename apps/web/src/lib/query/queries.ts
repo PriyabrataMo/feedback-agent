@@ -19,6 +19,7 @@ import type {
   Session,
   SessionDetail,
 } from "@/lib/platform";
+import type { Retention } from "@/lib/retention";
 import {
   sessionsQuery,
   type SessionFilter,
@@ -134,6 +135,13 @@ export const Q = {
       `${org(o)}/audit`,
       STALE.list,
     ),
+  /** How long the organisation keeps its sessions, and the grace period of deleting it. Admins and owners only. */
+  retention: (o: string) =>
+    query<Retention>(
+      ["org", o, "retention"],
+      `${org(o)}/retention`,
+      STALE.detail,
+    ),
   tokens: (o: string) =>
     query<{ tokens: ApiToken[]; scopes: TokenScope[] }>(
       ["org", o, "tokens"],
@@ -180,7 +188,7 @@ export const pageQueries = {
   ],
   session: (o: string, s: string) => [Q.me(), Q.session(o, s)],
   members: (o: string) => [Q.me(), Q.members(o), Q.invites(o)],
-  settings: (o: string) => [Q.me(), Q.audit(o), Q.members(o)],
+  settings: (o: string) => [Q.me(), Q.audit(o), Q.members(o), Q.retention(o)],
   project: (o: string, p: string) => [Q.me(), Q.project(o, p), Q.keys(o, p)],
   integrations: (o: string, p: string) => [
     Q.me(),
@@ -225,7 +233,7 @@ const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
   new RegExp(
-    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections)$`,
+    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections|retention)$`,
   ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(

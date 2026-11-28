@@ -1,8 +1,9 @@
 """
 Object storage that cannot leave its tenant.
 
-Every object lives at `<org>/<project>/<session>/(media|events)/<seq>.<ext>` and a TenantStorage is
-built from a scope, so each key and each list or delete prefix it is handed is checked against that
+Every object lives at `<org>/<project>/<session>/(media|events)/<seq>.<ext>` (what the browser and the
+SDK write), or `<org>/<project>/<session>/final/(media.<ext>|events.json.gz)` (what the worker makes of
+them when the session is over), and a TenantStorage is built from a scope, so each key and each list or delete prefix it is handed is checked against that
 scope first. A key that is not exactly this shape, or names another org or project, is refused
 before the provider sees it. That is what stops a traversal (`..`), a stray slash, a foreign id or an
 org-wide prefix from a project-scoped caller.
@@ -17,7 +18,7 @@ with plain string-prefix matching (S3) also returns `org_10/...`, which is the o
 
 import re
 from collections.abc import AsyncIterator
-from typing import Final
+from typing import IO, Final
 
 from ..db import ID_PATTERN, TenancyViolation
 from ..storage import StorageProvider
@@ -26,9 +27,10 @@ from .scope import OrgScope, ProjectScope
 
 _ID: Final = ID_PATTERN.removeprefix("^").removesuffix("$")
 _OBJECT: Final = re.compile(
-    rf"({_ID})/({_ID})/({_ID})/(?:media/[0-9]{{6}}\.(?:webm|mp4)|events/[0-9]{{6}}\.ndjson)"
+    rf"({_ID})/({_ID})/({_ID})/(?:media/[0-9]{{6}}\.(?:webm|mp4)|events/[0-9]{{6}}\.ndjson"
+    r"|final/(?:media\.(?:webm|mp4)|events\.json\.gz))"
 )
-_PREFIX: Final = re.compile(rf"({_ID})(?:/({_ID})(?:/({_ID})(?:/(?:media|events))?)?)?/")
+_PREFIX: Final = re.compile(rf"({_ID})(?:/({_ID})(?:/({_ID})(?:/(?:media|events|final))?)?)?/")
 
 MAX_SEQ: Final = 999_999
 MEDIA_EXTENSIONS: Final = ("webm", "mp4")
@@ -49,6 +51,14 @@ class TenantStorage:
 
     def events_key(self, session_id: str, seq: int) -> str:
         return self._key(session_id, f"events/{_seq(seq)}.ndjson")
+
+    def final_media_key(self, session_id: str, ext: str) -> str:
+        if ext not in MEDIA_EXTENSIONS:
+            raise DomainError("bad_request")
+        return self._key(session_id, f"final/media.{ext}")
+
+    def final_events_key(self, session_id: str) -> str:
+        return self._key(session_id, "final/events.json.gz")
 
     def session_prefix(self, session_id: str) -> str:
         return self.check_prefix(f"{self._project().session_prefix(session_id)}/")
@@ -104,6 +114,13 @@ class TenantStorage:
 
     async def put_object(self, key: str, body: bytes, content_type: str) -> None:
         await self._provider.put_object(self.check_key(key), body, content_type)
+
+    async def put_file(
+        self, key: str, source: IO[bytes], content_type: str, *, content_encoding: str | None = None
+    ) -> None:
+        await self._provider.put_file(
+            self.check_key(key), source, content_type, content_encoding=content_encoding
+        )
 
     async def get_object(self, key: str) -> bytes | None:
         return await self._provider.get_object(self.check_key(key))

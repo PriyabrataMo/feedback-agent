@@ -15,6 +15,7 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
 | `connections.spec.ts`      | Linear and GitHub connected once per organisation, destinations per project, test, deliver, retry, a missed session, disconnect, a pause holds           |
 | `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |
+| `org-lifecycle.spec.ts`    | Data retention (set, refused, who sees it) and deleting an organisation: the slug check, the landing page                                                |
 | `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                              |
 | `ux.spec.ts`               | Theme on a first visit, ways in, the last organisation, breadcrumbs, search, titles and summaries, the player layout, dense rows and phone cards, more   |
 | `widget.spec.ts`           | The widget on a customer's page: record, upload, end, and the session appears in the dashboard with its replay, video, transcript and masked card number |

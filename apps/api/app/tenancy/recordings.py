@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from ..db import DuplicateKey, Mongo
 from ..integrations.queue import TRACKERS, new_delivery, wants
 from ..sessions import Session, SessionStore
+from . import jobs
 from .scope import OrgScope, ProjectScope
 
 MAX_DESTINATIONS = 20
@@ -44,6 +45,7 @@ def session_of(row: dict[str, Any]) -> Session:
         summary=row.get("summary"),
         repro_steps=row.get("repro_steps"),
         ticket_draft=row.get("ticket_draft"),
+        final=row.get("final"),
     )
 
 
@@ -201,6 +203,8 @@ class MongoSessions:
                 await views.coll("deliveries").insert_one(
                     new_delivery(destination, id, "session.completed", now)
                 )
+            # The recording becomes two objects once its last chunk can no longer arrive (tenancy/finalize.py).
+            await views.coll("jobs").insert_one(jobs.finalize_job(id, now))
             return True
 
         return await self._mongo.transaction(body)

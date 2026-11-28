@@ -5,6 +5,7 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from . import logs
 from .api_errors import install_error_handlers
 from .config import Settings
 from .db import Unavailable
@@ -12,6 +13,7 @@ from .http import ApiError, cors_headers, origin_known
 from .integrations.providers import provider_client
 from .integrations.queue import Queue
 from .integrations.worker import DeliveryWorker
+from .logs import RequestLog
 from .openapi import install_openapi
 from .projects import ProjectRegistry, dev_registry
 from .realtime import RealtimeProvider
@@ -35,6 +37,7 @@ def create_app(
     ticket_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
+    logs.configure()  # after Settings.from_env has read .env (LOG_LEVEL), and after uvicorn set its loggers up
     http_client = httpx.AsyncClient(timeout=15)
     # Separate client for Linear / webhooks / the summary LLM. Tests inject one on httpx.MockTransport.
     ticket_http = ticket_client or provider_client(settings)
@@ -122,6 +125,8 @@ def create_app(
             return Response(status_code=204, headers=cors_headers(origin if known else None))
         return await call_next(request)
 
+    app.add_middleware(RequestLog)  # added last, so outermost: it times and tags everything above
+
     @app.get("/healthz")
     async def healthz():
         return {"ok": True, "realtime": app.state.realtime.__class__.__name__}
@@ -133,10 +138,12 @@ def create_app(
             services = app.state.services
             try:
                 await services.mongo.ping()
-                queue = await Queue(services.mongo).stats(services.clock.now())
+                now = services.clock.now()
+                queue = await Queue(services.mongo).stats(now)
+                jobs = await Queue(services.mongo, "job_queue", "jobs").stats(now)
             except Unavailable:
                 return JSONResponse({"ok": False}, status_code=503)
-            return {"ok": True, "deliveries": queue}
+            return {"ok": True, "deliveries": queue, "jobs": jobs}
         return {"ok": True}
 
     app.include_router(sdk.router)

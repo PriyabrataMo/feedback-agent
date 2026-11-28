@@ -5,6 +5,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import State
 
+from . import logs
 from .projects import Project
 from .tenancy.origins import origin_allowed
 
@@ -54,6 +55,9 @@ async def origin_refused(state: State, origin: str | None) -> ApiError:
 class Authed:
     project: Project
     origin: str
+
+    def __post_init__(self) -> None:
+        logs.bind(org=self.project.org_id, project=self.project.id)  # on this request's log line
 
 
 async def authenticate_sdk(request: Request) -> Authed:
