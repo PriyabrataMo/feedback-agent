@@ -1,5 +1,5 @@
 """
-Bearer secrets: dashboard sign-in tokens, per-session tokens, invite tokens, SDK public keys.
+Bearer secrets: dashboard sign-in tokens, API tokens, per-session tokens, invite tokens, SDK public keys.
 
 A token is `<kind>_<43 url-safe chars>`: 256 random bits. Only its SHA-256 is stored, so a leaked
 database cannot be replayed. A plain fast hash is right here because the secret is already random:
@@ -19,9 +19,12 @@ from typing import Final
 DASHBOARD: Final = "dbt"
 SESSION: Final = "sst"
 INVITE: Final = "ivt"
+API: Final = "sbp"  # a machine's credential: org-scoped, with scopes (app/tenancy/api_tokens.py)
 
 _BODY: Final = r"[A-Za-z0-9_-]{43}"
-_SHAPES: Final = {kind: re.compile(rf"^{kind}_{_BODY}$") for kind in (DASHBOARD, SESSION, INVITE)}
+_SHAPES: Final = {
+    kind: re.compile(rf"^{kind}_{_BODY}$") for kind in (DASHBOARD, SESSION, INVITE, API)
+}
 _PUBLIC_KEY: Final = re.compile(r"^pk_[A-Za-z0-9_-]{6,64}$")
 
 

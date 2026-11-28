@@ -1,0 +1,28 @@
+{
+  "name": "@showbug/mcp",
+  "version": "0.1.0",
+  "description": "stdio bridge to the Showbug MCP endpoint, for MCP clients that only speak stdio (Claude Code, Cursor).",
+  "type": "module",
+  "bin": {
+    "showbug-mcp": "./dist/mcp.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun build src/mcp.ts --outdir dist --target node --banner '#!/usr/bin/env node' && chmod +x dist/mcp.js",
+    "prepublishOnly": "bun run build",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5"
+  }
+}
