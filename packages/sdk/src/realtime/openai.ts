@@ -1,3 +1,4 @@
+import { createTranscriptTimer } from "./transcript-times";
 import type { RealtimeConnector } from "./types";
 
 /** Waits for the agent's closing line to finish playing before honouring end_session. */
@@ -28,6 +29,7 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
     handlers.onEndRequested();
   };
 
+  const lineFor = createTranscriptTimer();
   channel.onmessage = (msg) => {
     let ev: any;
     try {
@@ -35,15 +37,10 @@ export const connectOpenAI: RealtimeConnector = async (session, mic, handlers, i
     } catch {
       return;
     }
+    // Transcripts arrive after the speech is over: stamp each line with when it started.
+    const line = lineFor(ev);
+    if (line) handlers.onTranscript(line);
     switch (ev.type) {
-      case "conversation.item.input_audio_transcription.completed":
-        if (ev.transcript?.trim()) handlers.onTranscript({ role: "user", text: ev.transcript.trim() });
-        break;
-      // GA name first, beta name as fallback.
-      case "response.output_audio_transcript.done":
-      case "response.audio_transcript.done":
-        if (ev.transcript?.trim()) handlers.onTranscript({ role: "agent", text: ev.transcript.trim() });
-        break;
       case "response.done": {
         if (ev.response?.usage) handlers.onUsage(ev.response.usage);
         const items: any[] = ev.response?.output ?? [];

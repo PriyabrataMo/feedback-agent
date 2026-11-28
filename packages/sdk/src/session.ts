@@ -10,6 +10,7 @@ import {
 } from "./privacy";
 import { connectMock } from "./realtime/mock";
 import { connectOpenAI } from "./realtime/openai";
+import { insertByStart } from "./realtime/transcript-times";
 import type { RealtimeClient, RealtimeConnector } from "./realtime/types";
 import type {
   ClientSessionInfo,
@@ -286,12 +287,13 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       {
         onTranscript: (s) => {
           // A spoken card number is cut from the transcript before it is shown, stored or sent.
+          // `at` is when the speech started, so a late transcript still sits where it was said.
           const seg = {
-            ...s,
+            role: s.role,
             text: redactCardNumbers(s.text),
-            at: Date.now() - startedAt,
+            at: Math.max(0, (s.startedAt ?? Date.now()) - startedAt),
           };
-          transcript.push(seg);
+          insertByStart(transcript, seg);
           opts.onTranscript(seg);
         },
         onEndRequested: () => void end("agent"),
