@@ -695,6 +695,8 @@ async def retry_delivery(
             {"_id": delivery_id, "status": "pending", "test": {"$ne": True}}, {"$set": due}
         )
         if row is not None:
+            if row["kind"] in TRACKERS and row["event"] == "session.completed":
+                await _ticket_on_its_way(tx.project(scope), row["session_id"])
             await audit.record(
                 tx,
                 scope,
@@ -822,17 +824,19 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
         except DuplicateKey:  # a second click got there first
             pass
     if any(r["kind"] in TRACKERS for r in dead) or any(d["kind"] in TRACKERS for d in first):
-        await views.coll("sessions").update_one(
-            {"_id": session.id, "ticket_status": {"$in": ["failed", "skipped"]}},
-            {
-                "$set": {
-                    "ticket_status": "pending",
-                    "ticket_error": None,
-                    "ticket_skip_reason": None,
-                }
-            },
-        )
+        await _ticket_on_its_way(views, session.id)
     return queued
+
+
+async def _ticket_on_its_way(views: Any, session_id: str) -> None:
+    """
+    A tracker delivery of the session is queued again (or for the first time), so a failed or skipped ticket is
+    pending: the session page stops showing the old error and its retry button. A created one stays created.
+    """
+    await views.coll("sessions").update_one(
+        {"_id": session_id, "ticket_status": {"$in": ["failed", "skipped"]}},
+        {"$set": {"ticket_status": "pending", "ticket_error": None, "ticket_skip_reason": None}},
+    )
 
 
 # --- operator migration from the old env-wide tracker -----------------------------------------------
