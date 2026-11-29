@@ -26,7 +26,7 @@ from typing import Any
 
 import httpx
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from tenancy_kit import World
 
@@ -528,6 +528,7 @@ _TRICKY = st.sampled_from(
         *"\n\r\t`[]<>!() 1.",
         *map(chr, (0x00, 0x1B, 0x7F, 0x85, 0xA0, 0x2028, 0x202E, 0x2066, 0x200B, 0xFEFF)),
     ]
+    + [chr(0xD83D), chr(0xDE00)]  # halves of a surrogate pair, each alone: JSON can escape them
 )
 # A list of draws, not text(alphabet=...): that folds the characters above into one range of a million code
 # points, where they are as rare as any other.
@@ -549,12 +550,24 @@ _HIDDEN = {
 _OPTIONAL = ("severity", "area", "expected", "actual", "frequency", "confidence", "missing_info")
 
 
+def _storable(text: str) -> bool:
+    """UTF-8 is what Mongo, JSON bodies and HTTP carry, and it has no encoding for half of a surrogate pair."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 @settings(max_examples=200, deadline=None)
 @given(
     title=_TEXT | _VALUE,
     summary_text=_TEXT | _VALUE,
     steps=st.lists(_TEXT | _VALUE, max_size=40) | _VALUE,
     rest=st.fixed_dictionaries({}, optional={k: _TEXT | _VALUE for k in _OPTIONAL}),
+)
+@example(
+    title=f"Pay {chr(0xD83D)} broken", summary_text="Nothing happens", steps=["Click Pay"], rest={}
 )
 def test_whatever_the_model_answers_its_summary_is_refused_or_bounded_and_on_one_clean_line(
     title: Any, summary_text: Any, steps: Any, rest: dict[str, Any]
@@ -567,6 +580,7 @@ def test_whatever_the_model_answers_its_summary_is_refused_or_bounded_and_on_one
     for text in (s.title, s.summary, s.area, s.expected, s.actual, *s.repro_steps, *s.missing_info):
         assert text == " ".join(text.split()), "one line, no runs of white space"
         assert not _HIDDEN.intersection(text)
+        assert _storable(text), "half of a surrogate pair cannot be stored or sent"
         assert all(unicodedata.category(c) != "Cc" for c in text)
     assert 0 < len(s.title) <= MAX_TITLE and 0 < len(s.summary) <= MAX_SUMMARY
     assert len(s.repro_steps) <= MAX_STEPS and all(0 < len(x) <= MAX_STEP for x in s.repro_steps)

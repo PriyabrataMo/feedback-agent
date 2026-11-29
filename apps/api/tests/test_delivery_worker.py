@@ -1040,6 +1040,79 @@ async def test_a_session_is_summarised_once_for_all_its_destinations_and_their_r
     assert (session["ticket_draft"]["source"], session["ticket_status"]) == ("llm", "created")
 
 
+async def test_half_a_surrogate_pair_in_the_models_answer_is_mended_not_held_against_the_destination(
+    services: Services, world: World
+) -> None:
+    """
+    JSON can escape half of a surrogate pair on its own, and a model told to by a transcript will. Kept, it
+    cannot be stored: every try failed as an internal error that counted towards the destination's circuit
+    and paid for the model again, and the ticket was lost. It becomes U+FFFD, as it does in a request body.
+    """
+    services = replace(services, settings=replace(services.settings, openai_api_key="sk-test"))
+    dest = await _destination(services, world, "linear", team_id="team-1")
+    session_id = await _ended_session(services, world)
+    half, mended = (
+        chr(0xD83D),
+        chr(0xFFFD),
+    )  # the first half of an emoji without the second; what it becomes
+    report = {
+        "title": f"Pay {half} broken",
+        "summary": f"Nothing{half} happens",
+        "repro_steps": [f"Click {half}Pay"],
+        "severity": "high",
+    }
+    linear, _issues = _linear()
+    titles: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            content = json.dumps(report)  # escaped, as the model's JSON carries it
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+        body = json.loads(request.content)
+        if "issueCreate" in body["query"]:
+            titles.append(body["variables"]["input"]["title"])
+        return linear(request)
+
+    assert await _worker(services, handler).run_once()
+    [row] = await _deliveries(world, session_id=session_id)
+    assert (row["status"], row.get("last_error")) == ("succeeded", None)
+    assert titles == [f"Pay {mended} broken"]
+    draft = (await world.raw["sessions"].find_one({"_id": session_id}))["ticket_draft"]
+    assert (draft["summary"], draft["repro_steps"]) == (
+        f"Nothing{mended} happens",
+        [f"Click {mended}Pay"],
+    )
+    health = (await world.raw["destinations"].find_one({"_id": dest["_id"]}))["health"]
+    assert health["failures"] == 0
+
+
+async def test_a_tracker_error_holding_half_a_surrogate_pair_is_recorded_mended(
+    services: Services, world: World
+) -> None:
+    """
+    A tracker's error message is kept as the delivery's last error and its destination's. One holding half a
+    surrogate pair could not be written, so the delivery crashed while it recorded its failure: it stayed leased
+    until the lease ran out, was tried again the same way, and its destination never heard of any of it.
+    """
+    dest = await _destination(services, world, "linear", team_id="team-1")
+    session_id = await _ended_session(services, world)
+    message = "Argument Validation Error: title " + chr(0xD83D)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.dumps(
+            {"errors": [{"message": message}]}
+        )  # escaped: plain ASCII, as JSON carries it
+        return httpx.Response(400, content=body, headers={"content-type": "application/json"})
+
+    assert await _worker(services, handler).run_once()
+    [row] = await _deliveries(world, session_id=session_id)
+    recorded = f"Linear error (HTTP 400): Argument Validation Error: title {chr(0xFFFD)}"
+    assert (row["status"], row["attempts"], row["last_error"]) == ("pending", 1, recorded)
+    assert row["lease_owner"] is None and row["lease_until"] is None
+    health = (await world.raw["destinations"].find_one({"_id": dest["_id"]}))["health"]
+    assert health["last_error"] == recorded
+
+
 # --- the queue's corners ----------------------------------------------------------------------------
 
 
