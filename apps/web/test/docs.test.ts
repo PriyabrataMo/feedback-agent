@@ -126,3 +126,75 @@ test.skipIf(!existsSync(LOADER))(
     }
   },
 );
+
+const WEB = join(import.meta.dir, "../src");
+const source = (path: string) => readFileSync(join(WEB, path), "utf8");
+
+test("the Slack docs use the dashboard's own words, and say Slack exists", () => {
+  const ui = flat(
+    source("components/integrations/connect.tsx") +
+      source("components/integrations/destination.tsx"),
+  );
+  const docs = flat(page("integrations"));
+  for (const words of [
+    "Add Slack",
+    "Webhook URL",
+    "Every report",
+    "Only high and critical reports",
+    "Send test message",
+    "Replace the webhook URL",
+  ]) {
+    expect(ui).toContain(words);
+    expect(docs).toContain(words);
+  }
+  for (const name of ["integrations", "faq"])
+    expect(flat(page(name))).not.toMatch(
+      /no Slack integration|email only for invitations/i,
+    );
+});
+
+test("every delivery message the troubleshooting page quotes is one the dashboard shows", () => {
+  const said = flat(source("lib/delivery-text.ts"));
+  const quoted = [
+    ...flat(page("troubleshooting")).matchAll(
+      /\[\s*"((?:Slack|Showbug could not reach|Not posted|The endpoint)[^"]*)"/g,
+    ),
+  ].map((m) => m[1].replace(/\(HTTP …\)\./, ""));
+  expect(quoted.length).toBeGreaterThanOrEqual(7);
+  for (const text of quoted) expect(said).toContain(text);
+});
+
+test("the notification switches the Team page lists are the dashboard's, with the API's defaults", () => {
+  const view = source("components/app/views/notifications-view.tsx");
+  const labels = [...view.matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
+  expect(labels).toHaveLength(4);
+  const api = readFileSync(
+    join(import.meta.dir, "../../api/app/notifications/__init__.py"),
+    "utf8",
+  );
+  const defaults = api.slice(api.indexOf("DEFAULTS"), api.indexOf("HIGH:"));
+  const on = [...defaults.matchAll(/"(\w+)": (True|False)/g)].map(
+    (m) => m[2] === "True",
+  );
+  const team = flat(page("team"));
+  labels.forEach((label, i) => {
+    expect(team).toMatch(
+      new RegExp(`"${label}", "[^"]+", "${on[i] ? "On" : "Off"}"`),
+    );
+  });
+});
+
+test("every link to a section of another docs page names a section that page has", () => {
+  const ids = new Map(
+    pages.map((name) => [
+      name,
+      new Set([...page(name).matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])),
+    ]),
+  );
+  const broken = pages.flatMap((name) =>
+    [...page(name).matchAll(/href="\/docs\/([a-z-]+)#([a-z0-9-]+)"/g)]
+      .filter(([, to, anchor]) => !ids.get(to!)?.has(anchor!))
+      .map(([link]) => `${name}: ${link}`),
+  );
+  expect(broken).toEqual([]);
+});

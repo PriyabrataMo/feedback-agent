@@ -51,7 +51,7 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/sessions",
         title: "Sessions and replay",
         description:
-          "What a recorded session shows: video, page replay, transcript and diagnostics.",
+          "What a recorded session shows, triage, comments and mentions, and the Insights page.",
       },
       {
         href: "/docs/tickets",
@@ -63,12 +63,13 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/integrations",
         title: "Integrations",
         description:
-          "Connect Linear, GitHub Issues or a webhook to a project, read the delivery log, and verify a webhook.",
+          "Connect Linear, GitHub Issues, Slack or a webhook to a project, read the delivery log, and verify a webhook.",
       },
       {
         href: "/docs/team",
         title: "Team",
-        description: "Members, invites and what each role can do.",
+        description:
+          "Members, invites, what each role can do, and the notification emails each person chooses.",
       },
       {
         href: "/docs/api-keys",
@@ -120,7 +121,7 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/troubleshooting",
         title: "Troubleshooting",
         description:
-          "The button does not appear, reports or tickets do not arrive, webhooks fail, sign-in and invite problems.",
+          "The button does not appear, reports or tickets do not arrive, webhooks or Slack fail, missing emails, sign-in and invites.",
       },
       {
         href: "/docs/faq",

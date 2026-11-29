@@ -13,6 +13,8 @@ const TOC = [
   ["incomplete", "A session is incomplete"],
   ["tickets", "No ticket in Linear or GitHub"],
   ["webhooks", "Webhook deliveries fail"],
+  ["slack", "Nothing arrives in Slack"],
+  ["emails", "Notification emails do not arrive"],
   ["sign-in", "Sign-in and invites"],
 ] as const;
 
@@ -401,6 +403,81 @@ export default function TroubleshootingPage() {
           resolve only to public addresses: <C>localhost</C> and private
           networks are refused. To test locally, use a tunnel.
         </p>
+      </Section>
+
+      <Section id="slack" title="Nothing arrives in Slack">
+        <p>
+          Choose <C>Send test message</C> on the Slack destination first: it
+          posts to the channel at once and says why if it cannot. Then look at
+          the project’s delivery log.
+        </p>
+        <RefTable
+          head={["In the delivery log", "Cause"]}
+          rows={[
+            [
+              "Slack no longer accepts this webhook: add the channel again with a new URL.",
+              "Slack answered no_service or channel_is_archived: the app or the webhook was removed, or the channel was archived. Make a new incoming webhook and paste it under Replace the webhook URL.",
+            ],
+            [
+              "Slack answered with an error (HTTP …).",
+              "Slack refused the post, for example because the workspace no longer allows the app to post there. A 4xx other than 408, 425 or 429 stops after 3 tries; expand the row for Slack’s own reason.",
+            ],
+            [
+              "Showbug could not reach Slack.",
+              "A timeout or network error. It is retried by itself.",
+            ],
+            [
+              "Not posted: below this channel's minimum severity.",
+              "Not a failure. The channel takes only high and critical reports; change it to Every report on the card.",
+            ],
+          ]}
+        />
+        <p>
+          <strong>Adding Slack fails.</strong> The URL must be a Slack incoming
+          webhook: https, on <C>hooks.slack.com</C> (or{" "}
+          <C>hooks.slack-gov.com</C>), like{" "}
+          <C>https://hooks.slack.com/services/…</C>. A link to a channel, a bot
+          token or an app’s page is not one. See{" "}
+          <A href="/docs/integrations#slack">Slack</A>.
+        </p>
+        <p>
+          <strong>A report is missing but others arrive.</strong> Slack gets a
+          report once its summary is written, like Linear and GitHub. For a
+          report that ended before the channel was added, an admin can choose{" "}
+          <strong>Retry ticket</strong> or{" "}
+          <strong>Send to connected trackers</strong> on the session’s page,
+          which sends it to every destination it never went to.
+        </p>
+      </Section>
+
+      <Section id="emails" title="Notification emails do not arrive">
+        <Ul>
+          <li>
+            Open <strong>Settings</strong> → <strong>Notifications</strong>. It
+            shows the address the emails go to and your switches for this
+            organisation. A new report emails you only if it is high or
+            critical, unless <strong>Every new report</strong> is on.
+          </li>
+          <li>
+            A report email goes out once the report’s summary is written, so a
+            report that gets no summary sends none.
+          </li>
+          <li>
+            Emails about integrations that stop delivering go only to owners and
+            admins, at most once a day per destination, and never for a test.
+          </li>
+          <li>
+            A mention emails the people it names, not its author, and an edit
+            emails only people it names for the first time.
+          </li>
+          <li>
+            Each person gets at most 20 notification emails an hour; the rest in
+            that hour are skipped. With many reports, turn{" "}
+            <strong>Every new report</strong> off, or post them to{" "}
+            <A href="/docs/integrations#slack">Slack</A> instead.
+          </li>
+          <li>Look in spam, and for a filter on “Showbug”.</li>
+        </Ul>
       </Section>
 
       <Section id="sign-in" title="Sign-in and invites">

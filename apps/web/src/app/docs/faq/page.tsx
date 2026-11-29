@@ -102,10 +102,12 @@ export default function FaqPage() {
 
       <Section id="slack" title="Does it post to Slack or send email?">
         <p>
-          Not directly. There is no Slack integration, and the only email
-          Showbug sends is an invitation. Use Linear’s or GitHub’s Slack app, or
-          a webhook relay; see{" "}
-          <A href="/docs/integrations#slack-email">Slack and email</A>.
+          Both. A project can post its reports to a Slack channel, every report
+          or only the high and critical ones; see{" "}
+          <A href="/docs/integrations#slack">Slack</A>. Showbug also emails
+          members about new reports (by default only high and critical ones),
+          failing integrations and mentions, and each member chooses which; see{" "}
+          <A href="/docs/team#notifications">Notifications</A>.
         </p>
       </Section>
 
