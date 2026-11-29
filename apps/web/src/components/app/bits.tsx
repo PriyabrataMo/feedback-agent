@@ -45,7 +45,10 @@ export function Section({
   children,
   className,
   flush = false,
+  id,
 }: {
+  /** An anchor, so a link can open the page at this section. */
+  id?: string;
   title: React.ReactNode;
   description?: React.ReactNode;
   action?: React.ReactNode;
@@ -56,8 +59,9 @@ export function Section({
 }) {
   return (
     <section
+      id={id}
       className={cn(
-        "rounded-card border border-border bg-card text-card-foreground",
+        "scroll-mt-20 rounded-card border border-border bg-card text-card-foreground",
         className,
       )}
     >
