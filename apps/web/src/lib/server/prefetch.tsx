@@ -5,8 +5,14 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { HydrationBoundary, dehydrate, hashKey } from "@tanstack/react-query";
 import { makeQueryClient } from "@/lib/query/client";
-import { ROLES, atLeast, type Me, type Role } from "@/lib/platform";
-import { Q, pageUrl, type Paged, type Query } from "@/lib/query/queries";
+import type { Me } from "@/lib/platform";
+import {
+  Q,
+  pageUrl,
+  prefetchable,
+  type Paged,
+  type Query,
+} from "@/lib/query/queries";
 import { PlatformError, call, readToken } from "./session";
 
 /** One QueryClient per request, so a layout and a page that want the same answer ask the API once. */
@@ -30,16 +36,8 @@ export async function Hydrate({
   const token = await readToken();
   if (!token) redirect("/login");
   const client = requestClient();
-  const mine = new Set<string>();
-  // What the API refuses this person is left to the browser, which only asks if the page shows it: a prefetch
-  // that is refused fails after the page was sent, and streams to the browser as a logged server error.
-  const allowed = queries.some((q) => q.minRole)
-    ? await roleFor(token)
-    : undefined;
-  for (const q of queries) {
-    if (q.minRole && !(allowed && atLeast(allowed(q.key), q.minRole))) continue;
-    mine.add(hashKey(q.key));
-    // A paged read is prefetched as one, so the browser finds the same shape under the key: its first page.
+  // A paged read is prefetched as one, so the browser finds the same shape under the key: its first page.
+  const start = (q: Query<unknown>) =>
     void (q.paged
       ? client.prefetchInfiniteQuery({
           queryKey: q.key,
@@ -54,6 +52,17 @@ export async function Hydrate({
           staleTime: q.staleTime,
           queryFn: () => call(q.path, { token }),
         }));
+  // What is not role-gated starts at once. The rest waits for who this person is (`me`, already on its way), and
+  // only what the API lets them read is sent with the page: what it refuses is left to the browser (prefetchable).
+  for (const q of queries) if (!q.minRole) start(q);
+  const me = queries.some((q) => q.key[0] === "org")
+    ? await meOf(token)
+    : undefined;
+  const mine = new Set<string>();
+  for (const q of queries) {
+    if (!prefetchable(q, me)) continue;
+    if (q.minRole) start(q);
+    mine.add(hashKey(q.key));
   }
   return (
     <HydrationBoundary
@@ -69,20 +78,16 @@ export async function Hydrate({
 }
 
 /**
- * The signed-in person's role in the organisation of each query (its key is `["org", id, ...]`), from the `me`
- * the shell already asked for (one call per request). Undefined if it cannot be read: nothing role-gated is
- * prefetched then.
+ * The signed-in person and their organisations, with their role in each, from the `me` the shell already asked
+ * for (one call per request). Undefined if it cannot be read.
  */
-async function roleFor(
-  token: string,
-): Promise<((key: readonly unknown[]) => Role) | undefined> {
+async function meOf(token: string): Promise<Me | undefined> {
   try {
-    const me = await requestClient().fetchQuery({
+    return await requestClient().fetchQuery({
       queryKey: Q.me().key,
       staleTime: Q.me().staleTime,
       queryFn: () => call<Me>(Q.me().path, { token }),
     });
-    return (key) => me.orgs.find((org) => org.id === key[1])?.role ?? ROLES[0];
   } catch {
     return undefined;
   }
