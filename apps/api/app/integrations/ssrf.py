@@ -110,7 +110,9 @@ async def safe_post(
     ip = await vetted_address(host, port, allow_private=not production, resolve=resolve)
     netloc = f"[{ip}]" if ip.version == 6 else str(ip)
     target = urlunsplit((parts.scheme, f"{netloc}:{port}", parts.path or "/", parts.query, ""))
-    host_header = host if parts.port is None else f"{host}:{parts.port}"
+    # An IPv6 literal is bracketed in a Host header, as in a URL.
+    named = f"[{host}]" if ":" in host else host
+    host_header = named if parts.port is None else f"{named}:{parts.port}"
     extensions = {"sni_hostname": host} if parts.scheme == "https" else {}
     async with asyncio.timeout(TOTAL_TIMEOUT):
         async with client.stream(
