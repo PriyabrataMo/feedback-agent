@@ -24,6 +24,7 @@ from app_kit import (
     RecordingEmail,
     RecordingWorker,
     ScriptedRealtime,
+    return_platform_apps,
     services_for,
 )
 from mongo_harness import RunningMongo, acquire
@@ -52,6 +53,33 @@ def pytest_configure(config: pytest.Config) -> None:
     # test that calls Settings.from_env() cannot load these back from apps/api/.env.
     for name in _BLANKED:
         os.environ[name] = ""
+    # Under xdist, a mongod this run starts itself is started once, here in the controller, and the
+    # workers (which inherit the environment) all use it, each with databases of its own.
+    controller = config.getoption("numprocesses", None) and not hasattr(config, "workerinput")
+    if controller and not os.environ.get("TEST_MONGODB_URI"):
+        try:
+            server = acquire()
+        except RuntimeError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+        if server is not None:
+            config.stash[_SHARED_MONGO] = server
+            os.environ["TEST_MONGODB_URI"] = server.uri
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    server = config.stash.get(_SHARED_MONGO, None)
+    if server is not None:
+        os.environ.pop("TEST_MONGODB_URI", None)
+        server.stop()
+
+
+_SHARED_MONGO = pytest.StashKey[RunningMongo]()
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    # A test that migrates brand-new databases takes about a second, several under load. Run those
+    # first, so that with xdist no worker is still on one of them after the others have finished.
+    items.sort(key=lambda item: "fresh_mongo" not in getattr(item, "fixturenames", ()))
 
 
 # --- no blocking calls on the event loop ----------------------------------------------------------
@@ -91,6 +119,12 @@ def _background_waits_pass_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(summary, "_sleep", at_once)
     monkeypatch.setattr(deletion, "_sleep", at_once)
+
+
+@pytest.fixture(autouse=True)
+def _platform_apps_go_back() -> Iterator[None]:
+    yield
+    return_platform_apps()
 
 
 # --- a real MongoDB -------------------------------------------------------------------------------
@@ -138,7 +172,8 @@ async def raw_client(
     mongo_server: RunningMongo, created_databases: list[str]
 ) -> AsyncIterator[AsyncMongoClient[Any]]:
     """A driver client that bypasses the data layer: the ground truth tests assert against."""
-    client: AsyncMongoClient[Any] = AsyncMongoClient(mongo_server.uri, tz_aware=True)
+    # A few connections are enough to overlap the per-test resets; more would only add up across xdist workers.
+    client: AsyncMongoClient[Any] = AsyncMongoClient(mongo_server.uri, tz_aware=True, maxPoolSize=4)
     try:
         yield client
     finally:
@@ -167,9 +202,8 @@ async def mongo(mongo_server: RunningMongo, spy: CommandSpy, db_name: str) -> As
 @pytest_asyncio.fixture
 async def db(mongo: Mongo, raw: Any, spy: CommandSpy) -> Mongo:
     """The shared, migrated database with every collection emptied, for one test."""
-    for name in await raw.list_collection_names():
-        if name != "schema_migrations":
-            await raw[name].delete_many({})
+    names = [n for n in await raw.list_collection_names() if n != "schema_migrations"]
+    await asyncio.gather(*(raw[n].delete_many({}) for n in names))
     spy.reset()
     return mongo
 
@@ -241,14 +275,19 @@ async def services(
 
 @pytest_asyncio.fixture
 async def fresh_mongo(
-    mongo_server: RunningMongo, spy: CommandSpy, created_databases: list[str]
+    mongo_server: RunningMongo,
+    spy: CommandSpy,
+    created_databases: list[str],
+    raw_client: AsyncMongoClient[Any],
 ) -> AsyncIterator[Callable[[], Awaitable[Mongo]]]:
     """A factory for connections to brand-new, unmigrated databases (migration tests)."""
     opened: list[Mongo] = []
+    names: list[str] = []
 
     async def make() -> Mongo:
         name = f"showbug_test_{secrets.token_hex(4)}"
         created_databases.append(name)
+        names.append(name)
         connection = await Mongo.connect(
             mongo_server.uri, name, event_listeners=[spy], app_name="showbug-tests"
         )
@@ -260,3 +299,8 @@ async def fresh_mongo(
     finally:
         for connection in opened:
             await connection.close()
+        # Dropped now rather than at the end of the run: every collection and index of a database
+        # holds server memory, and xdist workers make many of them at once.
+        for name in names:
+            await raw_client.drop_database(name)
+            created_databases.remove(name)

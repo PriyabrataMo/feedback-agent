@@ -329,49 +329,53 @@ async def seed_tenant(raw: Any, name: str) -> Tenant:
         session2_id=f"ses_{name}_p2",
     )
     hashed = await asyncio.to_thread(password_hash)
-    await raw["orgs"].insert_one(org_doc(t.org_id))
-    await raw["users"].insert_one(user_doc(t.user_id, t.email, password_hash=hashed))
-    await raw["auth_tokens"].insert_one(auth_token_doc(t.token, t.user_id))
-    await raw["memberships"].insert_one(membership_doc(t.org_id, t.user_id, "owner"))
-    await raw["invites"].insert_one(invite_doc(t.org_id, f"new@{name}.example", t.invite_token))
-    await raw["projects"].insert_many(
-        [
-            project_doc(
-                t.org_id,
-                t.project_id,
-                allowed_origins=[t.origin],
-                sink={"kind": "webhook", "options": {}, "secret_enc": f"v1:secret-of-{name}"},
-            ),
-            project_doc(t.org_id, t.project2_id, allowed_origins=[t.origin2]),
-        ]
-    )
-    await raw["project_keys"].insert_many(
-        [
-            key_doc(t.org_id, t.project_id, t.public_key),
-            key_doc(t.org_id, t.project2_id, t.public_key2),
-        ]
-    )
     statuses = ("active", "ended", "ended")
-    await raw["sessions"].insert_many(
-        [
-            session_doc(
-                t.org_id,
-                t.project_id,
-                sid,
-                status=status,
-                ended_at=NOW if status == "ended" else None,
-                ticket_status="pending" if status == "ended" else None,
-            )
-            for sid, status in zip(t.session_ids, statuses, strict=True)
-        ]
-        + [session_doc(t.org_id, t.project2_id, t.session2_id)]
-    )
-    await raw["usage_counters"].insert_one(usage_doc(t.org_id, t.project_id))
-    await raw["audit_events"].insert_many(
-        [
-            audit_doc(t.org_id, "org.created"),
-            audit_doc(t.org_id, "project.created", project_id=t.project_id),
-        ]
+    # One insert per collection, sent together: each collection keeps its insertion order, and a test
+    # pays one round trip instead of nine.
+    await asyncio.gather(
+        raw["orgs"].insert_one(org_doc(t.org_id)),
+        raw["users"].insert_one(user_doc(t.user_id, t.email, password_hash=hashed)),
+        raw["auth_tokens"].insert_one(auth_token_doc(t.token, t.user_id)),
+        raw["memberships"].insert_one(membership_doc(t.org_id, t.user_id, "owner")),
+        raw["invites"].insert_one(invite_doc(t.org_id, f"new@{name}.example", t.invite_token)),
+        raw["projects"].insert_many(
+            [
+                project_doc(
+                    t.org_id,
+                    t.project_id,
+                    allowed_origins=[t.origin],
+                    sink={"kind": "webhook", "options": {}, "secret_enc": f"v1:secret-of-{name}"},
+                ),
+                project_doc(t.org_id, t.project2_id, allowed_origins=[t.origin2]),
+            ]
+        ),
+        raw["project_keys"].insert_many(
+            [
+                key_doc(t.org_id, t.project_id, t.public_key),
+                key_doc(t.org_id, t.project2_id, t.public_key2),
+            ]
+        ),
+        raw["sessions"].insert_many(
+            [
+                session_doc(
+                    t.org_id,
+                    t.project_id,
+                    sid,
+                    status=status,
+                    ended_at=NOW if status == "ended" else None,
+                    ticket_status="pending" if status == "ended" else None,
+                )
+                for sid, status in zip(t.session_ids, statuses, strict=True)
+            ]
+            + [session_doc(t.org_id, t.project2_id, t.session2_id)]
+        ),
+        raw["usage_counters"].insert_one(usage_doc(t.org_id, t.project_id)),
+        raw["audit_events"].insert_many(
+            [
+                audit_doc(t.org_id, "org.created"),
+                audit_doc(t.org_id, "project.created", project_id=t.project_id),
+            ]
+        ),
     )
     return t
 

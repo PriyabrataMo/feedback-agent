@@ -26,6 +26,7 @@ dev = [
     "blockbuster>=1.5",
     "hypothesis>=6.100",
     "respx>=0.23.1",
+    "pytest-xdist>=3.8.0",
 ]
 
 [tool.ruff]
@@ -70,6 +71,9 @@ major_version_zero = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Parallel by default: each xdist worker has its own migrated database (tests/conftest.py). worksteal
+# keeps the workers busy to the end. `-n0` runs in one process (for --pdb or one test).
+addopts = ["-n", "auto", "--dist", "worksteal"]
 # One event loop for the whole run: AsyncMongoClient binds to the loop it is first used on, so
 # every async test and fixture shares the session loop and the single Mongo connection.
 asyncio_mode = "auto"

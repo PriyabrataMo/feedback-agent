@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
 
+from ..cpu import off_loop
 from ..http import (
     ApiError,
     as_int,
@@ -265,6 +266,21 @@ async def upload_url(session_id: str, request: Request):
     return jsend({"url": url, "key": key}, 200, origin)
 
 
+def _segment(raw: bytes) -> tuple[int | None, bytes | None]:
+    """
+    The body's seq and its rrweb events as one NDJSON segment, one JSON object a line: the dashboard streams
+    them back without parsing, so only objects are kept. Raises ValueError for a body that is not JSON.
+    """
+    parsed = parse_json(raw)
+    if not isinstance(parsed, dict) or not isinstance(events := parsed.get("events"), list):
+        return None, None
+    try:  # ASCII-escaped: lone surrogates are safe
+        lines = [json.dumps(e, separators=(",", ":")) for e in events if isinstance(e, dict)]
+    except RecursionError:
+        raise ValueError("too deeply nested") from None
+    return as_int(parsed.get("seq")), "\n".join(lines).encode()
+
+
 @router.post("/{session_id}/events")
 async def ingest_events(session_id: str, request: Request):
     auth = await authenticate_sdk(request)
@@ -274,20 +290,11 @@ async def ingest_events(session_id: str, request: Request):
 
     raw = await read_body(request, MAX_EVENTS_BODY_BYTES)
     try:
-        parsed = parse_json(raw)
+        seq, ndjson = await off_loop(_segment, raw)
     except ValueError:
         raise ApiError(400, "bad_json", origin) from None
-
-    seq = as_int(parsed.get("seq")) if isinstance(parsed, dict) else None
-    events = parsed.get("events") if isinstance(parsed, dict) else None
-    if not isinstance(events, list) or seq is None or not 0 <= seq <= MAX_SEQ:
+    if ndjson is None or seq is None or not 0 <= seq <= MAX_SEQ:
         raise ApiError(400, "bad_request", origin)
-
-    # rrweb events stored as NDJSON segments, one JSON object a line: the dashboard streams them back
-    # without parsing, so only objects are kept.
-    ndjson = "\n".join(
-        json.dumps(e, separators=(",", ":")) for e in events if isinstance(e, dict)
-    ).encode()  # ASCII-escaped: lone surrogates are safe
     state = request.app.state
     if not await store.count_up(session_id, "event_segments", SESSION_MAX_EVENT_SEGMENTS):
         raise ApiError(429, "session_quota", origin)

@@ -16,10 +16,10 @@ import secrets
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
-import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from .. import aws
 from ..config import Settings
 
 log = logging.getLogger("showbug.mail")
@@ -77,7 +77,7 @@ class SesSender:
 
     def _send(self, email: Email) -> str:
         if self._client is None:
-            self._client = boto3.client(
+            self._client = aws.client(
                 "sesv2",
                 region_name=self._region,
                 config=Config(

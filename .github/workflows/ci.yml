@@ -57,7 +57,9 @@ jobs:
       - name: Start MongoDB (single-node replica set)
         shell: bash
         run: |
-          docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          # tmpfs: the data is thrown away with the runner, and the tests' many small writes and index builds
+          # then never wait on the disk.
+          docker run -d --name mongo --tmpfs /data/db -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
 
           # HOME=/tmp: mongosh writes ~/.mongodb, which is /data/db/.mongodb in this image, and a lock file there racing
           # the entrypoint's chown of /data/db kills the container while it starts.
@@ -90,11 +92,12 @@ jobs:
       - name: Type check (mypy)
         run: uv run mypy
 
+      # In parallel, one xdist worker per CPU, each with a database of its own (addopts in pyproject.toml).
       - name: Tests (pytest)
         env:
           # With CI set, tests/conftest.py fails instead of skipping when no database is reachable.
           TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
-        run: uv run pytest -q
+        run: uv run pytest -q --durations=15
 
   web:
     name: web (lint, format, types)

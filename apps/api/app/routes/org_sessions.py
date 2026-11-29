@@ -27,8 +27,8 @@ from ..api_models import (
     TriageCounts,
     UpdateSessionBody,
 )
+from ..cpu import json_objects, off_loop
 from ..db import Contains, Unavailable
-from ..http import parse_json
 from ..insights import facets
 from ..integrations import summary
 from ..integrations.manage import retry_session, tickets_of, tickets_on_the_way
@@ -104,22 +104,15 @@ async def detail_of(request: Request, session: Session) -> dict:
     return {**session.to_api(), "mediaChunks": len(media), "replaySegments": len(events)}
 
 
-def _is_event(line: bytes) -> bool:
-    """One stored line that is a JSON object. A torn or stray line is skipped, so it cannot break the replay."""
-    try:
-        return isinstance(parse_json(line), dict)
-    except ValueError:
-        return False
-
-
 async def _events(storage: StorageProvider, keys: list[str]) -> AsyncIterator[bytes]:
     """A JSON array of the events, one segment (at most 1 MB) in memory at a time."""
     yield b"["
     sep = b""
     for key in keys:
         body = await storage.get_object(key) or b""
-        if lines := [line for line in body.split(b"\n") if _is_event(line)]:
-            yield sep + b",".join(lines)
+        joined, n = await off_loop(json_objects, body)
+        if n:
+            yield sep + joined
             sep = b","
     yield b"]"
 
@@ -403,14 +396,18 @@ async def list_sessions(
         if page.after is None
         else None
     )
-    rows = await sessions.find(
-        {**filter_, **pagination.after_filter("started_at", page, newest_first=newest)},
-        limit=page.limit + 1,
-        sort=[("started_at", way), ("_id", way)],
-        contains=contains,
-        projection=LIST_FIELDS,
-    )
-    total = await counting if counting is not None else None
+    try:
+        rows = await sessions.find(
+            {**filter_, **pagination.after_filter("started_at", page, newest_first=newest)},
+            limit=page.limit + 1,
+            sort=[("started_at", way), ("_id", way)],
+            contains=contains,
+            projection=LIST_FIELDS,
+        )
+        total = await counting if counting is not None else None
+    finally:  # a failed or abandoned request does not leave its count running
+        if counting is not None and not counting.done():
+            counting.cancel()
     rows, cursor = pagination.window(rows, page, "started_at")
     return {
         "sessions": [session_of(row).to_api() for row in rows],
