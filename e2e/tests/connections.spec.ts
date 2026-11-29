@@ -1,4 +1,4 @@
-import { call, createProject, record } from "../support/api";
+import { call, createProject, record, SAID } from "../support/api";
 import { act } from "../support/act";
 import { expect, test } from "../support/fixtures";
 import { provider } from "../support/providers";
@@ -29,9 +29,8 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
   await test.step("a key the provider refuses is reported and makes nothing", async () => {
     await page.goto(`${owner.dash}/settings/integrations`);
     await expect(page.getByText("Nothing connected yet.")).toBeVisible();
-    await act.click(
-      page.getByRole("button", { name: "Connect with an API key" }),
-    );
+    // The stack has a Linear OAuth app (playwright.config.ts), so the key is the second way in: "Use an API key".
+    await act.click(page.getByRole("button", { name: "Use an API key" }));
     const dialog = page.getByRole("dialog", {
       name: "Connect Linear with an API key",
     });
@@ -136,7 +135,10 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
 
   await test.step("a failed delivery says why on the session, and Retry sends it", async () => {
     await linear.fail(422, 3);
-    const second = await record(shop, { url: `${ORIGIN}/refund` });
+    const second = await record(shop, {
+      url: `${ORIGIN}/refund`,
+      transcript: SAID,
+    });
     await expect
       .poll(
         async () =>
@@ -177,7 +179,10 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
       await page.goto(`${owner.dash}/projects/${project.id}/integrations`);
       await expect(page.getByText("Nothing connected yet.")).toBeVisible();
     }
-    const third = await record(shop, { url: `${ORIGIN}/after` });
+    const third = await record(shop, {
+      url: `${ORIGIN}/after`,
+      transcript: SAID,
+    });
     await expect
       .poll(
         async () =>
@@ -226,7 +231,11 @@ test("connect GitHub from a project's page, pick a repository and labels, and se
   });
 
   await test.step("a report is opened as an issue in that repository, with the label", async () => {
-    const id = await record(project, { url: `${ORIGIN}/pay`, userId: "dana" });
+    const id = await record(project, {
+      url: `${ORIGIN}/pay`,
+      userId: "dana",
+      transcript: SAID,
+    });
     await expect.poll(async () => (await github.issues()).length).toBe(1);
     const [issue] = await github.issues();
     expect(issue.target).toBe(`${github.name}/shop`);
@@ -248,7 +257,10 @@ test("a session lists every issue it made, and one that ended before anything wa
   const linear = provider("linear");
   const github = provider("github");
   const project = await createProject(user.token, org.id, "Shop", [ORIGIN]);
-  const early = await record(project, { url: `${ORIGIN}/early` });
+  const early = await record(project, {
+    url: `${ORIGIN}/early`,
+    transcript: SAID,
+  });
 
   await test.step("the session shows that nothing was connected, and offers to send it", async () => {
     await page.goto(`${owner.dash}/sessions/${early}`);
@@ -351,7 +363,22 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
     body: { status: "paused" },
   });
 
-  await record(project, { url: `${ORIGIN}/held` });
+  await record(project, { url: `${ORIGIN}/held`, transcript: SAID });
+  // The worker picks the delivery up (for a moment it is "Sending"), sees the pause and puts it back for ten
+  // minutes without spending a try. Open the page once it has, so the log shows the held state, not the moment.
+  await expect
+    .poll(async () => {
+      const { deliveries } = await call<{
+        deliveries: { status: string; nextAttemptAt: string | null }[];
+      }>(`${base}/deliveries`, { token: user.token });
+      const [d] = deliveries;
+      return (
+        d?.status === "pending" &&
+        !!d.nextAttemptAt &&
+        Date.parse(d.nextAttemptAt) > Date.now() + 60_000
+      );
+    })
+    .toBe(true);
   await page.goto(`${owner.dash}/projects/${project.id}/integrations`);
   await expect(page.getByText("Paused: new reports are held")).toBeVisible();
   await expect(page.getByRole("row", { name: /Pending/ })).toContainText(
@@ -376,4 +403,20 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
   await expect(destinationsOf(page)).toContainText(
     "Events: session.completed, ticket.created",
   );
+});
+
+test("a provider that sends the browser back with an error is reported on the Integrations page @local", async ({
+  owner,
+}) => {
+  const { page } = owner;
+  // The callback knows no organisation on a failure: /dashboard carries the notice to the org's Integrations page.
+  await page.goto("/integrations/callback/linear?error=access_denied");
+  await expect(page).toHaveURL(
+    /\/dashboard\/[^/]+\/settings\/integrations\?notice=provider_refused/,
+  );
+  await expect(
+    page.getByRole("status").filter({
+      hasText: "The provider refused the connection.",
+    }),
+  ).toBeVisible();
 });

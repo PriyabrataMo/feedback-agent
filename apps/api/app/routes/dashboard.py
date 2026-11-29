@@ -22,6 +22,7 @@ from ..api_models import (
     CreateKeyBody,
     CreateOrgBody,
     CreateProjectBody,
+    InstallSnippet,
     Invites,
     Me,
     Members,
@@ -37,6 +38,7 @@ from ..api_models import (
 )
 from ..state import ServicesDep
 from ..tenancy import accounts, audit, orgs, projects
+from ..tenancy.errors import Conflict
 from .deps import (
     ActorDep,
     AuditPage,
@@ -110,11 +112,20 @@ async def sign_out(actor: SessionActorDep, services: ServicesDep) -> None:
         tag=docs.ACCOUNT,
         ok=Me,
         description="With an API token, `orgs` lists only the token's organisation and `token` describes "
-        "the token (its scopes and expiry). Use it to check a token works.",
+        "the token (its scopes and expiry). Use it to check a token works. Also says where Showbug lives "
+        "(`apiUrl`, `loaderUrl`, `dashboardUrl`, `docsUrl`), which is what a tool that installs the widget "
+        "writes into a page.",
     ),
 )
-async def me(actor: ActorDep, services: ServicesDep) -> dict[str, Any]:
-    return await accounts.me(services, actor)
+async def me(request: Request, actor: ActorDep, services: ServicesDep) -> dict[str, Any]:
+    web = services.settings.dashboard_base_url.rstrip("/")
+    return {
+        **await accounts.me(services, actor),
+        "apiUrl": str(request.base_url).rstrip("/"),
+        "loaderUrl": f"{web}/sdk/loader.js",
+        "dashboardUrl": web,
+        "docsUrl": f"{web}/docs",
+    }
 
 
 # --- organisations ----------------------------------------------------------------------------------
@@ -444,6 +455,41 @@ async def remove_origin(
 )
 async def list_keys(project_id: str, access: KeysRead, services: ServicesDep) -> dict[str, Any]:
     return {"keys": await projects.list_keys(services, access, project_id)}
+
+
+@router.get(
+    "/orgs/{org_id}/projects/{project_id}/install",
+    **docs.op(
+        "getInstallSnippet",
+        "Get the script tag that installs the widget",
+        tag=docs.KEYS,
+        ok=InstallSnippet,
+        description="The tag, with the project's newest active key, for a plain page (`html`) and for a "
+        "Next.js layout (`nextApp`). The page's origin must also be allowed (addAllowedOrigin). "
+        "`409 no_active_key` when the project has none.",
+    ),
+)
+async def install_snippet(
+    request: Request, project_id: str, access: KeysRead, services: ServicesDep
+) -> dict[str, Any]:
+    live = [
+        k for k in await projects.list_keys(services, access, project_id) if k["status"] == "active"
+    ]
+    if not live:
+        raise Conflict("no_active_key")
+    key = live[-1]  # listed oldest first
+    loader = f"{services.settings.dashboard_base_url.rstrip('/')}/sdk/loader.js"
+    api = str(request.base_url).rstrip("/")
+    attrs = f'src="{loader}" data-key="{key["publicKey"]}" data-api="{api}"'
+    return {
+        "projectId": project_id,
+        "keyId": key["id"],
+        "publicKey": key["publicKey"],
+        "loaderUrl": loader,
+        "apiUrl": api,
+        "html": f"<script {attrs} async></script>",
+        "nextApp": f'<Script {attrs} strategy="afterInteractive" />',
+    }
 
 
 @router.post(

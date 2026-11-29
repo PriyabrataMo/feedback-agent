@@ -4,7 +4,7 @@ import { act } from "../support/act";
 import { consoleErrors } from "../support/console";
 import type { TestDb } from "../support/db";
 import { expect, test, type Owner } from "../support/fixtures";
-import { expectRows, inOrder, query } from "../support/sessions";
+import { column, expectRows, inOrder, query } from "../support/sessions";
 
 const ORIGIN = "https://shop.test";
 
@@ -59,9 +59,7 @@ test.describe("sessions list", () => {
     await expect(
       owner.page.getByText("6 sessions", { exact: true }),
     ).toBeVisible();
-    const statuses = await owner.page
-      .locator("tbody tr td:first-child")
-      .allTextContents();
+    const statuses = await column(owner.page, "Status")();
     expect(statuses.map((s) => s.trim()).sort()).toEqual([
       "Abandoned",
       "Ended",

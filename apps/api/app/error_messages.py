@@ -38,9 +38,14 @@ MESSAGES: Final[dict[str, str]] = {
     "org_limit": "This account has reached the number of organisations it can belong to.",
     "project_limit": "This organisation has reached its project limit.",
     "key_limit": "This project has reached its limit of active keys. Revoke one first.",
+    "no_active_key": "This project has no active SDK key. Create one first (createProjectKey).",
     "invite_limit": "Too many invites are pending. Revoke one first.",
     "member_limit": "This organisation has reached its member limit.",
     "token_limit": "This organisation has reached its limit of active API tokens. Revoke one first.",
+    "view_limit": "There are 30 saved views of this kind already: 30 personal ones per person and 30 shared "
+    "ones per organisation. Delete one first.",
+    "view_owner_only": "Only the person who saved this view can change it. An admin may delete it or stop "
+    "sharing it.",
     "too_many_destinations": "This project has reached its limit of integrations.",
     "too_many_connections": "This organisation has reached its limit of connections.",
     "invalid_kind": "Choose linear or github.",
@@ -74,6 +79,22 @@ MESSAGES: Final[dict[str, str]] = {
     "invalid_token": "Provide the access token.",
     "invalid_repo": "A repository must look like owner/name.",
     "invalid_installation": "The GitHub installation id is not valid.",
+    # signing a machine in through a browser (the CLI's device-code login; RFC 8628 names where there is one)
+    "authorization_pending": "The person has not approved this sign-in yet. Keep polling at the interval.",
+    "slow_down": "You are polling too fast. Wait at least the time in Retry-After between polls.",
+    "access_denied": "The person refused this sign-in.",
+    "expired_token": "This sign-in code has expired. Start a new sign-in.",
+    "invalid_device_code": "That device code is not valid, or it was already used. Start a new sign-in.",
+    "already_decided": "This sign-in request was already approved or denied.",
+    "invalid_org": "Choose an organisation you own or administer.",
+    "invalid_client_name": "The client name must be text.",
+    "invalid_triage": "Triage must be new, triaged, in_progress, resolved or ignored (or open, in a filter).",
+    "invalid_priority": "Priority must be urgent, high, medium or low, or null to clear it.",
+    "invalid_assignee": "The assignee must be the user id of a member of this organisation (or me or none, in a filter).",
+    "invalid_ids": "Send ids as a list of 1 to 100 session ids.",
+    "invalid_view": "A view's filter takes only project, status, triage, assignee, priority, range, q and "
+    "order, each with a value the sessions list accepts.",
+    "invalid_view_name": "A view's name must be 1 to 60 characters.",
     # integrations
     "provider_refused": "The provider rejected the credentials.",
     "provider_unavailable": "The provider could not be reached. Try again shortly.",

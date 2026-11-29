@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { MongoClient } from "mongodb";
 import { DB_NAME, MONGODB_URI } from "./env";
 
@@ -105,6 +105,25 @@ export class TestDb {
     return this.db(`${DB_NAME}_waitlist`)
       .collection("waitlist")
       .countDocuments({ email: email.toLowerCase() });
+  }
+
+  /** The sign-up as stored (null when there is none), to check what the form sent and not only that a row exists. */
+  waitlistEntry(email: string) {
+    return this.db(`${DB_NAME}_waitlist`)
+      .collection("waitlist")
+      .findOne({ email: email.toLowerCase() });
+  }
+
+  /** A terminal's sign-in request whose ten minutes are over: the server stamps its expiry itself. */
+  async expireDeviceCode(deviceCode: string) {
+    const id = createHash("sha256").update(deviceCode).digest("hex");
+    const { matchedCount } = await this.db()
+      .collection("device_codes")
+      .updateOne(
+        { _id: id as never },
+        { $set: { expires_at: new Date(Date.now() - 60_000) } },
+      );
+    if (matchedCount !== 1) throw new Error("no such device code");
   }
 
   async close() {

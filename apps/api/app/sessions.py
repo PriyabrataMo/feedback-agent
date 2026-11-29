@@ -12,6 +12,13 @@ from pydantic.alias_generators import to_camel
 SessionStatus = Literal["active", "ended", "abandoned"]
 # pending: queued; creating: claimed by a worker; created/failed: terminal; skipped: project has no sink.
 TicketStatus = Literal["pending", "creating", "created", "failed", "skipped"]
+# Where a report is in the team's workflow, who has it and how urgent it is (app/tenancy/triage.py). A row from
+# before triage existed has none of these and reads as `new`, unassigned, with no priority. The migration that
+# validates them (0010) keeps its own copy of the lists: it must never change once applied.
+TriageState = Literal["new", "triaged", "in_progress", "resolved", "ignored"]
+Priority = Literal["urgent", "high", "medium", "low"]
+TRIAGE_STATES: tuple[TriageState, ...] = ("new", "triaged", "in_progress", "resolved", "ignored")
+PRIORITIES: tuple[Priority, ...] = ("urgent", "high", "medium", "low")
 # What the summary wrote that a list or a page shows, read out of `ticket_draft` (app/integrations/summary.py).
 DRAFT_FIELDS = (
     "title",
@@ -51,6 +58,8 @@ class Session(BaseModel):
     ticket_external_id: str | None = None
     # Short, secret-free reason for the last failure; shown on the dashboard.
     ticket_error: str | None = None
+    # Why a session that ended got no ticket although it could have: "empty" (nothing was reported). None otherwise.
+    ticket_skip_reason: str | None = None
     summary: str | None = None
     repro_steps: list[str] | None = None
     # The report the summary wrote. None until it exists (see `summary_status`).
@@ -64,6 +73,10 @@ class Session(BaseModel):
     missing_info: list[str] | None = None
     # ready: drafted. pending: ended and waiting for it. None: still recording, or abandoned.
     summary_status: Literal["ready", "pending"] | None = None
+    triage: TriageState = "new"
+    # A member of the organisation, or None.
+    assignee_id: str | None = None
+    priority: Priority | None = None
     # The full rendered draft, kept so a retry never re-bills the LLM. Internal: not in the API shape.
     ticket_draft: dict | None = Field(default=None, exclude=True)
 
@@ -79,6 +92,27 @@ class Session(BaseModel):
 
     def to_api(self) -> dict:
         return self.model_dump(by_alias=True)
+
+
+# What a page captured that says something went wrong or what the reporter did (not the plain console and
+# network logs, which almost every page fills by itself).
+_PAGE_SIGNALS = ("consoleErrors", "failedRequests", "clicks", "navigations")
+
+
+def is_empty_report(transcript: list[dict] | None, context: dict | None) -> bool:
+    """
+    A session that reported nothing: the reporter said nothing (the agent talking alone is not a report) and
+    the page captured no error, failed request, click or navigation. Deliberately narrow: anything else,
+    including a session that only has a recording, still makes a ticket.
+    """
+    for line in transcript or ():
+        if (
+            isinstance(line, dict)
+            and line.get("role") == "user"
+            and str(line.get("text") or "").strip()
+        ):
+            return False
+    return not any(isinstance(context, dict) and context.get(key) for key in _PAGE_SIGNALS)
 
 
 def new_session_id() -> str:

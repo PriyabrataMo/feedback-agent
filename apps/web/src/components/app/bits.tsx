@@ -172,15 +172,25 @@ const DOT: Record<string, string> = {
 };
 
 /** The status in a list: a small dot and the word, quieter than a filled lozenge. */
-export function SessionStatusDot({ status }: { status: string }) {
+export function SessionStatusDot({
+  status,
+  compact,
+}: {
+  status: string;
+  /** Classes for the word, to keep it for screen readers only where the list is narrow. */
+  compact?: string;
+}) {
   const [, label] = SESSION[status] ?? ["neutral", status];
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+    <span
+      className="inline-flex items-center gap-2 whitespace-nowrap"
+      title={label}
+    >
       <span
         aria-hidden="true"
         className={cn("size-2 shrink-0 rounded-full", DOT[status])}
       />
-      {label}
+      <span className={compact}>{label}</span>
     </span>
   );
 }

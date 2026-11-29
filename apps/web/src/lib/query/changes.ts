@@ -1,6 +1,9 @@
 import {
+  bulkUpdateSessions,
   changeRole,
   createInvite,
+  createView,
+  deleteView,
   createKey,
   createProject,
   deleteSession,
@@ -12,6 +15,8 @@ import {
   revokeInvite,
   revokeKey,
   updateProject,
+  updateSession,
+  updateView,
   type ProjectPatch,
 } from "@/app/actions";
 import {
@@ -41,7 +46,13 @@ import type {
   Project,
   ProjectKey,
   Role,
+  SavedView,
+  Session,
+  SessionDetail,
+  TriagePatch,
 } from "@/lib/platform";
+import type { SessionFilter, SessionPage } from "@/lib/sessions-filter";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { getQueryClient } from "./client";
 import { change, patch } from "./mutate";
 import { Q } from "./queries";
@@ -56,6 +67,35 @@ const integration = (o: string, p: string) => [
   Q.integrations(o, p).key,
   Q.deliveries(o, p).key,
 ];
+
+/**
+ * A triage change shown at once wherever the sessions are cached: their page and every list page. The refetch that
+ * follows puts the list right (a session that no longer matches its filter leaves it then).
+ */
+function triaged(
+  client: QueryClient,
+  o: string,
+  ids: readonly string[],
+  fields: TriagePatch,
+): () => void {
+  const hit = new Set(ids);
+  const edit = <S extends Session>(s: S): S =>
+    hit.has(s.id) ? { ...s, ...fields } : s;
+  const undo = ids.map((id) =>
+    patch<SessionDetail>(client, Q.session(o, id).key, edit),
+  );
+  for (const [key] of client.getQueriesData<InfiniteData<SessionPage>>({
+    queryKey: ["org", o, "sessions", "list"],
+  })) {
+    undo.push(
+      patch<InfiniteData<SessionPage>>(client, key, (d) => ({
+        ...d,
+        pages: d.pages.map((p) => ({ ...p, sessions: p.sessions.map(edit) })),
+      })),
+    );
+  }
+  return () => undo.forEach((fn) => fn());
+}
 
 export const changes = {
   renameOrg: (o: string, name: string) =>
@@ -220,6 +260,61 @@ export const changes = {
       name: "deleteSession",
       work: () => deleteSession(o, s),
       invalidate: [["org", o, "sessions"], audit(o)],
+    }),
+
+  // ---- triage ----
+  updateSession: (o: string, s: string, fields: TriagePatch) =>
+    change({
+      name: "updateSession",
+      work: () => updateSession(o, s, fields),
+      optimistic: (client) => triaged(client, o, [s], fields),
+      invalidate: [Q.session(o, s).key, ["org", o, "sessions"], audit(o)],
+    }),
+  bulkUpdateSessions: (o: string, ids: string[], fields: TriagePatch) =>
+    change({
+      name: "bulkUpdateSessions",
+      work: () => bulkUpdateSessions(o, ids, fields),
+      optimistic: (client) => triaged(client, o, ids, fields),
+      invalidate: [["org", o, "sessions"], ["org", o, "session"], audit(o)],
+    }),
+
+  // ---- saved views ----
+  createView: (
+    o: string,
+    name: string,
+    filter: SessionFilter,
+    shared: boolean,
+  ) =>
+    change({
+      name: "createView",
+      work: () => createView(o, name, filter, shared),
+      invalidate: [Q.views(o).key, audit(o)],
+    }),
+  updateView: (
+    o: string,
+    viewId: string,
+    fields: { name?: string; shared?: boolean },
+  ) =>
+    change({
+      name: "updateView",
+      work: () => updateView(o, viewId, fields),
+      optimistic: (client) =>
+        patch<{ views: SavedView[] }>(client, Q.views(o).key, (d) => ({
+          views: d.views.map((v) =>
+            v.id === viewId ? { ...v, ...fields } : v,
+          ),
+        })),
+      invalidate: [Q.views(o).key, audit(o)],
+    }),
+  deleteView: (o: string, viewId: string) =>
+    change({
+      name: "deleteView",
+      work: () => deleteView(o, viewId),
+      optimistic: (client) =>
+        patch<{ views: SavedView[] }>(client, Q.views(o).key, (d) => ({
+          views: d.views.filter((v) => v.id !== viewId),
+        })),
+      invalidate: [Q.views(o).key, audit(o)],
     }),
 
   // ---- connections: once per organisation ----

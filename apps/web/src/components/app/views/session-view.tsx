@@ -16,6 +16,7 @@ import { LinkButton } from "@/components/app/link-button";
 import { LocalTime } from "@/components/app/local-time";
 import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionChips, SummaryCard } from "@/components/app/session-summary";
+import { TriageBar } from "@/components/app/triage-bar";
 import { SessionDeliveries } from "@/components/integrations/session-deliveries";
 import {
   TicketLinks,
@@ -103,7 +104,9 @@ export function SessionView({
           </p>
         ) : session.ticketStatus === "skipped" ? (
           <p className="text-muted-foreground">
-            No issue tracker is connected to this project.
+            {session.ticketSkipReason === "empty"
+              ? "Nothing was reported (no speech and no page errors, clicks or navigation), so no ticket was made."
+              : "No issue tracker is connected to this project."}
           </p>
         ) : (
           <p className="text-muted-foreground">
@@ -120,7 +123,11 @@ export function SessionView({
             <RetryTicket
               orgId={org.id}
               sessionId={session.id}
-              label="Send to connected trackers"
+              label={
+                session.ticketSkipReason === "empty"
+                  ? "Send anyway"
+                  : "Send to connected trackers"
+              }
             />
             <LinkButton
               variant="outline"
@@ -234,6 +241,9 @@ export function SessionView({
         {admin && <DeleteSession orgId={org.id} sessionId={session.id} />}
       </PageHeader>
       <SessionChips session={session} />
+      <Suspense fallback={<div className="h-8" />}>
+        <TriageBar orgId={org.id} session={session} />
+      </Suspense>
       {session.ticketStatus === "failed" && !session.ticketUrl && (
         <div
           role="alert"

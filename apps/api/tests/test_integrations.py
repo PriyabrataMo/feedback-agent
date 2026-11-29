@@ -143,6 +143,100 @@ async def test_ending_a_session_queues_one_delivery_per_destination_in_the_same_
     assert len(await _deliveries(world, session_id=session_id)) == 2
 
 
+async def _end_with(
+    services: Services, world: World, transcript: list[dict], context: dict | None
+) -> str:
+    store = MongoSessions(services.mongo, _scope(world), services.clock.now(), 600)
+    session_id = new_id("ses")
+    await store.create(
+        id=session_id,
+        url="https://shop.example/",
+        user_agent="",
+        end_user=None,
+        realtime_provider="mock",
+    )
+    assert await store.end(session_id, transcript=transcript, context=context, usage=None)
+    return session_id
+
+
+AGENT_ONLY = [{"role": "agent", "text": "Hi, what went wrong?", "at": 0}]
+QUIET_CONTEXT = {
+    "consoleLogs": [{"level": "log", "message": "hello"}],
+    "networkRequests": [{"url": "https://shop.example/api", "status": 200}],
+    "consoleErrors": [],
+    "failedRequests": [],
+    "clicks": [],
+    "navigations": [],
+}
+
+
+async def test_a_session_that_reported_nothing_ends_without_a_delivery_and_says_why(
+    services: Services, world: World
+) -> None:
+    await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    await _destination(services, world, "linear", team_id="team-1", label_ids=[])
+    await _destination(services, world, "github", repo="acme/shop", labels=[])
+
+    for transcript, context in (
+        ([], None),
+        ([], QUIET_CONTEXT),
+        (AGENT_ONLY, QUIET_CONTEXT),  # the agent talking alone is not a report
+        ([{"role": "user", "text": "  \n", "at": 1}], None),
+    ):
+        session_id = await _end_with(services, world, transcript, context)
+        assert await _deliveries(world, session_id=session_id) == []
+        row = await world.raw["sessions"].find_one({"_id": session_id})
+        assert row["status"] == "ended" and row["ended_at"] is not None
+        assert row["ticket_status"] == "skipped" and row["ticket_skip_reason"] == "empty"
+
+
+async def test_anything_the_reporter_or_the_page_gave_still_queues_deliveries(
+    services: Services, world: World
+) -> None:
+    await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    await _destination(services, world, "linear", team_id="team-1", label_ids=[])
+    spoke = [{"role": "user", "text": "Pay does nothing", "at": 1}]
+    cases = [
+        (spoke, None),
+        ([], {**QUIET_CONTEXT, "consoleErrors": [{"level": "error", "message": "boom"}]}),
+        (
+            [],
+            {
+                **QUIET_CONTEXT,
+                "failedRequests": [{"url": "https://shop.example/pay", "status": 500}],
+            },
+        ),
+        (AGENT_ONLY, {**QUIET_CONTEXT, "clicks": [{"selector": "button.pay"}]}),
+        ([], {**QUIET_CONTEXT, "navigations": [{"to": "/cart"}]}),
+    ]
+    for transcript, context in cases:
+        session_id = await _end_with(services, world, transcript, context)
+        assert len(await _deliveries(world, session_id=session_id)) == 2
+        row = await world.raw["sessions"].find_one({"_id": session_id})
+        assert row["ticket_status"] == "pending" and "ticket_skip_reason" not in row
+
+
+async def test_an_admin_can_still_send_an_empty_session_by_hand(
+    services: Services, world: World
+) -> None:
+    await _destination(services, world, "linear", team_id="team-1", label_ids=[])
+    session_id = await _end_with(services, world, [], None)
+    assert await _deliveries(world, session_id=session_id) == []
+    _, access = await org_access_for(services, world)
+    session = await MongoSessions(services.mongo, _scope(world), services.clock.now(), 600).get(
+        session_id
+    )
+    assert session is not None and session.ticket_skip_reason == "empty"
+
+    assert await manage.retry_session(services, access, session) == 1
+    row = await world.raw["sessions"].find_one({"_id": session_id})
+    assert row["ticket_status"] == "pending" and row["ticket_skip_reason"] is None
+
+
 async def test_a_failed_outbox_write_rolls_the_session_back(
     services: Services, world: World
 ) -> None:
@@ -158,8 +252,9 @@ async def test_a_failed_outbox_write_rolls_the_session_back(
     clash = new_delivery(hook, session_id, "session.completed", services.clock.now())
     await services.mongo.project(scope).coll("deliveries").insert_one(clash)
 
+    spoke = [{"role": "user", "text": "Pay does nothing", "at": 1}]
     with pytest.raises(DuplicateKey):
-        await store.end(session_id, transcript=[], context=None, usage=None)
+        await store.end(session_id, transcript=spoke, context=None, usage=None)
     session = await world.raw["sessions"].find_one({"_id": session_id})
     assert session["status"] == "active" and session.get("ended_at") is None
 

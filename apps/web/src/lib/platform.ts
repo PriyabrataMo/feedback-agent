@@ -1,5 +1,7 @@
 /** Shapes of the dashboard API (apps/api, /api/v1) and the words shown for its error codes. */
 import type { Session, SessionDetail } from "./api";
+import type { SessionFilter } from "./sessions-filter";
+import type { Priority, Triage } from "./triage";
 
 export type { Session, SessionDetail };
 
@@ -27,6 +29,19 @@ export type OrgSummary = {
 export type Me = { user: User; orgs: OrgSummary[] };
 
 export type Org = OrgSummary & { createdAt: string };
+
+/** A terminal's request to sign in through the browser, as the approval page (`/device`) shows it. */
+export type DeviceRequest = {
+  /** `ABCD-EFGH`: what the terminal shows, so a person can check it is theirs. */
+  userCode: string;
+  clientName: string | null;
+  scopes: { name: string; description: string }[];
+  expiresInDays: number;
+  expiresAt: string;
+  status: "pending" | "approved" | "denied";
+  /** Only the organisations where this person is an owner or admin: the ones they may approve for. */
+  orgs: { id: string; name: string; role: Role }[];
+};
 
 export type Member = {
   userId: string;
@@ -99,6 +114,34 @@ export type AuditEvent = {
   at: string;
 };
 
+/** A named filter of the sessions list, one person's or shared with the organisation (app/tenancy/views.py). */
+export type SavedView = {
+  id: string;
+  name: string;
+  shared: boolean;
+  filter: SessionFilter;
+  ownerId: string;
+  ownerName: string | null;
+  mine: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** What a triage change sends: only what changes, `null` clears the assignee or the priority. */
+export type TriagePatch = {
+  triage?: Triage;
+  assigneeId?: string | null;
+  priority?: Priority | null;
+};
+
+export type TriageCounts = { new: number; mine: number; capped: boolean };
+
+export type BulkUpdated = {
+  updated: number;
+  unchanged: number;
+  missing: string[];
+};
+
 const MESSAGES: Record<string, string> = {
   unauthenticated: "Your session has ended. Sign in again.",
   forbidden: "Your role in this organisation does not allow that.",
@@ -140,8 +183,24 @@ const MESSAGES: Record<string, string> = {
   oauth_denied: "Sign-in was cancelled.",
   oauth_exchange: "Google did not complete the sign-in. Try again.",
   api_unreachable: "The Showbug API could not be reached. Try again shortly.",
+  invalid_triage: "Choose a valid triage state.",
+  invalid_assignee: "Choose a member of this organisation.",
+  invalid_priority: "Choose a valid priority.",
+  invalid_ids: "Choose between 1 and 100 sessions.",
+  invalid_view: "That filter cannot be saved. Change it and try again.",
+  invalid_view_name: "Give the view a name of up to 60 characters.",
+  view_limit:
+    "You have reached the number of saved views. Delete one to make room.",
+  view_owner_only: "Only the person who made this view can change it.",
   storage_unavailable:
     "The recordings could not be reached, so nothing was deleted. Try again shortly.",
+  // Approving a terminal's sign-in (/device)
+  expired_token:
+    "This sign-in code has expired. Run the login again in your terminal.",
+  already_decided: "This sign-in request was already approved or denied.",
+  invalid_org: "Choose an organisation you own or administer.",
+  token_limit:
+    "This organisation has reached its limit of active API tokens. Revoke one in Settings → API tokens, then approve again.",
 };
 
 export const messageFor = (code: string) =>

@@ -4,13 +4,16 @@ ending one and queueing its deliveries is one transaction: the transactional out
 project (no org) keeps the sqlite store (`LocalSessions`).
 """
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from ..db import DuplicateKey, Mongo
 from ..integrations.queue import TRACKERS, new_delivery, wants
-from ..sessions import Session, SessionStore
+from ..sessions import Session, SessionStore, is_empty_report
 from .scope import OrgScope, ProjectScope
+
+log = logging.getLogger("showbug.sessions")
 
 MAX_DESTINATIONS = 20
 COUNTERS = ("event_segments", "media_urls", "realtime_calls", "media_bytes", "event_bytes")
@@ -41,9 +44,13 @@ def session_of(row: dict[str, Any]) -> Session:
         ticket_url=row.get("ticket_url"),
         ticket_external_id=row.get("ticket_external_id"),
         ticket_error=row.get("ticket_error"),
+        ticket_skip_reason=row.get("ticket_skip_reason"),
         summary=row.get("summary"),
         repro_steps=row.get("repro_steps"),
         ticket_draft=row.get("ticket_draft"),
+        triage=row.get("triage") or "new",
+        assignee_id=row.get("assignee_id"),
+        priority=row.get("priority"),
     )
 
 
@@ -172,15 +179,20 @@ class MongoSessions:
     async def end(
         self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
     ) -> bool:
-        """Mark the session ended and queue one delivery per active destination, atomically."""
+        """
+        Mark the session ended and queue one delivery per active destination, atomically. A session that
+        reported nothing (`is_empty_report`) is ended and kept, but queues nothing: its `ticket_status` is
+        `skipped` with `ticket_skip_reason` "empty", so no tracker or webhook is sent a blank report.
+        """
         now = self._now
+        empty = is_empty_report(transcript, context)
 
         async def body(tx: Any) -> bool:
             views = tx.project(self._scope)
             destinations = await views.coll("destinations").find(
                 {"status": {"$in": ["active", "paused"]}}, limit=MAX_DESTINATIONS
             )
-            targets = [d for d in destinations if wants(d, "session.completed")]
+            targets = [] if empty else [d for d in destinations if wants(d, "session.completed")]
             trackers = any(d["kind"] in TRACKERS for d in targets)
             res = await views.coll("sessions").update_one(
                 {"_id": id, "status": "active"},
@@ -192,11 +204,14 @@ class MongoSessions:
                         "context": context,
                         "usage": usage,
                         "ticket_status": "pending" if trackers else "skipped",
+                        **({"ticket_skip_reason": "empty"} if empty else {}),
                     }
                 },
             )
             if res.matched == 0:
                 return False
+            if empty:
+                log.info("session %s ended with nothing reported: no delivery queued", id)
             for destination in targets:
                 await views.coll("deliveries").insert_one(
                     new_delivery(destination, id, "session.completed", now)

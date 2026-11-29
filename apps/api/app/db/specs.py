@@ -110,6 +110,8 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             secret_fields=("token_hash",),
         ),
         _spec("idempotency_keys", Kind.ORG, immutable=("fingerprint", "created_at")),
+        # Named filters over the sessions list, one person's or the whole organisation's (app/tenancy/views.py).
+        _spec("saved_views", Kind.ORG, immutable=("owner_id", "created_at")),
         _spec("project_keys", Kind.PROJECT, immutable=("public_key", "created_at")),
         _spec(
             "sessions",
@@ -168,6 +170,23 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             Kind.IDENTITY,
             immutable=("user_id", "created_at", "expires_at"),
             lookup_keys=("_id", "user_id"),
+        ),
+        # A terminal's request to sign in through a browser (app/tenancy/device_login.py). It exists before anyone
+        # is known, so it belongs to no tenant: found by the hash of the device code (`_id`, the terminal's poll) or
+        # of the short code a person types, never scanned. The new API token waits in it, sealed, until collected.
+        _spec(
+            "device_codes",
+            Kind.IDENTITY,
+            immutable=(
+                "user_code_hash",
+                "scopes",
+                "client_name",
+                "expires_in_days",
+                "created_at",
+                "expires_at",
+            ),
+            lookup_keys=("_id", "user_code_hash"),
+            secret_fields=("token_enc", "user_code_hash"),
         ),
         _spec("schema_migrations", Kind.INTERNAL),
     )

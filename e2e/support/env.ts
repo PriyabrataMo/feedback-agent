@@ -11,6 +11,19 @@ export const MONGO_PORT = port("E2E_MONGO_PORT", 27115);
 export const LINEAR_PORT = port("E2E_LINEAR_PORT", 8116);
 export const GITHUB_PORT = port("E2E_GITHUB_PORT", 8117);
 
+/** The OAuth client the API is given for Linear, to be checked against what the fake Linear was sent. Made up, and only the fake sees it. */
+export const LINEAR_CLIENT_ID = "e2e-linear-client";
+export const LINEAR_CLIENT_SECRET = "e2e-linear-client-secret";
+
+/** The GitHub App the API is given (made up: the fake GitHub accepts any App whose token is signed by a key it was given). */
+export const GITHUB_APP = {
+  id: "424242",
+  slug: "showbug-e2e",
+  clientId: "e2e-github-app-client",
+  clientSecret: "e2e-github-app-client-secret",
+  webhookSecret: "e2e-github-app-webhook-secret",
+};
+
 /** Without BASE_URL the suite starts its own stack (playwright.config.ts). With it, it runs against one that is up. */
 export const OWN_STACK = !process.env.BASE_URL;
 if (!OWN_STACK && !process.env.API_URL)

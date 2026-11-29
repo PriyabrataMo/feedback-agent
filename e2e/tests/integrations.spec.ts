@@ -1,4 +1,4 @@
-import { call, createProject, record } from "../support/api";
+import { call, createProject, record, SAID } from "../support/api";
 import { act } from "../support/act";
 import { expect, test } from "../support/fixtures";
 import { signatureValid } from "../support/webhook";
@@ -74,6 +74,7 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
     const sessionId = await record(project, {
       url: `${ORIGIN}/pay`,
       userId: "dana",
+      transcript: SAID,
     });
     await expect
       .poll(
@@ -119,7 +120,11 @@ test("add a webhook, test it, see deliveries in the log, retry a failed one @loc
 
   await test.step("a delivery that keeps failing ends as Failed, and Retry sends it again", async () => {
     hook.answer(400);
-    await record(project, { url: `${ORIGIN}/refund`, userId: "eve" });
+    await record(project, {
+      url: `${ORIGIN}/refund`,
+      userId: "eve",
+      transcript: SAID,
+    });
     await expect
       .poll(
         async () =>

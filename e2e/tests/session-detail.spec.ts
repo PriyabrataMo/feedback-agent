@@ -292,6 +292,9 @@ test.describe("session detail", () => {
       page.getByText("No network requests were captured."),
     ).toBeVisible();
     await expect(page.locator("video")).toHaveCount(0);
+    // Nothing was said and the page showed nothing, so no ticket was made, and the Ticket section says why.
+    await page.getByRole("tab", { name: /^Details/ }).click();
+    await expect(page.getByText(/Nothing was reported/)).toBeVisible();
   });
 
   test("a session still recording says so @local", async ({ owner }) => {

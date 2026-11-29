@@ -320,16 +320,18 @@ def make_platform_app(services: Services) -> FastAPI:
     provider that always answers 500, so a test that does not mean to reach one finds out.
     """
     from app.openapi import install_openapi
-    from app.routes import dashboard, integrations, mcp, org_sessions, tokens
+    from app.routes import dashboard, device, integrations, mcp, org_sessions, tokens, views
 
     app = make_app(
         services,
         dashboard.router,
+        device.router,
         tokens.router,
         org_sessions.router,
         integrations.router,
         integrations.connections,
         integrations.public,
+        views.router,
         mcp.router,
     )
     app.state.settings = services.settings

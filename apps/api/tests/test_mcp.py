@@ -254,6 +254,7 @@ async def test_destructive_tools_say_so_and_carry_the_hint(client: httpx.AsyncCl
         "remove_integration",
         "disconnect_connection",
         "rotate_webhook_secret",
+        "delete_saved_view",
     }
     for tool in tools:
         said = tool["description"].startswith("DESTRUCTIVE")
@@ -423,6 +424,21 @@ async def test_an_agent_is_offered_only_the_tools_its_token_can_use(
         "list_allowed_origins",
         "list_sessions",
         "get_session",
+        "get_session_triage_counts",
+        "list_saved_views",
+    }
+    triager, _ = await make_token(client, world, "sessions:write")
+    assert await offered(triager) == {
+        "get_me",
+        "list_sessions",
+        "get_session",
+        "get_session_triage_counts",
+        "update_session",
+        "bulk_update_sessions",
+        "list_saved_views",
+        "create_saved_view",
+        "update_saved_view",
+        "delete_saved_view",
     }
     writer, _ = await make_token(client, world, "projects:write")  # write implies read
     assert await offered(writer) == {

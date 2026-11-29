@@ -2,6 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import { PlatformError, call, readToken } from "@/lib/server/session";
 
 /**
+ * A redirect by relative Location, so the browser keeps the host it used. Built from the request's URL, the
+ * origin is whatever the server believes it is (localhost behind `next start -H`, an internal name behind a
+ * proxy), which can be a different host from the one the session cookie belongs to.
+ */
+const redirectTo = (location: string) =>
+  new NextResponse(null, { status: 307, headers: { Location: location } });
+
+/**
  * Linear (OAuth) and GitHub (App installation) send the browser back here. The API checks the state was
  * issued to this same signed-in user, exchanges the code server side, and stores the sealed tokens.
  */
@@ -13,15 +21,12 @@ export async function GET(
   const url = request.nextUrl;
   const token = await readToken();
   if (!token) {
-    const login = new URL("/login", url);
-    login.searchParams.set("next", `${url.pathname}${url.search}`);
-    return NextResponse.redirect(login);
+    const next = encodeURIComponent(`${url.pathname}${url.search}`);
+    return redirectTo(`/login?next=${next}`);
   }
   const q = url.searchParams;
   const back = (path: string, notice: string) =>
-    NextResponse.redirect(
-      new URL(`${path}${path.includes("?") ? "&" : "?"}notice=${notice}`, url),
-    );
+    redirectTo(`${path}${path.includes("?") ? "&" : "?"}notice=${notice}`);
   if (q.get("error")) return back("/dashboard", "provider_refused");
   try {
     const done = await call<{

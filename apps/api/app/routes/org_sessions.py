@@ -15,7 +15,16 @@ from fastapi.responses import StreamingResponse
 
 from .. import api_docs as docs
 from .. import pagination
-from ..api_models import SessionDetail, Sessions, TicketRetry
+from ..api_models import (
+    BulkUpdated,
+    BulkUpdateSessionsBody,
+    SessionDetail,
+    Sessions,
+    SessionTriage,
+    TicketRetry,
+    TriageCounts,
+    UpdateSessionBody,
+)
 from ..db import Contains, Unavailable
 from ..http import parse_json
 from ..integrations import summary
@@ -23,12 +32,22 @@ from ..integrations.manage import retry_session, tickets_of, tickets_on_the_way
 from ..sessions import DRAFT_FIELDS, Session
 from ..state import ServicesDep
 from ..storage import StorageProvider, storage_for
-from ..tenancy import deletion
+from ..tenancy import deletion, triage
 from ..tenancy import projects as projects_logic
 from ..tenancy.errors import Invalid, NotFound
+from ..tenancy.ids import is_id
 from ..tenancy.recordings import session_of
 from ..tenancy.scope import ProjectScope
-from .deps import ActorDep, IntegrationsWrite, SessionsDelete, SessionsPage, SessionsRead, no_store
+from .deps import (
+    ActorDep,
+    Body,
+    IntegrationsWrite,
+    SessionsDelete,
+    SessionsPage,
+    SessionsRead,
+    SessionsWrite,
+    no_store,
+)
 
 router = APIRouter(prefix="/api/v1/orgs/{org_id}/sessions", dependencies=[Depends(no_store)])
 
@@ -188,8 +207,12 @@ LIST_FIELDS = {
         "ticket_url",
         "ticket_external_id",
         "ticket_error",
+        "ticket_skip_reason",
         "summary",
         "repro_steps",
+        "triage",
+        "assignee_id",
+        "priority",
         *(f"ticket_draft.{field}" for field in DRAFT_FIELDS),
     )
 }
@@ -215,7 +238,8 @@ async def _within(seconds: float, read: Awaitable[int]) -> int | None:
         tag=docs.SESSIONS,
         ok=Sessions,
         description="Newest first (`order=asc` for oldest first), across the organisation's projects or "
-        "one project, narrowed by status, start time and a text search. Page with `limit` and `cursor`. "
+        "one project, narrowed by status, triage state, assignee, priority, start time and a text search. "
+        "Page with `limit` and `cursor`. "
         "The first page also says how many sessions match, counted up to 1,000. Each session carries its "
         "transcript, summary, reproduction steps and ticket status.",
     ),
@@ -223,12 +247,33 @@ async def _within(seconds: float, read: Awaitable[int]) -> int | None:
 async def list_sessions(
     services: ServicesDep,
     access: SessionsRead,
+    actor: ActorDep,
     project_ids: ProjectIds,
     page: SessionsPage,
     project: Annotated[str | None, Query(description="Only this project's sessions.")] = None,
     status: Annotated[
         Literal["active", "ended", "abandoned"] | None,
         Query(description="Only sessions in this state."),
+    ] = None,
+    triage_state: Annotated[
+        Literal["new", "triaged", "in_progress", "resolved", "ignored", "open"] | None,
+        Query(
+            alias="triage",
+            description="Only sessions in this triage state. `open` is every state that still needs "
+            "someone: new, triaged and in_progress.",
+        ),
+    ] = None,
+    assignee: Annotated[
+        str | None,
+        Query(
+            max_length=64,
+            description="Only sessions this member has: a user id, `me` for the caller, or `none` for "
+            "sessions nobody has.",
+        ),
+    ] = None,
+    priority: Annotated[
+        Literal["urgent", "high", "medium", "low", "none"] | None,
+        Query(description="Only sessions with this priority, or `none` for those without one."),
     ] = None,
     q: Annotated[
         str | None,
@@ -262,6 +307,17 @@ async def list_sessions(
     if status is not None:
         # A cancelled session reads as abandoned (tenancy/recordings.py).
         filter_["status"] = {"$in": ["abandoned", "cancelled"]} if status == "abandoned" else status
+    if triage_state is not None:
+        filter_["triage"] = triage.triage_filter(triage_state)
+    if assignee is not None:
+        if assignee not in ("me", "none") and not is_id(assignee):
+            raise Invalid("invalid_assignee")
+        # A session nobody has carries no `assignee_id` or a null one: both are what `None` matches.
+        filter_["assignee_id"] = (
+            actor.user_id if assignee == "me" else None if assignee == "none" else assignee
+        )
+    if priority is not None:
+        filter_["priority"] = None if priority == "none" else priority
     if started_from is not None or started_to is not None:
         filter_["started_at"] = {
             **({"$gte": _utc(started_from)} if started_from is not None else {}),
@@ -298,6 +354,42 @@ async def list_sessions(
 
 
 @router.get(
+    "/counts",
+    **docs.op(
+        "getSessionTriageCounts",
+        "Count the sessions that need triage",
+        tag=docs.SESSIONS,
+        ok=TriageCounts,
+        description="How many sessions are still `new`, and how many open ones (new, triaged or in_progress) "
+        "are assigned to the caller, each counted up to 1,000.",
+    ),
+)
+async def triage_counts(
+    services: ServicesDep, access: SessionsRead, actor: ActorDep, project_ids: ProjectIds
+) -> dict[str, Any]:
+    return await triage.counts(services, access, actor, project_ids)
+
+
+@router.post(
+    "/bulk",
+    **docs.op(
+        "bulkUpdateSessions",
+        "Triage several sessions at once",
+        tag=docs.SESSIONS,
+        ok=BulkUpdated,
+        body=BulkUpdateSessionsBody,
+        description="Gives up to 100 sessions the same triage state, assignee or priority. Send only what "
+        "changes; `null` clears the assignee or the priority. Ids that are not this organisation's are "
+        "listed in `missing` and nothing is done for them. Each change is in the audit log.",
+    ),
+)
+async def bulk_update_sessions(
+    body: Body, services: ServicesDep, access: SessionsWrite, actor: ActorDep
+) -> dict[str, Any]:
+    return await triage.update_many(services, actor, access, body)
+
+
+@router.get(
     "/{session_id}",
     **docs.op(
         "getSession",
@@ -320,6 +412,25 @@ async def session_detail(
             request.app.state, ProjectScope(access.scope.org_id, session.project_id), session.id
         )
     return detail
+
+
+@router.patch(
+    "/{session_id}",
+    **docs.op(
+        "updateSession",
+        "Triage a session",
+        tag=docs.SESSIONS,
+        ok=SessionTriage,
+        body=UpdateSessionBody,
+        description="Sets where the session stands (`triage`), who has it (`assigneeId`, a member's user id) "
+        "and how urgent it is (`priority`). Send only what changes; `null` clears the assignee or the "
+        "priority. Each field that really changes is in the audit log.",
+    ),
+)
+async def update_session(
+    session_id: str, body: Body, services: ServicesDep, access: SessionsWrite, actor: ActorDep
+) -> dict[str, Any]:
+    return await triage.update(services, actor, access, session_id, body)
 
 
 @router.get(

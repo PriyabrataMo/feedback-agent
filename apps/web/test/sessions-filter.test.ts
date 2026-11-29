@@ -134,6 +134,9 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
     sessionsQuery({
       project: "prj_1",
       status: "ended",
+      triage: "open",
+      assignee: "usr_1",
+      priority: "none",
       q: "cart / (checkout) 100%",
       order: "asc",
       range: "30",
@@ -145,6 +148,9 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
   }
   const refused: [string, string][] = [
     ["status", "cancelled"],
+    ["triage", "done"],
+    ["assignee", "../me"],
+    ["priority", "p0"],
     ["project", "../orgs"],
     ["q", "a\u0000b"],
     ["q", ""],
@@ -160,14 +166,17 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
   }
   // Nothing else is forwarded, and the list is still the one read that takes them.
   expect(Object.keys(READABLE_PARAMS).sort()).toEqual([
+    "assignee",
     "cursor",
     "from",
     "limit",
     "order",
+    "priority",
     "project",
     "q",
     "status",
     "to",
+    "triage",
   ]);
   expect(READABLE.some((shape) => shape.test("/orgs/org_1/sessions"))).toBe(
     true,

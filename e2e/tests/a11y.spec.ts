@@ -284,7 +284,9 @@ test("the search box has the border of the other fields", async ({ owner }) => {
   ).toBe(await border(select));
 });
 
-test("the / shortcut can be turned off and on again", async ({ owner }) => {
+test("the single-key shortcuts (/ among them) can be turned off and on again", async ({
+  owner,
+}) => {
   const { page } = owner;
   await page.goto(`${owner.dash}/sessions`);
   const search = page.getByRole("searchbox", { name: "Search sessions" });
@@ -293,15 +295,21 @@ test("the / shortcut can be turned off and on again", async ({ owner }) => {
   await expect(search).toHaveAttribute("aria-keyshortcuts", "/");
 
   await act.click(menu);
-  await page.getByRole("menuitem", { name: "Turn off the / shortcut" }).click();
+  await page
+    .getByRole("menuitem", { name: "Turn off single-key shortcuts" })
+    .click();
   await away();
   await page.keyboard.press("/");
   await expect(search).not.toBeFocused();
   await expect(search).not.toHaveAttribute("aria-keyshortcuts", /./);
+  await page.keyboard.press("?"); // the help sheet is a single-key shortcut too
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await page.reload(); // the choice is kept
   await act.click(menu);
-  await page.getByRole("menuitem", { name: "Turn on the / shortcut" }).click();
+  await page
+    .getByRole("menuitem", { name: "Turn on single-key shortcuts" })
+    .click();
   await away();
   await page.keyboard.press("/");
   await expect(search).toBeFocused();

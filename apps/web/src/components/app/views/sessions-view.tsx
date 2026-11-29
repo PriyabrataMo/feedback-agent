@@ -12,8 +12,8 @@ import {
 } from "@/components/app/sessions";
 import { useHydrated } from "@/components/app/until-hydrated";
 import { Button } from "@/components/ui/button";
-import type { Project } from "@/lib/platform";
-import { useApiPages, useProjects } from "@/lib/query/hooks";
+import { atLeast, type Member, type Project } from "@/lib/platform";
+import { useApi, useApiPages, useOrg, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
 import {
   forProjects,
@@ -62,11 +62,17 @@ function Results({
   orgId,
   filter,
   projects,
+  members,
+  meId,
+  canTriage,
   nav,
 }: {
   orgId: string;
   filter: SessionFilter;
   projects: Project[];
+  members: Member[];
+  meId: string;
+  canTriage: boolean;
   nav: ReturnType<typeof useSessionParams>;
 }) {
   const {
@@ -104,9 +110,14 @@ function Results({
   return (
     <>
       <SessionsTable
+        // Another filter is another list: the ticks and the cursor start over.
+        key={JSON.stringify(filter)}
         orgId={orgId}
         sessions={sessions}
         projectNames={Object.fromEntries(projects.map((p) => [p.id, p.name]))}
+        members={members}
+        meId={meId}
+        canTriage={canTriage}
         order={filter.order ? "asc" : "desc"}
         onOrder={(order) => nav.set("order", order === "asc" ? "asc" : "")}
       />
@@ -131,7 +142,10 @@ function Results({
 }
 
 function Filtered({ orgId }: { orgId: string }) {
+  const { me, org } = useOrg(orgId);
   const projects = useProjects(orgId);
+  const { members } = useApi(Q.members(orgId));
+  const canTriage = atLeast(org.role, "member");
   const params = useSearchParams();
   const nav = useSessionParams();
   const filter = forProjects(
@@ -141,13 +155,24 @@ function Filtered({ orgId }: { orgId: string }) {
   return (
     <>
       <SessionFilters
+        orgId={orgId}
         projects={projects.map(({ id, name }) => ({ id, name }))}
+        members={members}
+        meId={me.user.id}
         nav={nav}
       />
       {/* A change to the filters loads here, without blanking the page. */}
       <Suspense fallback={<ListSkeleton />}>
         <Count orgId={orgId} filter={filter} />
-        <Results orgId={orgId} filter={filter} projects={projects} nav={nav} />
+        <Results
+          orgId={orgId}
+          filter={filter}
+          projects={projects}
+          members={members}
+          meId={me.user.id}
+          canTriage={canTriage}
+          nav={nav}
+        />
       </Suspense>
     </>
   );
