@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Annotated, Protocol, cast
+from typing import Annotated, Final, Protocol, cast
 
 import httpx
 from fastapi import Depends, FastAPI, Request
@@ -38,6 +38,13 @@ log = logging.getLogger(__name__)
 
 # The landing page's waitlist lives here. Tenant data is never created next to a public form's.
 WAITLIST_DATABASE = "showbug"
+
+
+# The browser sign-in for machines (app/routes/device.py): codes one address may start a minute, and the polls and
+# lookups one address (a terminal) or one signed-in person (the approval page) may make. A terminal polls every
+# 5 seconds, so the second is generous: it only stops a flood.
+DEVICE_START_PER_MINUTE: Final = 10
+DEVICE_POLL_PER_MINUTE: Final = 120
 
 
 class ConfigError(RuntimeError):
@@ -102,6 +109,13 @@ class Services:
     email: EmailSender = field(default_factory=LogSender)
     # One bucket per API token (app/ratelimit.py). `open_services` sizes it from the settings.
     token_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(120))
+    # Starting a device-code sign-in (per address) and polling or looking one up (per address or person).
+    device_start_limiter: RateLimiter = field(
+        default_factory=lambda: RateLimiter(DEVICE_START_PER_MINUTE)
+    )
+    device_poll_limiter: RateLimiter = field(
+        default_factory=lambda: RateLimiter(DEVICE_POLL_PER_MINUTE)
+    )
 
 
 type WorkerFactory = Callable[[Services], Worker]

@@ -38,6 +38,7 @@ MESSAGES: Final[dict[str, str]] = {
     "org_limit": "This account has reached the number of organisations it can belong to.",
     "project_limit": "This organisation has reached its project limit.",
     "key_limit": "This project has reached its limit of active keys. Revoke one first.",
+    "no_active_key": "This project has no active SDK key. Create one first (createProjectKey).",
     "invite_limit": "Too many invites are pending. Revoke one first.",
     "member_limit": "This organisation has reached its member limit.",
     "token_limit": "This organisation has reached its limit of active API tokens. Revoke one first.",
@@ -74,6 +75,15 @@ MESSAGES: Final[dict[str, str]] = {
     "invalid_token": "Provide the access token.",
     "invalid_repo": "A repository must look like owner/name.",
     "invalid_installation": "The GitHub installation id is not valid.",
+    # signing a machine in through a browser (the CLI's device-code login; RFC 8628 names where there is one)
+    "authorization_pending": "The person has not approved this sign-in yet. Keep polling at the interval.",
+    "slow_down": "You are polling too fast. Wait at least the time in Retry-After between polls.",
+    "access_denied": "The person refused this sign-in.",
+    "expired_token": "This sign-in code has expired. Start a new sign-in.",
+    "invalid_device_code": "That device code is not valid, or it was already used. Start a new sign-in.",
+    "already_decided": "This sign-in request was already approved or denied.",
+    "invalid_org": "Choose an organisation you own or administer.",
+    "invalid_client_name": "The client name must be text.",
     # integrations
     "provider_refused": "The provider rejected the credentials.",
     "provider_unavailable": "The provider could not be reached. Try again shortly.",

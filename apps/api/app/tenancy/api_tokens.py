@@ -9,6 +9,7 @@ mint another. Using one is `dashboard_auth.authenticate`.
 Every change writes an audit event in the same transaction.
 """
 
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Final
 
@@ -46,7 +47,8 @@ def token_view(row: dict[str, Any], now: datetime) -> dict[str, Any]:
     }
 
 
-def _expiry_days(value: object) -> int:
+def expiry_days(value: object) -> int:
+    """`expiresInDays`: a whole number from 1 to 365, or the default when it is left out."""
     if value is None:
         return DEFAULT_EXPIRY_DAYS
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_EXPIRY_DAYS:
@@ -72,11 +74,21 @@ async def create_token(
     name: object,
     granted: object,
     expires_in_days: object = None,
+    *,
+    source: Mapping[str, str] | None = None,
+    within: Callable[[Tx, str, Mapping[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    """The secret is in this one answer and nowhere else, ever."""
+    """
+    The secret is in this one answer and nowhere else, ever.
+
+    `source` says how the token came to be and is added to its audit event (a device login: `{"via":
+    "device_login", "client": ...}`). `within(tx, secret, row)` runs more writes in the same transaction, so
+    something that must exist exactly when the token does can be written with it (the device login marks its
+    request approved, holding the secret sealed): it may run again if the transaction is retried.
+    """
     title = check_name(name, max_len=80)
     chosen = scopes.check_scopes(granted)
-    days = _expiry_days(expires_in_days)
+    days = expiry_days(expires_in_days)
     now = services.clock.now()
     live = await (
         services.mongo.org(access.scope)
@@ -107,8 +119,15 @@ async def create_token(
             action="token.created",
             at=now,
             target={"token_id": row["_id"]},
-            meta={"name": title, "scopes": chosen, "expires_at": row["expires_at"]},
+            meta={
+                "name": title,
+                "scopes": chosen,
+                "expires_at": row["expires_at"],
+                **(source or {}),
+            },
         )
+        if within is not None:
+            await within(tx, secret, row)
 
     await services.mongo.transaction(body)
     return {**token_view(row, now), "token": secret}

@@ -506,6 +506,14 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
         "",
       ],
       [
+        "getInstallSnippet",
+        "GET",
+        `${PROJECT_PATH}/install`,
+        "keys:read",
+        "viewer",
+        "The script tag with the newest active key, as html and as a Next.js Script element. 409 no_active_key when there is none.",
+      ],
+      [
         "createProjectKey",
         "POST",
         `${PROJECT_PATH}/keys`,
