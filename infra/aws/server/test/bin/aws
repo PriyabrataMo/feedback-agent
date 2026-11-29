@@ -1,5 +1,12 @@
 #!/bin/bash
-# The two calls deploy.sh makes. The secrets hold CANARY-* values, so a test can prove none of them is ever printed.
+# The calls deploy.sh makes. The secrets hold CANARY-* values, so a test can prove none of them is ever printed.
+# The bucket holds every build: builds/<N>/{api,web}.tar.gz are what the fake docker loads (IMAGE= and CONTENT= lines,
+# gzipped), and manifest.json carries their sha256. What a test can script through the environment:
+#   FAKE_S3_MISSING    every object is missing (a build that does not exist)
+#   FAKE_BAD_SHA       the manifest's sha256 of api.tar.gz is wrong (another upload replaced the tarball)
+#   FAKE_BRANCH_BUILD  the manifest says the build was made from a branch
+tarball() { printf 'IMAGE=showbug-%s:build-%s\nCONTENT=%s-%s\n' "$1" "$2" "$1" "$2" | gzip -n -c; }   # component, build
+sha() { tarball "$1" "$2" | sha256sum | cut -d' ' -f1; }
 case "$1 $2" in
   "secretsmanager get-secret-value")
     id=""
@@ -11,9 +18,23 @@ case "$1 $2" in
     esac ;;
   "s3 cp")
     [ -z "${FAKE_S3_MISSING:-}" ] || { echo "fake aws: An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 1; }
-    url=""
-    for a in "$@"; do case "$a" in s3://*) url="$a" ;; esac; done
-    env="${url#*/deploy/}"; env="${env%%/*}"
-    printf 'IMAGE=showbug-web:%s\nCONTENT=%s\n' "$env" "${FAKE_WEB_CONTENT:-v0}" | gzip -c ;;
+    src="" dest=""
+    for a in "${@:3}"; do case "$a" in --*) ;; s3://*) src="$a" ;; *) dest="$a" ;; esac; done
+    [ -n "$dest" ] && [ "$dest" != - ] || { echo "fake aws: deploy.sh downloads to a file, never to stdout" >&2; exit 254; }
+    key="${src#s3://*/}"
+    [[ "$key" =~ ^builds/([0-9]+)/(api\.tar\.gz|web\.tar\.gz|manifest\.json)$ ]] || { echo "fake aws: unexpected object: $key" >&2; exit 254; }
+    n="${BASH_REMATCH[1]}"
+    case "${BASH_REMATCH[2]}" in
+      api.tar.gz) tarball api "$n" > "$dest" ;;
+      web.tar.gz) tarball web "$n" > "$dest" ;;
+      manifest.json)
+        api_sha="$(sha api "$n")"
+        [ -z "${FAKE_BAD_SHA:-}" ] || api_sha="$(sha api 999)"
+        branch=main
+        [ -z "${FAKE_BRANCH_BUILD:-}" ] || branch=feat/try-something
+        jq -n --argjson n "$n" --arg branch "$branch" --arg api "$api_sha" --arg web "$(sha web "$n")" \
+          '{build: $n, commit: "0123456789abcdef0123456789abcdef01234567", branch: $branch, is_branch_build: ($branch != "main"),
+            subject: "feat: something", sha256: {api: $api, web: $web}}' > "$dest" ;;
+    esac ;;
   *) echo "fake aws: unsupported: $*" >&2; exit 254 ;;
 esac

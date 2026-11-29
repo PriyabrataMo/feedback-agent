@@ -1,7 +1,8 @@
 name: Deploy environment
 
-# Deploys ONE environment (dev, preprod or prod) to the AWS machine and smoke-checks it. Called by deploy.yml.
-# A called workflow cannot raise its own permissions: the calling job must grant `id-token: write` too.
+# Deploys ONE build (or one component of it) to ONE environment (dev, preprod or prod) and smoke-checks it. Called by
+# deploy.yml. A called workflow cannot raise its own permissions: the calling job must grant `id-token: write` too.
+# The rules for which build may go where live in scripts/builds.sh, shared with local deploys (docs/releasing.md).
 on:
   workflow_call:
     inputs:
@@ -9,14 +10,26 @@ on:
         description: dev, preprod or prod
         type: string
         required: true
-      skip_web:
-        description: API only, do not build or ship the web image
-        type: boolean
-        default: false
-      ref:
-        description: Tag, branch or SHA to check out and deploy. Empty means the ref that started the run.
+      build:
+        description: Build number. Empty means the newest main build, or for prod the newest one that passed preprod.
         type: string
         default: ""
+      components:
+        description: both, api or web
+        type: string
+        default: both
+      force:
+        description: Deploy even when the promotion check refuses the build
+        type: boolean
+        default: false
+      commit:
+        description: The commit the build must have been made from (the dev auto-deploy passes the Build run's commit)
+        type: string
+        default: ""
+      auto:
+        description: The dev auto-deploy, which skips itself when dev already runs a newer build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,11 +37,10 @@ permissions:
 jobs:
   deploy:
     name: ${{ inputs.environment }}
-    # Native arm64: the web image runs on the machine's Graviton CPU, so there is no emulation.
-    # Docker with buildx is preinstalled on the runner.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest # nothing is built here any more: the build's images are already in the bucket
     timeout-minutes: 45 # keep under the role's 1 h session (MaxSessionDuration), or credentials expire mid-deploy
-    # One deploy per environment at a time. A second one waits for the first instead of cancelling it.
+    # One deploy per environment at a time. A second one waits for the first instead of cancelling it. This is also what
+    # makes the read-modify-write of environments/<env>.json in `builds.sh record` safe.
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
@@ -42,22 +54,22 @@ jobs:
       contents: read
     env:
       DEPLOY_ENV: ${{ inputs.environment }}
-      DEPLOY_REF: ${{ inputs.ref }}
+      INPUT_BUILD: ${{ inputs.build }}
+      COMPONENTS: ${{ inputs.components }}
+      FORCE: ${{ inputs.force }}
+      COMMIT: ${{ inputs.commit }}
+      AUTO: ${{ inputs.auto }}
       WEB_HOST: ${{ inputs.environment == 'prod' && 'app' || inputs.environment }}.showbugai.com
       API_HOST: ${{ inputs.environment == 'prod' && 'api' || format('{0}-api', inputs.environment) }}.showbugai.com
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      ROLLBACK_DOC: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/releasing.md#roll-back
     steps:
+      # The deploy machinery (deploy.sh, Caddyfile, these scripts) comes from main at deploy time, never from the build:
+      # a rollback to an old build still deploys it with today's machinery. Builds hold app images only.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: main
           persist-credentials: false
-
-      # A ref passed in comes from another job's output (the tag semantic-release just made). Whatever it names, only
-      # the commit this run started on may go out: the one CI ran on and the environment's branch rules approved.
-      - name: The ref is the commit of this run
-        if: ${{ inputs.ref != '' }}
-        run: |
-          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] \
-            || { echo "::error::$DEPLOY_REF is not the commit this run started on ($GITHUB_SHA)."; exit 1; }
 
       # The role of this environment: repository variable AWS_DEPLOY_ROLE_ARN_DEV, _PREPROD or _PROD. A variable that is
       # not set makes the step fail. There is no fallback to another environment's role.
@@ -69,53 +81,140 @@ jobs:
             || inputs.environment == 'prod' && vars.AWS_DEPLOY_ROLE_ARN_PROD }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      # Builds the web image, ships both bundles to S3 and runs the deploy on the machine through SSM.
-      # The script exits non-zero unless SSM reports Success.
-      - name: Deploy
-        env:
-          SKIP_WEB: ${{ inputs.skip_web }}
+      # Which build, and whether it may go there. Outputs: build, skip (the dev auto-deploy found dev already newer),
+      # forced (the check refused and force overrode it), current (what ran before, api=N web=M).
+      - name: Choose and check the build
+        id: plan
         run: |
-          args=("$DEPLOY_ENV")
-          if [ "$SKIP_WEB" = true ]; then args+=(--no-web); fi
-          scripts/deploy-api-aws.sh "${args[@]}"
+          case "$COMPONENTS" in both|api|web) ;; *) echo "::error::components must be both, api or web"; exit 1 ;; esac
+          build="$(tr -d '[:space:]' <<< "$INPUT_BUILD")"
+          if [ -z "$build" ]; then
+            build="$(scripts/builds.sh pick "$DEPLOY_ENV" "$COMPONENTS")"
+            echo "::notice::No build given: build $build is the newest $([ "$DEPLOY_ENV" = prod ] && echo 'that passed preprod' || echo 'main build')."
+          fi
+          [[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo "::error::A build is a number (see scripts/builds.sh list), not: $build"; exit 1; }
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
-      # The deploy already waited for the containers on the machine. This checks the public path (DNS, TLS,
-      # Caddy) and /readyz, which also asks MongoDB. Up to two minutes of retries per URL.
+          current="$(scripts/builds.sh current "$DEPLOY_ENV")"   # api=12 web=11, "none" before the first record
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          older=""
+          for c in api web; do
+            [ "$COMPONENTS" = both ] || [ "$COMPONENTS" = "$c" ] || continue
+            running="$(sed -n "s/.*$c=\([0-9]*\).*/\1/p" <<< "$current")"
+            if [ -n "$running" ] && [ "$build" -lt "$running" ]; then older="$older $c=$running"; fi
+          done
+          if [ -n "$older" ] && [ "$AUTO" = true ]; then
+            echo "::notice::dev already runs a newer build ($current). Build $build is not deployed."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$older" ]; then
+            echo "::warning::Rollback: build $build is older than what $DEPLOY_ENV runs ($older ). Migrations are forward-only: read $ROLLBACK_DOC"
+          fi
+          echo "rollback=${older# }" >> "$GITHUB_OUTPUT"
+
+          if scripts/builds.sh check "$DEPLOY_ENV" "$build" "$COMPONENTS" "$COMMIT" 2> check.err; then
+            echo "forced=false" >> "$GITHUB_OUTPUT"
+          else
+            while read -r line; do echo "::error::$line"; done < check.err
+            [ "$FORCE" = true ] || { echo "::error::Not deployed. Tick force to deploy it anyway (the run summary records that)."; exit 1; }
+            echo "::warning::FORCED: deploying build $build to $DEPLOY_ENV although the check refused it."
+            echo "forced=true" >> "$GITHUB_OUTPUT"
+            { echo "check<<EOF"; cat check.err; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          fi
+
+      # Uploads the machinery and runs the deploy on the machine through SSM; exits non-zero unless SSM reports Success.
+      # --force: the step above already ran the check, and its outcome (or the override) is in the summary.
+      - name: Deploy
+        if: steps.plan.outputs.skip != 'true'
+        env:
+          BUILD: ${{ steps.plan.outputs.build }}
+        run: scripts/deploy-api-aws.sh "$DEPLOY_ENV" "$BUILD" "$COMPONENTS" --force
+
+      # The deploy already waited for the containers on the machine. This checks the public path (DNS, TLS, Caddy),
+      # /readyz (which also asks MongoDB), and that what answers is the build asked for: /healthz and GET /api/version
+      # report the build number baked into each image. Up to two minutes of retries per URL.
       - name: Smoke check
+        if: steps.plan.outputs.skip != 'true'
         timeout-minutes: 10
+        env:
+          BUILD: ${{ steps.plan.outputs.build }}
         run: |
-          for url in "https://$WEB_HOST/login" "https://$API_HOST/healthz" "https://$API_HOST/readyz"; do
-            deadline=$((SECONDS + 120))
+          probe() {  # url, expected build or empty for any: 200, and a JSON .build equal to it when one is expected
+            local url="$1" want="$2" deadline=$((SECONDS + 120)) code got
             while :; do
-              code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
-              [ "$code" = 200 ] && { echo "ok    $url"; break; }
-              [ "$SECONDS" -lt "$deadline" ] || { echo "::error::$url answered $code, expected 200"; exit 1; }
-              echo "retry $url (got $code)"
+              code=$(curl -sS -o body.json -w '%{http_code}' --max-time 10 "$url" || true)
+              got=""
+              [ "$code" != 200 ] || [ -z "$want" ] || got="$(jq -r '.build // empty' body.json 2>/dev/null || true)"
+              if [ "$code" = 200 ] && { [ -z "$want" ] || [ "$got" = "$want" ]; }; then echo "ok    $url${want:+ (build $got)}"; return 0; fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                if [ "$code" != 200 ]; then echo "::error::$url answered $code, expected 200"
+                else echo "::error::$url runs build ${got:-unknown}, expected $want"; fi
+                return 1
+              fi
+              echo "retry $url (got $code${got:+, build $got})"
               sleep 5
             done
-          done
+          }
+          # A component this deploy left alone still has to answer, but on whatever build it runs.
+          api_want="$BUILD" web_want="$BUILD"
+          [ "$COMPONENTS" != web ] || api_want=""
+          [ "$COMPONENTS" != api ] || web_want=""
+          probe "https://$WEB_HOST/login" ""
+          probe "https://$WEB_HOST/api/version" "$web_want"
+          probe "https://$API_HOST/healthz" "$api_want"
+          probe "https://$API_HOST/readyz" "$api_want"
+
+      # Only after the smoke check passed: builds/<N>/passed/<env>-<component> (what prod's promotion check reads) and
+      # environments/<env>.json (what runs now, per component, and the last 20 deploys).
+      - name: Record the deploy
+        if: steps.plan.outputs.skip != 'true'
+        env:
+          BUILD: ${{ steps.plan.outputs.build }}
+          FORCED: ${{ steps.plan.outputs.forced }}
+        run: scripts/builds.sh record "$DEPLOY_ENV" "$BUILD" "$COMPONENTS"
 
       - name: Summary
         if: ${{ !cancelled() }}
         env:
           STATUS: ${{ job.status }}
-          SKIP_WEB: ${{ inputs.skip_web }}
+          BUILD: ${{ steps.plan.outputs.build }}
+          SKIP: ${{ steps.plan.outputs.skip }}
+          FORCED: ${{ steps.plan.outputs.forced }}
+          CHECK: ${{ steps.plan.outputs.check }}
+          BEFORE: ${{ steps.plan.outputs.current }}
+          ROLLBACK: ${{ steps.plan.outputs.rollback }}
         run: |
-          version="-"
-          if [ -n "$DEPLOY_REF" ]; then version="$DEPLOY_REF"
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
-          web_image=rebuilt
-          if [ "$SKIP_WEB" = true ]; then web_image="skipped (API only)"; fi
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ### Deploy ${DEPLOY_ENV}: ${STATUS}
-
-          | | |
-          |---|---|
-          | Environment | ${DEPLOY_ENV} |
-          | Ref | ${GITHUB_REF_NAME} (${GITHUB_REF_TYPE}) |
-          | Commit | ${GITHUB_SHA} |
-          | Version | ${version} |
-          | Web image | ${web_image} |
-          | Web | https://${WEB_HOST} |
-          | API | https://${API_HOST} |
-          EOF
+          {
+            if [ "$SKIP" = true ]; then
+              echo "### Deploy ${DEPLOY_ENV}: skipped"
+              echo "${DEPLOY_ENV} already runs a newer build (${BEFORE}) than build ${BUILD}."
+              exit 0
+            fi
+            echo "### Deploy build ${BUILD:-?} to ${DEPLOY_ENV}: ${STATUS}"
+            if [ "$FORCED" = true ]; then
+              echo
+              echo "> [!CAUTION]"
+              echo "> **FORCED** by ${GITHUB_ACTOR}: the check refused this build and force overrode it:"
+              while read -r line; do echo "> - ${line}"; done <<< "$CHECK"
+            fi
+            if [ -n "$ROLLBACK" ]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> **Rollback**: build ${BUILD} is older than what ran (${ROLLBACK}). Migrations are forward-only: [rollback notes](${ROLLBACK_DOC})."
+            fi
+            after="$BEFORE"
+            if [ "$STATUS" = success ]; then after="$(scripts/builds.sh current "$DEPLOY_ENV" 2>/dev/null || echo "$BEFORE")"; fi
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Environment | ${DEPLOY_ENV} |"
+            echo "| Build | ${BUILD:-?} |"
+            echo "| Components deployed | ${COMPONENTS} |"
+            echo "| Before | ${BEFORE:-?} |"
+            echo "| Now | ${after:-?} |"
+            echo "| Forced | ${FORCED:-false} |"
+            echo "| Machinery | main @ $(git rev-parse --short HEAD) |"
+            echo "| Web | https://${WEB_HOST} |"
+            echo "| API | https://${API_HOST} |"
+          } >> "$GITHUB_STEP_SUMMARY"
