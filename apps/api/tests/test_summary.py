@@ -261,3 +261,43 @@ async def test_ending_a_session_through_the_widget_api_drafts_it_for_the_dashboa
     assert detail["title"] and detail["summary"] and detail["severity"]
     listed = (await client.get(f"{org}/sessions", headers=bearer(world.a.token))).json()
     assert [s["title"] for s in listed["sessions"] if s["id"] == session_id] == [detail["title"]]
+
+
+async def _ensure(services: Services, world: World, state: Any, row: dict) -> Any:
+    from app.worker.settings import TicketSettings
+
+    views = services.mongo.project(_scope(world))
+    tickets = TicketSettings.from_env(openai_api_key="")  # no key: the deterministic summary
+    return await summary.ensure_draft(views, row, tickets, state.ticket_http)
+
+
+async def test_a_partial_draft_stored_while_one_is_made_is_completed_not_rebuilt_whole(
+    services: Services, world: World, state: Any
+) -> None:
+    """The race branch: someone stored only some fields (a seeded title) between our read and our write."""
+    session_id = await _ended_session(services, world)
+    row = await _row(services, world, session_id)  # no draft yet: this is what the drafter saw
+    await world.raw["sessions"].update_one(
+        {"_id": session_id}, {"$set": {"ticket_draft": {"title": "Seeded title"}}}
+    )
+
+    draft = await _ensure(services, world, state, row)
+
+    assert draft.title == "Seeded title"  # what was stored wins
+    assert draft.project_id and draft.session_id == session_id and draft.body_markdown
+    stored = (await _row(services, world, session_id))["ticket_draft"]
+    assert stored["title"] == "Seeded title" and stored["session_id"] == session_id
+    assert await _ensure(services, world, state, await _row(services, world, session_id)) == draft
+
+
+async def test_a_partial_draft_already_on_the_row_is_completed(
+    services: Services, world: World, state: Any
+) -> None:
+    session_id = await _ended_session(services, world)
+    await world.raw["sessions"].update_one(
+        {"_id": session_id}, {"$set": {"ticket_draft.title": "Seeded title"}}
+    )
+
+    draft = await _ensure(services, world, state, await _row(services, world, session_id))
+
+    assert draft.title == "Seeded title" and draft.summary and draft.repro_steps
