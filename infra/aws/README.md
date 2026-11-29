@@ -6,7 +6,7 @@
 |---|---|
 | `Bucket` | Private. Block Public Access (all four settings), ACLs disabled (`BucketOwnerEnforced`), SSE-S3 by default (SSE-KMS with `KmsKeyArn`), versioning off by default. Not deleted with the stack (`DeletionPolicy: Retain`). |
 | `BucketPolicy` | Denies every request that is not TLS (`aws:SecureTransport=false`). |
-| lifecycle | Deletes objects `RetentionDays` after they were written; aborts incomplete multipart uploads after 1 day; removes old versions and delete markers when versioning is on. |
+| lifecycle | Deletes objects `RetentionDays` after they were written, and objects under `builds/` (bucket root, not `<KeyPrefix>/`) after `BuildRetentionDays`; aborts incomplete multipart uploads after 1 day; removes old versions and delete markers when versioning is on. |
 | CORS | Up to two rules. `PUT` from `CorsAllowedOrigins`, because the SDK uploads recordings from the customer's page straight to the bucket. `GET` and `HEAD` from `PlaybackOrigins` (the dashboard's origins), only for the signed links the API hands out when `PLAYBACK_DIRECT` is on; with the parameter empty there is no `GET` rule and the dashboard reads recordings through the API. |
 | `ApiUser` + `ApiPolicy` | IAM user with no password and **no access key**. The policy allows `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` on `<bucket>/<KeyPrefix>/*`, and `s3:ListBucket` only with an `s3:prefix` of `<KeyPrefix>/*`. With `KmsKeyArn` it also allows `kms:GenerateDataKey` and `kms:Decrypt` on that key. |
 
@@ -17,6 +17,7 @@
 | `BucketName` | empty | Empty lets CloudFormation generate a unique name. Fixed names can already be taken. |
 | `KeyPrefix` | `showbug` | One path segment. Must equal `S3_KEY_PREFIX` on the API. |
 | `RetentionDays` | `400` | The backstop behind the API's own retention (up to 90 days per organisation, at most 365 set by an operator). Must be longer than that maximum, see "Retention and deletion". |
+| `BuildRetentionDays` | `60` | Minimum 7. Deletes CI's numbered builds (`builds/<N>/`, written by `scripts/build-images.sh` and `scripts/builds.sh`) this many days after upload. An expired build can no longer be deployed or rolled back to, so keep it longer than the oldest build you might redeploy. |
 | `EnableVersioning` | `false` | Turn on only if you want protection against a buggy delete. |
 | `NoncurrentVersionDays` | `1` | Only used when versioning is on. |
 | `KmsKeyArn` | empty | Key ARN (not an alias) in the bucket's region. Not exercised by the author. |

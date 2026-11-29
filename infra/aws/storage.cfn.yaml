@@ -38,6 +38,18 @@ Parameters:
       be LONGER than the longest retention an organisation may have, or the bucket deletes recordings that the
       dashboard still lists. 400 covers the 365-day maximum. It does not touch MongoDB.
 
+  BuildRetentionDays:
+    Type: Number
+    Default: 60
+    MinValue: 7
+    MaxValue: 3650
+    Description: >-
+      Objects under builds/ (the numbered images CI uploads, scripts/build-images.sh, and the passed/
+      markers the deploys add, scripts/builds.sh) are deleted this many days after they were written.
+      CI makes a build per merge, so without this every one is kept for RetentionDays. A build older than
+      this can no longer be deployed or rolled back to, and one whose manifest.json is gone does not exist
+      to scripts/builds.sh, so keep it longer than you would ever wait before redeploying a build.
+
   EnableVersioning:
     Type: String
     Default: "false"
@@ -170,6 +182,14 @@ Resources:
               Ref: RetentionDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # builds/ sits at the bucket root, not under KeyPrefix: scripts/build-images.sh and scripts/builds.sh
+          # write builds/<N>/ directly. Where this rule and the bucket-wide one overlap, S3 applies the
+          # shorter expiry, so builds go after BuildRetentionDays while recordings keep RetentionDays.
+          - Id: expire-builds
+            Status: Enabled
+            Prefix: builds/
+            ExpirationInDays:
+              Ref: BuildRetentionDays
           # With versioning on, expiry and DeleteObject only add a delete marker. This rule removes the old
           # versions and the leftover markers, so data really goes. It does nothing on an unversioned bucket.
           - Id: purge-noncurrent-versions
