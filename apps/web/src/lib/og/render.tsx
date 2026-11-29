@@ -4,7 +4,7 @@ import { ImageResponse } from "next/og";
 
 export const OG_SIZE = { width: 1200, height: 630 };
 export const OG_ALT =
-  "Showbug, an AI bug reporting widget that asks useful follow-up questions";
+  "Showbug, a voice bug reporting widget: customers talk, your team gets the full bug report";
 
 const fontDir = join(process.cwd(), "src/lib/og");
 const display = readFile(join(fontDir, "bricolage-800.ttf"));
@@ -60,7 +60,7 @@ export async function renderOgImage() {
             letterSpacing: -4,
           }}
         >
-          <div style={{ display: "flex", marginRight: 28 }}>Better bug</div>
+          <div style={{ display: "flex", marginRight: 28 }}>Voice bug</div>
           <div
             style={{
               display: "flex",
@@ -73,7 +73,7 @@ export async function renderOgImage() {
           </div>
         </div>
         <div style={{ fontSize: 38, color: "#a6aecb", maxWidth: 880 }}>
-          Ask for missing context while the customer is still there.
+          Customers talk. Your team gets the replay, video, transcript and logs.
         </div>
       </div>
       <div
