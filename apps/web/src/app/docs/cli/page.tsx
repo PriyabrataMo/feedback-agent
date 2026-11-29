@@ -1,6 +1,7 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, H3, RefTable, Section, Ul } from "../_components/prose";
+import { API_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/cli");
@@ -33,7 +34,7 @@ expires: 2026-12-28T10:15:00Z`;
 
 const LOGIN_STDIN = `printf '%s\\n' "$TOKEN" | showbug login`;
 
-const LOGIN_OTHER = `showbug login --api-url https://preprod-api.showbugai.com`;
+const LOGIN_OTHER = `showbug login --api-url ${API_ORIGIN}`;
 
 const API_CALL = `showbug api GET '/orgs/{org}/projects'
 showbug api POST '/orgs/{org}/projects' --data '{"name": "Docs site"}'`;
@@ -71,6 +72,7 @@ jobs:
       - name: Create a Showbug project for this pull request
         env:
           SHOWBUG_TOKEN: \${{ secrets.SHOWBUG_TOKEN }}
+          SHOWBUG_API_URL: ${API_ORIGIN}
         run: |
           npm install --global @showbug/cli
           key=$(showbug projects create "PR \${{ github.event.number }}" \\
@@ -150,7 +152,7 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
       ],
       [
         "projects update <project> [flags]",
-        "Change a project. Only the flags you pass change: --name, --status, --review-required, --limit name=n.",
+        "Change a project. Only the flags you pass change: --name, --status active or suspended (suspended is what the dashboard calls Paused), --limit name=n.",
         "projects:write",
       ],
       ["origins list <project>", "List the allowed origins.", "projects:read"],
@@ -176,7 +178,7 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
     ],
   },
   {
-    title: "Integrations and deliveries",
+    title: "Integrations, connections and deliveries",
     commands: [
       [
         "integrations list <project>",
@@ -189,13 +191,13 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
         "integrations:write",
       ],
       [
-        "integrations add-linear <project> --api-key <key>",
-        "Connect Linear with an API key.",
+        "integrations add-linear <project> --connection <id> [flags]",
+        "Send the project’s reports to a Linear team through a connection: --team-id, --team-name, --label-ids, --linear-project-id. Without a team it waits in setup.",
         "integrations:write",
       ],
       [
-        "integrations add-github <project> --github-token <token>",
-        "Connect GitHub Issues with a token.",
+        "integrations add-github <project> --connection <id> [flags]",
+        "Send the project’s reports to a GitHub repository through a connection: --repo owner/name, --labels. Without a repository it waits in setup.",
         "integrations:write",
       ],
       [
@@ -217,6 +219,37 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
       [
         "integrations remove <project> <integration>",
         "Remove an integration and cancel its pending deliveries.",
+        "integrations:write",
+        "Yes",
+      ],
+      [
+        "connections list",
+        "List the organisation’s Linear and GitHub connections.",
+        "integrations:read",
+      ],
+      [
+        "connections connect-linear --api-key <key>",
+        "Connect the organisation to Linear with an API key. Do this once; every project can then send through it.",
+        "integrations:write",
+      ],
+      [
+        "connections connect-github --github-token <token>",
+        "Connect the organisation to GitHub with a token that can create issues.",
+        "integrations:write",
+      ],
+      [
+        "connections options <connection> [--team <id>] [--repo <owner/name>]",
+        "List what a connection can target: Linear teams and labels, or GitHub repositories and labels.",
+        "integrations:read",
+      ],
+      [
+        "connections test <connection>",
+        "Check a connection’s credentials with the provider.",
+        "integrations:write",
+      ],
+      [
+        "connections remove <connection>",
+        "Disconnect, and remove every integration that sends through the connection.",
         "integrations:write",
         "Yes",
       ],
@@ -286,10 +319,11 @@ export default function CliPage() {
   return (
     <DocPage href="/docs/cli" toc={TOC}>
       <p>
-        The Showbug CLI does everything the{" "}
-        <A href="/docs/rest-api">REST API</A> does, from a terminal or a script.
-        It prints readable tables for people and JSON for scripts and AI agents,
-        and it signs in with an <A href="/docs/api-tokens">API token</A>.
+        The Showbug CLI manages a Showbug account from a terminal or a script.
+        It has a command for each common task, and <C>showbug api</C> calls any
+        other endpoint of the <A href="/docs/rest-api">REST API</A>. It prints
+        readable tables for people and JSON for scripts and AI agents, and it
+        signs in with an <A href="/docs/api-tokens">API token</A>.
       </p>
 
       <Section id="install" title="Install and run">
@@ -328,8 +362,9 @@ export default function CliPage() {
         </p>
         <CodeBlock code={LOGIN_STDIN} />
         <p>
-          To use another environment, add its address when you log in. It is
-          saved with the token:
+          The CLI calls production’s API unless you give it another address. To
+          use another environment, add its address when you log in; it is saved
+          with the token. For this environment:
         </p>
         <CodeBlock code={LOGIN_OTHER} />
         <p>
@@ -374,10 +409,10 @@ export default function CliPage() {
           <C>showbug --help</C> lists every command, and{" "}
           <C>showbug &lt;command&gt; --help</C> shows one command’s arguments
           and flags. <C>&lt;project&gt;</C>, <C>&lt;key&gt;</C>,{" "}
-          <C>&lt;integration&gt;</C>, <C>&lt;delivery&gt;</C>,{" "}
-          <C>&lt;session&gt;</C>, <C>&lt;user&gt;</C> and <C>&lt;invite&gt;</C>{" "}
-          are ids, as the matching <C>list</C> command shows them. Scope is what
-          the token needs.
+          <C>&lt;integration&gt;</C>, <C>&lt;connection&gt;</C>,{" "}
+          <C>&lt;delivery&gt;</C>, <C>&lt;session&gt;</C>, <C>&lt;user&gt;</C>{" "}
+          and <C>&lt;invite&gt;</C> are ids, as the matching <C>list</C> command
+          shows them. Scope is what the token needs.
         </p>
         {GROUPS.map(({ title, commands }) => (
           <div key={title} className="space-y-3">
@@ -423,7 +458,16 @@ export default function CliPage() {
             <C>--labels</C> for GitHub.
           </li>
           <li>
-            <C>integrations add-github</C> takes the GitHub token as{" "}
+            Linear and GitHub are connected once for the organisation, with{" "}
+            <C>connections connect-linear</C> or{" "}
+            <C>connections connect-github</C>, which print the connection’s id.
+            Then <C>integrations add-linear</C> or{" "}
+            <C>integrations add-github</C> sends a project’s reports through it.{" "}
+            <C>connections options</C> lists the teams and repositories to pick
+            from.
+          </li>
+          <li>
+            <C>connections connect-github</C> takes the GitHub token as{" "}
             <C>--github-token</C>, so it never gets mixed up with your Showbug
             token (<C>--token</C>, <C>SHOWBUG_TOKEN</C> or <C>login</C>).
           </li>
@@ -504,9 +548,9 @@ export default function CliPage() {
         <p>
           A command that deletes or revokes something asks before it runs:{" "}
           <C>keys revoke</C>, <C>origins remove</C>, <C>integrations remove</C>,{" "}
-          <C>integrations rotate-secret</C>, <C>members remove</C>,{" "}
-          <C>invites revoke</C>, and <C>api</C> with <C>DELETE</C>.{" "}
-          <C>--help</C> on a command says if it does.
+          <C>integrations rotate-secret</C>, <C>connections remove</C>,{" "}
+          <C>members remove</C>, <C>invites revoke</C>, and <C>api</C> with{" "}
+          <C>DELETE</C>. <C>--help</C> on a command says if it does.
         </p>
         <Ul>
           <li>

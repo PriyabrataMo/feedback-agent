@@ -179,6 +179,7 @@ async function logout({ io, file }: Ctx) {
 const O = "/orgs/{org}";
 const P = `${O}/projects/{project}`;
 const I = `${P}/integrations`;
+const C = `${O}/connections`;
 const SECRET = "The signing secret is shown only once. Store it now.";
 
 type Extra = Omit<Partial<Base>, "usage" | "about"> &
@@ -347,26 +348,54 @@ const DEFS: Def[] = [
   ),
   POST(
     "integrations add-linear <project>",
-    "Connect Linear with an API key",
-    `${I}/linear/api-key`,
+    "Send the project's reports to a Linear team, through a connection",
+    I,
     {
       create: true,
-      flags: { "api-key": f("Linear API key", "key", { required: true }) },
-      body: ({ v }) => ({ apiKey: str(v["api-key"]) }),
+      flags: {
+        connection: f("Linear connection id (connections list)", "id", {
+          required: true,
+        }),
+        "team-id": f(
+          "Linear team id; without it the integration waits in setup",
+          "id",
+        ),
+        "team-name": f("Linear team name", "name"),
+        "label-ids": f("Linear label ids, comma-separated", "list"),
+        "linear-project-id": f("Linear project id", "id"),
+      },
+      body: ({ v }) => ({
+        kind: "linear",
+        connectionId: str(v.connection),
+        teamId: str(v["team-id"]),
+        teamName: str(v["team-name"]),
+        labelIds: csv(v["label-ids"]),
+        linearProjectId: str(v["linear-project-id"]),
+      }),
     },
   ),
   POST(
     "integrations add-github <project>",
-    "Connect GitHub Issues with a fine-grained token",
-    `${I}/github/pat`,
+    "Send the project's reports to a GitHub repository, through a connection",
+    I,
     {
       create: true,
       flags: {
-        "github-token": f("GitHub token (not the Showbug token)", "token", {
+        connection: f("GitHub connection id (connections list)", "id", {
           required: true,
         }),
+        repo: f(
+          "GitHub repository, owner/name; without it the integration waits in setup",
+          "repo",
+        ),
+        labels: f("GitHub labels, comma-separated", "list"),
       },
-      body: ({ v }) => ({ token: str(v["github-token"]) }),
+      body: ({ v }) => ({
+        kind: "github",
+        connectionId: str(v.connection),
+        repo: str(v.repo),
+        labels: csv(v.labels),
+      }),
     },
   ),
   PATCH(
@@ -420,6 +449,69 @@ const DEFS: Def[] = [
     {
       destructive: true,
     },
+  ),
+
+  GET(
+    "connections list",
+    "List the organisation's Linear and GitHub connections",
+    C,
+    {
+      items: "connections",
+      cols: {
+        ID: "id",
+        KIND: "kind",
+        AUTH: "auth",
+        STATUS: "status",
+        ACCOUNT: "account.name",
+      },
+    },
+  ),
+  POST(
+    "connections connect-linear",
+    "Connect the organisation to Linear with an API key",
+    `${C}/linear/api-key`,
+    {
+      create: true,
+      flags: { "api-key": f("Linear API key", "key", { required: true }) },
+      body: ({ v }) => ({ apiKey: str(v["api-key"]) }),
+    },
+  ),
+  POST(
+    "connections connect-github",
+    "Connect the organisation to GitHub with a token that can create issues",
+    `${C}/github/pat`,
+    {
+      create: true,
+      flags: {
+        "github-token": f("GitHub token (not the Showbug token)", "token", {
+          required: true,
+        }),
+      },
+      body: ({ v }) => ({ token: str(v["github-token"]) }),
+    },
+  ),
+  GET(
+    "connections options <connection>",
+    "List what a connection can target: Linear teams and labels, or GitHub repositories and labels",
+    `${C}/{connection}/options`,
+    {
+      flags: {
+        team: f("Linear: also list this team's labels", "id"),
+        repo: f("GitHub: also list this repository's labels", "owner/name"),
+      },
+      query: ({ v }) => ({ team: str(v.team), repo: str(v.repo) }),
+    },
+  ),
+  POST(
+    "connections test <connection>",
+    "Check a connection's credentials with the provider",
+    `${C}/{connection}/test`,
+  ),
+  DELETE(
+    "connections remove <connection>",
+    "Disconnect, and remove every integration that sends through it",
+    `${C}/{connection}`,
+    { destructive: true },
   ),
 
   GET(

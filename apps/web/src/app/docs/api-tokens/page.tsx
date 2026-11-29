@@ -1,6 +1,7 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
+import { API_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/api-tokens");
@@ -52,7 +53,7 @@ const JOBS = [
   ["A report on who changed what", "audit:read"],
 ] as const;
 
-const CHECK = `curl https://api.showbugai.com/api/v1/me \\
+const CHECK = `curl ${API_ORIGIN}/api/v1/me \\
   -H "Authorization: Bearer $SHOWBUG_TOKEN"`;
 
 const ME = `{

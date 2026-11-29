@@ -17,9 +17,9 @@ export default function SessionsPage() {
     <DocPage href="/docs/sessions" toc={TOC}>
       <p>
         A <strong>session</strong> is one report: from the moment a user clicks
-        Start until they click Done, the agent ends the call, they stop sharing,
-        or the time limit is reached. Everyone in the organisation can view
-        sessions, including viewers.
+        Start recording until they click Done, the agent ends the call, they
+        stop sharing, or the time limit is reached. Everyone in the organisation
+        can view sessions, including viewers.
       </p>
 
       <Section id="list" title="The sessions list">

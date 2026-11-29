@@ -1,5 +1,6 @@
 """
 Operator commands:
+  python -m app.cli gen-key                                    print a new key for SECRETS_KEY (nothing else)
   python -m app.cli migrate                                    bring the database schema up to date
   python -m app.cli import-env-destination <org_id> <project>  turn LINEAR_*/TICKET_WEBHOOK_* into a destination
   python -m app.cli adopt-connections                          run migration 0007's backfill again (idempotent)
@@ -12,6 +13,13 @@ import sys
 from .config import Settings
 from .db import Mongo
 from .state import open_services
+
+
+def gen_key() -> None:
+    """A new Fernet key for SECRETS_KEY, on stdout. It reads no settings and touches no database."""
+    from .tenancy.secretbox import SecretBox
+
+    print(SecretBox.generate_key())
 
 
 async def migrate() -> None:
@@ -46,7 +54,9 @@ async def import_env_destination(org_id: str, project_id: str) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args == ["migrate"]:
+    if args == ["gen-key"]:
+        gen_key()
+    elif args == ["migrate"]:
         asyncio.run(migrate())
     elif args == ["adopt-connections"]:
         asyncio.run(adopt_connections(Settings.from_env()))

@@ -1,7 +1,7 @@
 # @showbug/cli
 
 `showbug` runs a whole Showbug account from a terminal or an AI agent: projects, SDK keys,
-allowed origins, integrations, deliveries, sessions, members and invites. No dependencies;
+allowed origins, connections, integrations, deliveries, sessions, members and invites. No dependencies;
 Node 20+ or Bun.
 
 ```sh
@@ -36,6 +36,8 @@ showbug projects create "Storefront" --origin https://shop.example.com
 showbug keys create prj_123 --label web
 showbug origins add prj_123 https://staging.example.com
 showbug integrations add-webhook prj_123 --url https://example.com/hook --events ticket.created
+showbug connections connect-linear --api-key lin_api_...   # once per organisation; prints con_...
+showbug integrations add-linear prj_123 --connection con_789 --team-id <team id>
 showbug integrations update prj_123 dst_456 --paused true
 showbug sessions list --status ended --all --json
 showbug keys revoke prj_123 key_456 --yes

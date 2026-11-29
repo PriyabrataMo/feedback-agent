@@ -59,9 +59,9 @@ export default function FaqPage() {
 
       <Section id="passive" title="Does it record without a click?">
         <p>
-          No. Nothing is sent until the user clicks Start and allows tab sharing
-          and the microphone. Before that the loader only keeps recent console
-          and network activity in the page’s memory. See{" "}
+          No. Nothing is sent until the user clicks Start recording and allows
+          tab sharing and the microphone. Before that the loader only keeps
+          recent console and network activity in the page’s memory. See{" "}
           <A href="/docs/privacy">Privacy and masking</A>.
         </p>
       </Section>
@@ -75,9 +75,9 @@ export default function FaqPage() {
 
       <Section id="performance" title="Will it slow down our site?">
         <p>
-          The loader is about 5 KB compressed and loads asynchronously. The
-          recorder downloads only after a click on Start. While a report runs,
-          the tab is being recorded, which uses some CPU.
+          The loader is about 7 KB compressed and loads asynchronously. The
+          recorder downloads only after a click on Start recording. While a
+          report runs, the tab is being recorded, which uses some CPU.
         </p>
       </Section>
 
@@ -90,7 +90,12 @@ export default function FaqPage() {
       </Section>
 
       <Section id="customise" title="Can we change the button?">
-        <p>Not yet. The button’s position, colours and text are fixed.</p>
+        <p>
+          Yes. Attributes on the script tag set the button’s words (
+          <C>data-label</C>), its colour (<C>data-color</C>) and the side it
+          sits on (<C>data-position</C>). See{" "}
+          <A href="/docs/configuration#script">Configuration</A>.
+        </p>
       </Section>
     </DocPage>
   );

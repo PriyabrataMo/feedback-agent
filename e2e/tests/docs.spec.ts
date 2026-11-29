@@ -1,3 +1,4 @@
+import { API_URL, BASE_URL } from "../support/env";
 import { expect, test } from "../support/fixtures";
 
 test("every page in the docs navigation loads", async ({ page }) => {
@@ -72,4 +73,35 @@ test("the logo takes a visitor who is not signed in to the sign-in page", async 
   await page.goto("/docs");
   await page.getByRole("link", { name: "Showbug home" }).click();
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard$/);
+});
+
+test("the docs' code is in the page as served, with this environment's addresses", async ({
+  browser,
+}) => {
+  // No script runs, as for curl or an agent reading the HTML: code that arrives only by script stays hidden.
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  const code = page.locator("pre code");
+
+  await page.goto("/docs/install");
+  await expect(page.getByText("Loading…")).toHaveCount(0);
+  await expect(code.first()).toBeVisible();
+  await expect(code.first()).toContainText(`src="${BASE_URL}/sdk/loader.js"`);
+  await expect(code.first()).toContainText(`data-api="${API_URL}"`);
+  await expect(code.filter({ hasText: "connect-src" })).toContainText(API_URL);
+
+  await page.goto("/docs/rest-api");
+  await expect(code.filter({ hasText: "export API=" })).toContainText(
+    `export API="${API_URL}/api/v1"`,
+  );
+
+  await page.goto("/docs/mcp");
+  await expect(code.first()).toContainText(`${API_URL}/mcp`);
+  // The tool table is the server's own list (apps/api/tests/test_mcp_docs.py keeps them equal).
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("cell", { name: "create_integration" }),
+  ).toBeVisible();
+  await expect(main.getByText("list_integration_options")).toHaveCount(0);
+  await context.close();
 });

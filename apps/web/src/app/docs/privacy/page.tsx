@@ -1,6 +1,7 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, H3, RefTable, Section, Ul } from "../_components/prose";
+import { API_ORIGIN, WEB_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/privacy");
@@ -20,11 +21,11 @@ export default function PrivacyPage() {
     <DocPage href="/docs/privacy" toc={TOC}>
       <Section id="before" title="Before a report">
         <p>
-          Until someone clicks <strong>Start</strong> and allows tab sharing and
-          the microphone, nothing leaves the page. The loader keeps a short
-          rolling buffer in memory so a report can show what happened just
-          before it: the last 100 console messages, 100 network requests, 10
-          clicks and 30 in-app route changes. It is discarded with the page.
+          Until someone clicks <strong>Start recording</strong> and allows tab
+          sharing and the microphone, nothing leaves the page. The loader keeps
+          a short rolling buffer in memory so a report can show what happened
+          just before it: the last 100 console messages, 100 network requests,
+          10 clicks and 30 in-app route changes. It is discarded with the page.
         </p>
         <p>
           The widget’s consent panel tells the user what will be recorded, and
@@ -259,8 +260,8 @@ export default function PrivacyPage() {
 <input name="search" data-showbug-unmask />
 
 <!-- Hide all page text, not just fields: an attribute on the loader tag -->
-<script src="https://showbugai.com/sdk/loader.js"
-  data-key="pk_…" data-api="https://api.showbugai.com"
+<script src="${WEB_ORIGIN}/sdk/loader.js"
+  data-key="pk_…" data-api="${API_ORIGIN}"
   data-mask-all-text async></script>`}
         />
       </Section>
@@ -305,10 +306,11 @@ export default function PrivacyPage() {
             summary.
           </li>
           <li>
-            <strong>Your tracker</strong> (Linear or your webhook) receives the
-            ticket: summary, steps, page address, identified user, browser, a
-            transcript excerpt, console errors, failed requests, the last clicks
-            and a link to the session. The link needs a dashboard sign-in.
+            <strong>Your tracker</strong> (Linear, GitHub Issues or your
+            webhook) receives the ticket: summary, steps, page address,
+            identified user, browser, a transcript excerpt, console errors,
+            failed requests, the last clicks and a link to the session. The link
+            needs a dashboard sign-in.
           </li>
         </Ul>
       </Section>

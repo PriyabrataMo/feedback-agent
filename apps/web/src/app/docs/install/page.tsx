@@ -100,8 +100,8 @@ export default function InstallPage() {
             loader imports from the same place when a report starts.
           </li>
           <li>
-            <C>connect-src</C>: the Showbug API, the voice agent (OpenAI
-            Realtime) and the storage bucket that receives the recording.
+            <C>connect-src</C>: the Showbug API, which also relays the voice
+            agent’s call, and the storage bucket that receives the recording.
           </li>
           <li>
             <C>style-src &apos;unsafe-inline&apos;</C>: the widget styles itself
@@ -129,8 +129,8 @@ export default function InstallPage() {
             client-side navigation.
           </li>
           <li>
-            The loader is about 5 KB compressed. The recorder (about 90 KB
-            compressed) downloads only when someone clicks Start.
+            The loader is about 7 KB compressed. The recorder (about 90 KB
+            compressed) downloads only when someone clicks Start recording.
           </li>
           <li>
             In-app route changes are recorded as part of the report. A full page

@@ -90,7 +90,7 @@ export default function ApiKeysPage() {
           recorded stay. <strong>Resume project</strong> turns it back on. Both
           take effect within 30 seconds.
         </p>
-        <p>While paused, the widget answers a click on Start with:</p>
+        <p>While paused, the widget answers a click on Start recording with:</p>
         <CodeBlock code="Reporting is turned off on this site right now." />
         <p>
           To stop new reports without pausing, you can also set the hourly or

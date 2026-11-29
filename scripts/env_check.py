@@ -285,7 +285,10 @@ def check_api(report: Report, prod: bool, settings: object | None, env: Env) -> 
             found.fail(f"{bad} of {len(keys)} comma-separated keys are not valid Fernet keys")
         if key and str(key).strip() in keys:
             found.warn("lists the current SECRETS_KEY: it only needs the old ones")
-        found.warn("set: a rotation is in progress. Remove it once `reencrypt` has finished")
+        found.warn(
+            "set: it opens secrets sealed before a key rotation. There is no re-encryption command yet, "
+            "so keep it set: rows sealed under an old key need it"
+        )
     report.emit(scope, "SECRETS_KEY_PREVIOUS", found, "not set: no key rotation in progress")
 
     # --- OpenAI

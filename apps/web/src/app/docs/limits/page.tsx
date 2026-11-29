@@ -59,7 +59,7 @@ export default function LimitsPage() {
           <li>
             Longest report: the report ends by itself, the voice assistant’s
             call is ended by Showbug’s server at the same moment, and the report
-            is saved like any other. The user sees “Thank you! Your report was
+            is saved like any other. The user sees “Thanks, your report was
             sent. The session time limit was reached.”
           </li>
         </Ul>

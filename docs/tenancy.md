@@ -365,8 +365,11 @@ upgrade an old hash. Lockout: after 5 consecutive failures the account is locked
 **Sealed secrets** (`app/tenancy/secretbox.py`, built). A project's ticket-tracker key is sealed with Fernet
 (`v1:` prefix). The sealed payload binds its context (`{org}/{project}/sink`), so a sealed value copied
 into another project's row fails to open. `SECRETS_KEY` is the current key and `SECRETS_KEY_PREVIOUS` an
-older one that is still accepted, so a key can be rotated: add the new key, run `python -m app.cli
-reencrypt`, then drop the old one. The application reads a secret only at the moment it calls the tracker.
+older one that is still accepted, so a key can be rotated: `python -m app.cli gen-key` prints a new key, which
+becomes `SECRETS_KEY` while the old one moves to `SECRETS_KEY_PREVIOUS`. There is no re-encryption command yet,
+so after a rotation `SECRETS_KEY_PREVIOUS` must stay set: rows sealed under the old key stay readable through it,
+and new and refreshed secrets are sealed with the new key. The application reads a secret only at the moment it
+calls the tracker.
 
 ## Quotas and abuse limits
 
@@ -473,8 +476,8 @@ Operator CLI, `python -m app.cli` (planned; it composes functions in `app/tenanc
 | `delete-org ID` | marks `deleting` |
 | `purge` | purges every org marked `deleting` and verifies |
 | `verify` | integrity sweep, exit code 1 on findings |
-| `reencrypt` | reseals every stored secret under the current `SECRETS_KEY` |
-| `gen-key` | prints a new Fernet key for `SECRETS_KEY` |
+| `reencrypt` | not built: there is no re-encryption command yet, so after a rotation `SECRETS_KEY_PREVIOUS` stays set |
+| `gen-key` | built: prints a new Fernet key for `SECRETS_KEY`, and does nothing else (no settings, no database) |
 | `seed-dev` | development only: the demo org `org_dev`, project `prj_dev` and key `pk_dev_demo` |
 
 Configuration (`app/config.py`, built): `APP_ENV`, `MONGODB_URI`, `MONGODB_DB`, `SECRETS_KEY`,

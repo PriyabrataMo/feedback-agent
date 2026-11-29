@@ -23,7 +23,8 @@ export default function QuickStartPage() {
           Open <A href="/login">Sign in</A> and use your work Google account.
           The first sign-in creates your Showbug account. If a teammate invited
           you, open their invite link instead and sign in with the invited
-          address.
+          address. If you were given a demo account, sign in with its email and
+          password in the form on the same page.
         </p>
       </Section>
 
@@ -80,8 +81,8 @@ http://localhost:3000`}
             in the bottom-right corner.
           </li>
           <li>
-            Click it, then <strong>Start</strong>. Choose <em>this tab</em> in
-            the share dialog and allow the microphone.
+            Click it, then <strong>Start recording</strong>. Choose{" "}
+            <em>this tab</em> in the share dialog and allow the microphone.
           </li>
           <li>
             Describe a problem to the agent for a few seconds, then click Done.

@@ -1,0 +1,294 @@
+{
+  "generated": "by apps/api/tests/test_mcp_docs.py from the MCP server's tool list: do not edit",
+  "groups": [
+    {
+      "title": "Account",
+      "tools": [
+        {
+          "name": "get_me",
+          "does": "Show who the credential is",
+          "scope": null,
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Organisation",
+      "tools": [
+        {
+          "name": "get_org",
+          "does": "Get the organisation",
+          "scope": "org:read",
+          "destructive": false
+        },
+        {
+          "name": "rename_org",
+          "does": "Rename the organisation",
+          "scope": "org:write",
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Members",
+      "tools": [
+        {
+          "name": "list_members",
+          "does": "List members",
+          "scope": "members:read",
+          "destructive": false
+        },
+        {
+          "name": "change_member_role",
+          "does": "Change a member's role",
+          "scope": "members:write",
+          "destructive": false
+        },
+        {
+          "name": "remove_member",
+          "does": "Remove a member",
+          "scope": "members:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Invites",
+      "tools": [
+        {
+          "name": "list_invites",
+          "does": "List pending invites",
+          "scope": "members:read",
+          "destructive": false
+        },
+        {
+          "name": "create_invite",
+          "does": "Invite someone to the organisation",
+          "scope": "members:write",
+          "destructive": false
+        },
+        {
+          "name": "resend_invite",
+          "does": "Email an invite again",
+          "scope": "members:write",
+          "destructive": false
+        },
+        {
+          "name": "revoke_invite",
+          "does": "Revoke a pending invite",
+          "scope": "members:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Audit log",
+      "tools": [
+        {
+          "name": "list_audit_events",
+          "does": "List the audit log",
+          "scope": "audit:read",
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Projects",
+      "tools": [
+        {
+          "name": "list_projects",
+          "does": "List projects",
+          "scope": "projects:read",
+          "destructive": false
+        },
+        {
+          "name": "create_project",
+          "does": "Create a project",
+          "scope": "projects:write",
+          "destructive": false
+        },
+        {
+          "name": "get_project",
+          "does": "Get a project with its keys",
+          "scope": "projects:read",
+          "destructive": false
+        },
+        {
+          "name": "update_project",
+          "does": "Update a project",
+          "scope": "projects:write",
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Allowed origins",
+      "tools": [
+        {
+          "name": "list_allowed_origins",
+          "does": "List a project's allowed origins",
+          "scope": "projects:read",
+          "destructive": false
+        },
+        {
+          "name": "add_allowed_origin",
+          "does": "Allow a page's origin to use the project's keys",
+          "scope": "projects:write",
+          "destructive": false
+        },
+        {
+          "name": "remove_allowed_origin",
+          "does": "Stop allowing a page's origin",
+          "scope": "projects:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "SDK keys",
+      "tools": [
+        {
+          "name": "list_project_keys",
+          "does": "List a project's SDK keys",
+          "scope": "keys:read",
+          "destructive": false
+        },
+        {
+          "name": "create_project_key",
+          "does": "Create an SDK key",
+          "scope": "keys:write",
+          "destructive": false
+        },
+        {
+          "name": "revoke_project_key",
+          "does": "Revoke an SDK key",
+          "scope": "keys:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Integrations",
+      "tools": [
+        {
+          "name": "list_integrations",
+          "does": "List a project's integrations",
+          "scope": "integrations:read",
+          "destructive": false
+        },
+        {
+          "name": "create_integration",
+          "does": "Send a project's reports to Linear or GitHub",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "create_webhook",
+          "does": "Create a webhook integration",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "update_integration",
+          "does": "Update an integration",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "remove_integration",
+          "does": "Remove an integration",
+          "scope": "integrations:write",
+          "destructive": true
+        },
+        {
+          "name": "test_integration",
+          "does": "Test an integration",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "rotate_webhook_secret",
+          "does": "Rotate a webhook's signing secret",
+          "scope": "integrations:write",
+          "destructive": true
+        },
+        {
+          "name": "list_connections",
+          "does": "List the organisation's connections",
+          "scope": "integrations:read",
+          "destructive": false
+        },
+        {
+          "name": "connect_linear_api_key",
+          "does": "Connect Linear with an API key",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "connect_github_token",
+          "does": "Connect GitHub with a personal access token",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "list_connection_options",
+          "does": "List what a connection can target",
+          "scope": "integrations:read",
+          "destructive": false
+        },
+        {
+          "name": "test_connection",
+          "does": "Test a connection",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
+          "name": "disconnect_connection",
+          "does": "Disconnect Linear or GitHub",
+          "scope": "integrations:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Deliveries",
+      "tools": [
+        {
+          "name": "list_deliveries",
+          "does": "List the delivery log",
+          "scope": "integrations:read",
+          "destructive": false
+        },
+        {
+          "name": "retry_delivery",
+          "does": "Retry a delivery",
+          "scope": "integrations:write",
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Sessions",
+      "tools": [
+        {
+          "name": "list_sessions",
+          "does": "List recorded sessions",
+          "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "get_session",
+          "does": "Get a session",
+          "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "retry_session_tickets",
+          "does": "Retry a session's failed ticket deliveries",
+          "scope": "integrations:write",
+          "destructive": false
+        }
+      ]
+    }
+  ]
+}
