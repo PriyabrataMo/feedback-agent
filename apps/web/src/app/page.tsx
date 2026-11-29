@@ -1,109 +1,134 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
 import { WaitlistForm } from "@/components/landing/waitlist-form";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import {
+  CANONICAL_URL as SITE_URL,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+} from "@/lib/site";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  openGraph: { url: "/" },
+};
 
 const workflow = [
   {
     actor: "Your team",
-    title: "Embed the reporting button",
-    body: "Add the Showbug loader to your web app. The heavier session code loads only after someone opens the widget.",
+    title: "Add the Report a problem button",
+    body: "Add one script tag or the React component to your web app. The loader is about 7 KB compressed; the recording code loads only when someone opens the widget.",
     detail: '<script src="…/loader.js" data-key="pk_…">',
   },
   {
     actor: "Your customer",
-    title: "Show and describe the problem",
-    body: "The customer chooses a browser tab, approves screen and microphone access, and explains what went wrong in their own words.",
+    title: "Talk through the problem",
+    body: "The customer shares the browser tab and the microphone, then explains what went wrong in their own words. Nothing is recorded before they allow it.",
     detail: "The browser permission prompt is always visible.",
   },
   {
     actor: "Showbug",
-    title: "Ask for what is missing",
-    body: "The assistant can ask about the expected result, frequency, or last action while the customer and the broken state are still available.",
+    title: "Ask the follow-up questions",
+    body: "A voice agent that sees the screen asks what a developer would: what they expected, how often it happens, and what they did just before.",
     detail: "“What did you expect after clicking Export?”",
   },
   {
     actor: "Your team",
-    title: "Review one organized report",
-    body: "The prototype brings the conversation, recording, replay, browser context, and selected diagnostics into a structured draft.",
-    detail: "A review-before-delivery gate is being prepared for pilots.",
+    title: "Get one complete bug report",
+    body: "The session lands in your dashboard with a summary and steps to reproduce, and a ticket is created in Linear, GitHub Issues or your webhook.",
+    detail: "Recording, replay, transcript, console and network in one place.",
   },
 ];
 
 const reportParts = [
   {
-    label: "Problem summary",
-    body: "What the customer tried, what happened, and what they expected—when the conversation provides it.",
+    label: "Summary, expected and actual",
+    body: "What the customer tried, what happened and what they expected, with a severity, written from the conversation and the session.",
   },
   {
-    label: "Suggested reproduction steps",
-    body: "A draft derived from the customer’s words and recent clicks, clearly marked for verification.",
+    label: "Suggested steps to reproduce",
+    body: "Drafted from the customer’s words and their last clicks and route changes. Verify them before you rely on them.",
   },
   {
-    label: "Page and browser context",
-    body: "The page path, browser details, and pseudonymous user or account context when your app supplies it.",
+    label: "Screen recording with audio",
+    body: "The shared tab with the customer’s voice and the agent’s, so you see the timing and the visual state.",
   },
   {
-    label: "Selected diagnostics",
-    body: "Bounded console errors and failed-request metadata. Request headers and bodies are not collected.",
+    label: "Session replay",
+    body: "A DOM replay of the page to inspect clicks and page changes next to the transcript.",
   },
   {
-    label: "Conversation transcript",
-    body: "The customer’s explanation and the assistant’s follow-up questions in one timeline.",
+    label: "Console and network logs",
+    body: "Console messages, and the method, address, status and timing of fetch and XHR requests. Headers and bodies are never collected.",
   },
   {
-    label: "Recording and DOM replay",
-    body: "Two different views of the session, with different privacy properties and capture limits.",
+    label: "Transcript and context",
+    body: "What the customer and the agent said, the page address, the browser, and the user you identify if you choose to.",
+  },
+];
+
+const destinations = [
+  {
+    title: "Linear",
+    body: "Connect a workspace and pick a team. Each report becomes an issue with the summary, steps and a link to the session.",
+  },
+  {
+    title: "GitHub Issues",
+    body: "Install the GitHub App or use a fine-grained token, then choose the repository reports go to.",
+  },
+  {
+    title: "Webhook",
+    body: "Send a signed JSON event to your own endpoint, for a help desk, a chat channel or anything else.",
   },
 ];
 
 const statusRows = [
   {
-    status: "Working prototype",
+    status: "Working today",
     tone: "ready",
-    body: "Embeddable widget, explicit screen and mic capture, live voice follow-ups, transcript, recording, DOM replay, diagnostics, and structured draft generation.",
+    body: "Embeddable widget, voice follow-up questions, screen recording, session replay, transcript, console and network diagnostics, written summaries, a team dashboard, and a REST API, CLI and MCP server.",
   },
   {
     status: "Implemented; validation left",
     tone: "testing",
-    body: "Linear and signed-webhook delivery adapters are covered by automated tests, but have not been verified with an external pilot customer.",
+    body: "Linear, GitHub Issues and signed-webhook delivery are covered by automated tests, and still need validation with external pilot customers.",
   },
   {
-    status: "Before external pilots",
+    status: "Early access",
     tone: "building",
-    body: "Review and approval, authenticated tenant access, deletion and retention controls, production storage, and remaining security hardening.",
+    body: "Access is by invitation from the waitlist while we check report quality with design partners.",
   },
   {
     status: "Not supported yet",
     tone: "later",
-    body: "Jira or GitHub delivery, mobile reporting, Safari and Firefox, complete pixel redaction, regulated-data use cases, and self-serve signup.",
+    body: "Jira, mobile apps, Safari and Firefox, regulated-data use cases, and published pricing.",
   },
 ];
 
 const faqs = [
   {
     q: "How much work is installation?",
-    a: "The current prototype starts with one loader script and a project key. A pilot also needs an allowed-domain setup and agreement on where the button appears. We will scope that setup with each design partner rather than promise a one-click production rollout.",
+    a: "Add one script tag with your project’s public key, or the React component, and list the domains the widget may run on. The install guide covers plain HTML, React and the Next.js App Router.",
   },
   {
     q: "What does the customer have to do?",
-    a: "They open the widget, read the capture notice, and approve the browser’s screen-share and microphone prompts. They choose the tab to share and can stop at any time. Showbug cannot record silently or bypass those browser permissions.",
+    a: "They click Report a problem, read the capture notice, and approve the browser’s tab-sharing and microphone prompts. They choose the tab to share and can stop at any time. Showbug cannot record silently or bypass those browser permissions.",
   },
   {
-    q: "Does this replace our support tool or issue tracker?",
-    a: "No. Showbug is intended to improve the handoff into the tools your team already uses. Support can keep the customer conversation, and engineering can keep its tracker; Showbug focuses on collecting missing bug context before the report reaches them.",
+    q: "Is Showbug a customer feedback tool or a bug tracker?",
+    a: "Neither, exactly. It is a bug reporting widget: it collects problem reports, not surveys or feature votes, and it sends them to the tracker you already use. Customers get a quick way to show what broke and feel heard; your team gets a report it can act on.",
   },
   {
     q: "Which browsers and trackers are supported?",
-    a: "The pilot target is desktop Chrome. Linear and signed-webhook delivery are implemented but still need real-customer validation. Jira, GitHub Issues, Safari, Firefox, and mobile are not currently supported pilot claims.",
+    a: "Desktop Chrome. Other Chromium browsers such as Edge should work but are not tested; where recording is not possible, the button is not shown. Reports can create issues in Linear or GitHub Issues, or go to your own webhook. Jira, Safari, Firefox and mobile are not supported.",
   },
   {
     q: "What data is captured, and where does it go?",
-    a: "During the prototype conversation, microphone audio and selected screen frames are processed by OpenAI’s Realtime API. Showbug also stores the transcript, recording, DOM replay, page path, and bounded diagnostic metadata. Production retention, deletion, and storage terms are not finalized, so sensitive or regulated routes are excluded from the intended pilots.",
+    a: "The tab video with audio, a page replay, the transcript, console messages, request metadata without headers or bodies, the last clicks and the page address. Recordings and replays are stored in Amazon S3 in the Mumbai region and deleted after 30 days. OpenAI runs the voice agent and writes the summary; your tracker receives the ticket.",
   },
   {
-    q: "Are sensitive fields redacted from everything?",
-    a: "No. Form inputs are masked in the DOM replay, and elements marked data-private are excluded from replay and click capture. The screen recording contains the visible pixels in the tab the customer selected. Pixel-level redaction is not built, so payment, health, banking, credential, and secret-management screens are not appropriate for the current product.",
+    q: "Are sensitive fields redacted?",
+    a: "Text fields, editors, card numbers and elements you mark are painted over in the video and masked in the replay. Other page text, such as names and balances, is recorded as shown unless you mark it or turn on masking for all text. Keep the widget off pages whose visible text must never be recorded.",
   },
   {
     q: "What happens when I join the waitlist?",
@@ -133,6 +158,34 @@ const jsonLd = {
       description: SITE_DESCRIPTION,
       inLanguage: "en",
       publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${SITE_URL}/#app`,
+      name: SITE_NAME,
+      url: SITE_URL,
+      description: SITE_DESCRIPTION,
+      applicationCategory: "DeveloperApplication",
+      applicationSubCategory: "Bug reporting",
+      operatingSystem: "Web browser (desktop Chrome)",
+      featureList: [
+        "Voice bug reporting with follow-up questions",
+        "Screen recording with audio",
+        "Session replay",
+        "Console and network diagnostics",
+        "Transcript and written summary",
+        "Linear, GitHub Issues and webhook delivery",
+      ],
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${SITE_URL}/#faq`,
+      mainEntity: faqs.map((faq) => ({
+        "@type": "Question",
+        name: faq.q,
+        acceptedAnswer: { "@type": "Answer", text: faq.a },
+      })),
     },
   ],
 };
@@ -359,8 +412,8 @@ export default function Home() {
             <a className="sb-nav-link" href="#report">
               The report
             </a>
-            <a className="sb-nav-link" href="#fit">
-              Fit
+            <a className="sb-nav-link" href="#integrations">
+              Integrations
             </a>
             <a className="sb-nav-link" href="#questions">
               Questions
@@ -396,14 +449,15 @@ export default function Home() {
                 Pre-launch · waitlist open
               </p>
               <h1 className="mt-7 max-w-3xl font-display text-[clamp(2.75rem,5.25vw,4.75rem)] font-bold leading-[1.04] tracking-[-0.035em]">
-                Get missing bug context before your team has to{" "}
-                <span className="sb-inspect">ask.</span>
+                Voice bug reporting that gets the context before your team has
+                to <span className="sb-inspect">ask.</span>
               </h1>
               <p className="mt-7 max-w-2xl text-lg leading-relaxed text-sb-soft sm:text-xl">
-                Showbug is an embeddable bug-reporting assistant for B2B web
-                apps. It asks customers relevant questions while the problem is
-                still in front of them, then organizes the conversation, browser
-                context, and available evidence into a structured draft.
+                Showbug is a user feedback widget for SaaS. Customers click
+                “Report a problem” and talk; a voice agent asks the follow-up
+                questions, and your team gets one bug report with the screen
+                recording, session replay, transcript, console and network logs,
+                in Linear, GitHub Issues or a webhook.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                 <a
@@ -421,8 +475,14 @@ export default function Home() {
                 </a>
               </div>
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-sb-soft">
-                Email is all you need. Design-partner details are optional, and
-                no self-serve account is created.
+                Email is all you need. Want the details first?{" "}
+                <Link
+                  href="/docs"
+                  className="font-medium text-sb-ink underline underline-offset-4"
+                >
+                  Read the docs
+                </Link>
+                .
               </p>
             </div>
             <HeroEvidence />
@@ -434,7 +494,7 @@ export default function Home() {
             <div>
               <p className="sb-kicker">The problem</p>
               <h2 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl">
-                A vague report creates work for everyone after it
+                Vague bug reports create work for everyone after them
               </h2>
               <p className="mt-5 max-w-xl text-lg leading-relaxed text-sb-soft">
                 “Export is broken” may be true, but it does not tell support
@@ -503,7 +563,7 @@ export default function Home() {
                 id="workflow-heading"
                 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl"
               >
-                One reporting flow, with clear roles
+                How voice bug reporting works
               </h2>
               <p className="mt-5 text-lg leading-relaxed text-sb-soft">
                 Showbug sits between the first “something broke” and the handoff
@@ -553,12 +613,12 @@ export default function Home() {
                 id="report-heading"
                 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl"
               >
-                Give engineering a report, not a scavenger hunt
+                A session replay bug report engineers can act on
               </h2>
               <p className="mt-5 text-lg leading-relaxed text-sb-soft">
-                The draft keeps the customer’s account separate from machine-
-                collected evidence. It helps a reviewer see what is known, what
-                was inferred, and what may still need verification.
+                Each report keeps the customer’s own account next to the
+                evidence the browser collected, so a reviewer sees what is
+                known, what was inferred, and what still needs checking.
               </p>
               <dl className="mt-10 grid gap-x-8 gap-y-7 sm:grid-cols-2">
                 {reportParts.map((part) => (
@@ -584,7 +644,7 @@ export default function Home() {
             <div className="max-w-3xl">
               <p className="sb-kicker">Capture, explained plainly</p>
               <h2 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl">
-                A recording and a replay are not the same thing
+                Screen recording vs. session replay, and what each hides
               </h2>
               <p className="mt-5 text-lg leading-relaxed text-sb-soft">
                 The distinction matters when you evaluate diagnostic value,
@@ -602,20 +662,20 @@ export default function Home() {
                   </h3>
                 </div>
                 <p className="mt-5 leading-relaxed text-sb-soft">
-                  A video of the pixels in the browser tab the customer chose,
-                  mixed with microphone and assistant audio. It helps reviewers
-                  see timing and visual state.
+                  A video of the browser tab the customer chose, with their
+                  voice and the agent’s. It helps reviewers see timing and
+                  visual state.
                 </p>
                 <ul className="mt-6 space-y-3 text-sm leading-relaxed text-sb-soft">
                   <li className="border-l-2 border-sb-mark pl-3">
-                    Requires the browser’s screen and mic permission prompts.
+                    Requires the browser’s tab-sharing and microphone prompts.
                   </li>
                   <li className="border-l-2 border-sb-mark pl-3">
-                    Contains visible pixels; DOM masking does not redact the
-                    video.
+                    Text fields, editors, card numbers and marked elements are
+                    painted over before a frame is recorded.
                   </li>
                   <li className="border-l-2 border-sb-mark pl-3">
-                    Current prototype rejects window or whole-monitor capture.
+                    Other page text is recorded as shown unless you mark it.
                   </li>
                 </ul>
               </article>
@@ -635,19 +695,79 @@ export default function Home() {
                 </p>
                 <ul className="mt-6 space-y-3 text-sm leading-relaxed text-sb-soft">
                   <li className="border-l-2 border-sb-mark pl-3">
-                    Masks form inputs and excludes elements marked data-private.
+                    Masks form fields and editors, and redacts card numbers.
+                  </li>
+                  <li className="border-l-2 border-sb-mark pl-3">
+                    Leaves out elements marked data-showbug-block or
+                    data-private.
                   </li>
                   <li className="border-l-2 border-sb-mark pl-3">
                     May not faithfully reproduce canvas, video, or cross-origin
                     content.
                   </li>
-                  <li className="border-l-2 border-sb-mark pl-3">
-                    Masking applies to the replay, not the raw screen recording.
-                  </li>
                 </ul>
               </article>
             </div>
+            <p className="mt-8 text-sm leading-relaxed text-sb-soft">
+              The full list is in{" "}
+              <Link
+                href="/docs/privacy"
+                className="font-medium text-sb-ink underline underline-offset-4"
+              >
+                Privacy and masking
+              </Link>
+              : what is recorded, what is hidden by default, and how to mask
+              more.
+            </p>
           </div>
+        </section>
+
+        <section
+          id="integrations"
+          aria-labelledby="integrations-heading"
+          className="scroll-mt-24 mx-auto max-w-7xl px-5 py-20 sm:px-8 lg:py-28"
+        >
+          <div className="max-w-3xl">
+            <p className="sb-kicker">Integrations</p>
+            <h2
+              id="integrations-heading"
+              className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl"
+            >
+              Send bug reports to Linear, GitHub Issues or a webhook
+            </h2>
+            <p className="mt-5 text-lg leading-relaxed text-sb-soft">
+              Reports go where your engineers already work. Connect a
+              destination per project, and read the delivery log when you need
+              to check one.
+            </p>
+          </div>
+          <ul className="mt-12 grid gap-5 md:grid-cols-3">
+            {destinations.map((d) => (
+              <li
+                key={d.title}
+                className="rounded-2xl border border-sb-line bg-sb-surface p-6"
+              >
+                <h3 className="font-display text-2xl font-semibold">
+                  {d.title}
+                </h3>
+                <p className="mt-3 leading-relaxed text-sb-soft">{d.body}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm font-medium">
+            <Link
+              href="/docs/integrations"
+              className="underline underline-offset-4"
+            >
+              Set up an integration
+            </Link>
+            <Link href="/docs/install" className="underline underline-offset-4">
+              Install the widget
+            </Link>
+            <Link href="/docs/mcp" className="underline underline-offset-4">
+              Manage Showbug from an AI agent (MCP)
+            </Link>
+          </p>
         </section>
 
         <section
@@ -657,17 +777,18 @@ export default function Home() {
         >
           <div className="grid gap-12 lg:grid-cols-[0.75fr_1.25fr] lg:gap-20">
             <div>
-              <p className="sb-kicker">Best pilot fit</p>
+              <p className="sb-kicker">Who it is for</p>
               <h2
                 id="fit-heading"
                 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl"
               >
-                Built for the handoff between customers and engineers
+                A bug report tool for B2B SaaS teams
               </h2>
               <p className="mt-5 text-lg leading-relaxed text-sb-soft">
-                The customer uses the widget. Support and engineering review the
-                result. A founder, support lead, or engineering lead typically
-                owns the decision to pilot it.
+                For SaaS teams and B2B vendors who want customers to feel heard
+                when something breaks, and engineers to get reports they can act
+                on. The customer uses the widget; support and engineering review
+                the result.
               </p>
             </div>
             <div className="grid gap-5 sm:grid-cols-2">
@@ -677,10 +798,10 @@ export default function Home() {
                 </p>
                 <ul className="mt-6 space-y-4">
                   {[
-                    "B2B SaaS with an authenticated browser app",
-                    "Roughly 5–50 engineers",
+                    "B2B SaaS with a browser app customers sign into",
                     "Support relays vague reports to engineering",
-                    "Low-sensitivity routes and pilot accounts",
+                    "Bugs tracked in Linear or GitHub Issues",
+                    "Customers on desktop Chrome or Edge",
                     "A team willing to review report quality with us",
                   ].map((item) => (
                     <li key={item} className="flex gap-3 leading-relaxed">
@@ -699,8 +820,8 @@ export default function Home() {
                 </p>
                 <ul className="mt-6 space-y-4">
                   {[
-                    "Payment, health, banking, or credential screens",
-                    "Mobile-first products or non-Chrome requirements",
+                    "Pages whose visible text must never be recorded",
+                    "Mobile apps, Safari or Firefox",
                     "Silent or background recording",
                     "Guaranteed reproduction or root-cause diagnosis",
                     "A replacement for support or issue tracking",
@@ -728,12 +849,11 @@ export default function Home() {
               <div>
                 <p className="sb-kicker">Availability</p>
                 <h2 className="mt-3 font-display text-4xl font-bold tracking-tight">
-                  What works, and what still needs work
+                  What works today, and what does not yet
                 </h2>
                 <p className="mt-5 leading-relaxed text-sb-soft">
-                  This is a pre-launch product, not a finished self-serve SaaS.
-                  Pilot access depends on the remaining privacy, review, and
-                  production-readiness work.
+                  Showbug is pre-launch. This is what you can rely on now, and
+                  what we do not claim yet.
                 </p>
               </div>
               <div className="divide-y divide-sb-line border-y border-sb-line">
@@ -762,13 +882,23 @@ export default function Home() {
         >
           <div className="grid gap-12 lg:grid-cols-[0.7fr_1.3fr] lg:gap-20">
             <div>
-              <p className="sb-kicker">Buyer questions</p>
+              <p className="sb-kicker">Questions</p>
               <h2
                 id="questions-heading"
                 className="mt-3 font-display text-4xl font-bold tracking-tight sm:text-5xl"
               >
-                Details before you join
+                Frequently asked questions
               </h2>
+              <p className="mt-5 leading-relaxed text-sb-soft">
+                More answers on storage, retention and deletion are in the{" "}
+                <Link
+                  href="/docs/faq"
+                  className="font-medium text-sb-ink underline underline-offset-4"
+                >
+                  docs FAQ
+                </Link>
+                .
+              </p>
             </div>
             <div className="divide-y divide-sb-line border-y border-sb-line">
               {faqs.map((faq) => (
@@ -845,8 +975,8 @@ export default function Home() {
             <a className="hover:text-sb-ink" href="#how-it-works">
               How it works
             </a>
-            <a className="hover:text-sb-ink" href="#fit">
-              Pilot fit
+            <a className="hover:text-sb-ink" href="#integrations">
+              Integrations
             </a>
             <a className="hover:text-sb-ink" href="#questions">
               Questions
@@ -856,6 +986,12 @@ export default function Home() {
             </a>
             <Link className="hover:text-sb-ink" href="/docs">
               Docs
+            </Link>
+            <Link className="hover:text-sb-ink" href="/docs/install">
+              Install guide
+            </Link>
+            <Link className="hover:text-sb-ink" href="/docs/privacy">
+              Privacy and masking
             </Link>
             <Link className="hover:text-sb-ink" href="/login">
               Sign in
