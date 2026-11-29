@@ -133,7 +133,9 @@ test.describe("the CLI's browser sign-in", () => {
       ),
     ).toBeVisible();
     await expect(
-      page.getByText("View recorded sessions, replays and tickets."),
+      page.getByText(
+        "View recorded sessions, replays, tickets, their facets and the trends.",
+      ),
     ).toBeVisible();
     await expect(page.getByText("expires after 7 days")).toBeVisible();
 

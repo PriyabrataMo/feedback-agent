@@ -7,6 +7,10 @@ import { expect, test } from "../support/fixtures";
 import { expectRows } from "../support/sessions";
 
 const ORIGIN = "https://shop.test";
+/** Something the reporter said: a session that reported nothing is not sent to any integration. */
+const SAID = [
+  { role: "user" as const, text: "The pay button does nothing", at: 1 },
+];
 
 test("Insights shows the reports by severity, and a breakdown opens its sessions @local", async ({
   owner,
@@ -270,7 +274,11 @@ test("post reports to Slack, test the channel, and hold back the low ones @local
   });
 
   await test.step("a finished report is posted to the channel", async () => {
-    await record(project, { url: `${ORIGIN}/pay`, userId: "dana" });
+    await record(project, {
+      url: `${ORIGIN}/pay`,
+      userId: "dana",
+      transcript: SAID,
+    });
     await expect.poll(async () => (await posts()).length).toBe(2);
     const [, report] = await posts();
     expect(JSON.stringify(report)).toContain("/dashboard/");
@@ -279,7 +287,11 @@ test("post reports to Slack, test the channel, and hold back the low ones @local
   await test.step("only high and critical reports, when it is set so", async () => {
     await act.select(destinations.getByLabel("Post"), "high");
     await expect(page.getByText("Saved")).toBeVisible();
-    await record(project, { url: `${ORIGIN}/cart`, userId: "eve" });
+    await record(project, {
+      url: `${ORIGIN}/cart`,
+      userId: "eve",
+      transcript: SAID,
+    });
     // The fallback summary of the e2e stack rates nothing high: the report is skipped, not posted.
     await expect
       .poll(() =>
