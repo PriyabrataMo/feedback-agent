@@ -183,8 +183,8 @@ export function ConsoleList({
       {items.length === 0 ? (
         <Empty>
           {errorsOnly
-            ? "No console errors were captured."
-            : "No console output or page loads were captured."}
+            ? "No console errors during the report."
+            : "This page logged nothing during the report."}
         </Empty>
       ) : (
         <ol ref={list} className={LIST} aria-label="Console">
@@ -271,8 +271,8 @@ export function NetworkList({
       {items.length === 0 ? (
         <Empty>
           {errorsOnly
-            ? "No failed requests were captured."
-            : "No network requests were captured."}
+            ? "No failed requests during the report."
+            : "No requests during the report."}
         </Empty>
       ) : (
         <>

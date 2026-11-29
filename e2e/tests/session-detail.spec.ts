@@ -285,11 +285,11 @@ test.describe("session detail", () => {
     await expect(page.getByText("No transcript captured.")).toBeVisible();
     await page.getByRole("tab", { name: /^Console/ }).click();
     await expect(
-      page.getByText("No console output or page loads were captured."),
+      page.getByText("This page logged nothing during the report."),
     ).toBeVisible();
     await page.getByRole("tab", { name: /^Network/ }).click();
     await expect(
-      page.getByText("No network requests were captured."),
+      page.getByText("No requests during the report."),
     ).toBeVisible();
     await expect(page.locator("video")).toHaveCount(0);
     // Nothing was said and the page showed nothing, so no ticket was made, and the Ticket section says why.
