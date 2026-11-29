@@ -160,6 +160,12 @@
           "destructive": false
         },
         {
+          "name": "get_install_snippet",
+          "does": "Get the script tag that installs the widget",
+          "scope": "keys:read",
+          "destructive": false
+        },
+        {
           "name": "revoke_project_key",
           "does": "Revoke an SDK key",
           "scope": "keys:write",

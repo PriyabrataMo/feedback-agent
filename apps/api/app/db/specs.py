@@ -169,6 +169,23 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             immutable=("user_id", "created_at", "expires_at"),
             lookup_keys=("_id", "user_id"),
         ),
+        # A terminal's request to sign in through a browser (app/tenancy/device_login.py). It exists before anyone
+        # is known, so it belongs to no tenant: found by the hash of the device code (`_id`, the terminal's poll) or
+        # of the short code a person types, never scanned. The new API token waits in it, sealed, until collected.
+        _spec(
+            "device_codes",
+            Kind.IDENTITY,
+            immutable=(
+                "user_code_hash",
+                "scopes",
+                "client_name",
+                "expires_in_days",
+                "created_at",
+                "expires_at",
+            ),
+            lookup_keys=("_id", "user_code_hash"),
+            secret_fields=("token_enc", "user_code_hash"),
+        ),
         _spec("schema_migrations", Kind.INTERNAL),
     )
 }

@@ -1,46 +1,14 @@
 import { readFileSync, rmSync } from "node:fs";
-import { type Client, type Query, usage } from "./client";
-import {
-  type Config,
-  type Settings,
-  TOKEN_RE,
-  configFile,
-  saveConfig,
-} from "./config";
-import { type Row, kv } from "./output";
+import { type Query, usage } from "./client";
+import { configFile, saveConfig } from "./config";
+import { doctor, showDoctor } from "./doctor";
+import { init, showInit, showSnippet, snippet } from "./init";
+import { login, showMe } from "./login";
+import type { Row } from "./output";
+import { type Ctx, type Flag, csv, f, str, strs } from "./types";
 
-export type Io = {
-  env: Record<string, string | undefined>;
-  out: (s: string) => void;
-  err: (s: string) => void;
-  /** stdin and stderr are terminals, so prompting is possible */
-  tty: boolean;
-  readStdin: () => Promise<string>;
-  ask: (prompt: string, hidden?: boolean) => Promise<string>;
-  sleep: (ms: number) => Promise<void>;
-};
-export type Vals = Record<
-  string,
-  string | boolean | (string | boolean)[] | undefined
->;
-export type Args = Record<string, string>;
-export type Flag = {
-  help: string;
-  arg?: string;
-  bool?: boolean;
-  multi?: boolean;
-  required?: boolean;
-};
-export type Ctx = {
-  io: Io;
-  a: Args;
-  v: Vals;
-  s: Settings;
-  file: Config;
-  client: Client;
-  clientFor: (token: string) => Client;
-  org: () => Promise<string>;
-};
+export type { Args, Ctx, Flag, Io, Vals } from "./types";
+export { str } from "./types";
 
 type Base = {
   /** Command words, then <positional names>: "keys revoke <project> <key>". */
@@ -57,8 +25,10 @@ type Base = {
   /** The list key in the answer, rendered as a table with `cols` (header -> dotted path). */
   items?: string;
   cols?: Record<string, string>;
-  note?: string;
+  note?: string | ((data: unknown) => string | undefined);
   show?: (data: unknown, c: Ctx) => string;
+  /** The exit code for an answer that is not an error (doctor: 1 when a check failed). Default 0. */
+  exit?: (data: unknown) => number;
 };
 type Http = {
   method: string | ((c: Ctx) => string);
@@ -74,16 +44,6 @@ export type HttpCmd = Cmd & Http;
 
 // --- helpers --------------------------------------------------------------------------------
 
-export const str = (x: unknown) => (typeof x === "string" ? x : undefined);
-const strs = (x: unknown) =>
-  Array.isArray(x)
-    ? x.filter((y): y is string => typeof y === "string")
-    : undefined;
-const csv = (x: unknown) =>
-  str(x)
-    ?.split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
 
 function bool(x: unknown, flag: string) {
   if (x === undefined) return undefined;
@@ -107,11 +67,6 @@ function limits(x: unknown) {
   }, {});
 }
 
-const f = (help: string, arg = "value", more: Partial<Flag> = {}): Flag => ({
-  help,
-  arg,
-  ...more,
-});
 
 export const PAGE: Record<string, Flag> = {
   limit: f("Page size", "n"),
@@ -121,52 +76,7 @@ export const PAGE: Record<string, Flag> = {
   }),
 };
 
-// --- login, logout, whoami ------------------------------------------------------------------
-
-type Me = {
-  user?: { name?: string | null; email?: string };
-  orgs?: { id: string; name: string; role?: string }[];
-  token?: {
-    id: string;
-    name: string;
-    scopes?: string[];
-    expiresAt?: string;
-  };
-};
-
-const showMe = (d: unknown) => {
-  const { user, orgs, token } = d as Me;
-  const org = orgs?.[0];
-  return kv({
-    user:
-      user &&
-      [user.name, user.email && `<${user.email}>`].filter(Boolean).join(" "),
-    org:
-      org && `${org.name} (${org.id})${org.role ? `, role ${org.role}` : ""}`,
-    token: token && `${token.name} (${token.id})`,
-    scopes: token?.scopes?.join(", "),
-    expires: token?.expiresAt,
-  });
-};
-
-async function login({ io, v, s, clientFor }: Ctx) {
-  const typed =
-    str(v.token) ||
-    io.env.SHOWBUG_TOKEN ||
-    (io.tty
-      ? await io.ask("Showbug API token: ", true)
-      : (await io.readStdin()).split(/\r?\n/)[0]);
-  const token = (typed ?? "").trim();
-  if (!TOKEN_RE.test(token))
-    throw usage(
-      token
-        ? "not a Showbug API token (expected sbp_ followed by 43 characters)"
-        : "no token: pass --token, set SHOWBUG_TOKEN or pipe it on stdin",
-    );
-  const me = (await clientFor(token)("GET", "/me")) as Me;
-  saveConfig(io.env, { apiUrl: s.apiUrl, token, org: me.orgs?.[0]?.id });
-  return me;
-}
+// --- logout ---------------------------------------------------------------------------------
 
 async function logout({ io, file }: Ctx) {
   if (file.apiUrl) saveConfig(io.env, { apiUrl: file.apiUrl });
@@ -201,7 +111,19 @@ const DELETE = route("DELETE");
 const DEFS: Def[] = [
   {
     usage: "login",
-    about: "Check an API token and save it (--token, SHOWBUG_TOKEN or stdin)",
+    about:
+      "Sign in from the browser (a one-time code you approve in the dashboard), or save a token you paste",
+    flags: {
+      scopes: f(
+        "What the new token may do: read-only (default), developer, full, or scope names separated by commas",
+        "scopes",
+      ),
+      name: f("Name of the new token (default: showbug CLI on <this host>)", "name"),
+      "expires-days": f("Days until the new token expires, 1-365 (default 30)", "n"),
+      "no-browser": f("Print the link instead of opening a browser", "", { bool: true }),
+      paste: f("Paste a token instead (asked without echo)", "", { bool: true }),
+      stdin: f("Read the token from the first line of stdin", "", { bool: true }),
+    },
     run: login,
     show: (d, c) => `${showMe(d)}\nsaved: ${configFile(c.io.env)}`,
   },
@@ -219,6 +141,50 @@ const DEFS: Def[] = [
       show: showMe,
     },
   ),
+
+  {
+    usage: "init",
+    about:
+      "Install Showbug in the app in this folder: detect the framework, pick or create a project, allow localhost, add the script",
+    flags: {
+      dir: f("The app's folder (default: this one)", "path"),
+      framework: f("Skip detection: next-app, next-pages, react or html", "name"),
+      project: f("Project id or name (default: the package name; created when missing)", "project"),
+      origin: f("Also allow this origin, e.g. https://app.example.com; repeatable", "url", {
+        multi: true,
+      }),
+      yes: f("Apply without asking (and replace a different key in .env.local)", "", {
+        bool: true,
+      }),
+      "dry-run": f("Show what would change and change nothing", "", { bool: true }),
+      "no-browser": f("If a sign-in is needed, print the link instead of opening a browser", "", {
+        bool: true,
+      }),
+    },
+    run: init,
+    show: showInit,
+  },
+  {
+    usage: "doctor",
+    about:
+      "Check the setup: config, token, API, organisation, and with --project its keys and origins; prints a fix for each problem",
+    flags: {
+      project: f("Also check this project's keys and allowed origins (id or name)", "project"),
+      url: f("Also check this page: it loads, carries a live key, and its origin is allowed", "url"),
+    },
+    run: doctor,
+    show: showDoctor,
+    exit: (d) => ((d as Row).ok === true ? 0 : 1),
+  },
+  {
+    usage: "snippet <project>",
+    about: "Print the script tag that installs the widget (project id or name)",
+    flags: {
+      framework: f("html (default), next-app or react", "name"),
+    },
+    run: snippet,
+    show: showSnippet,
+  },
 
   GET("projects list", "List projects", `${O}/projects`, {
     items: "projects",

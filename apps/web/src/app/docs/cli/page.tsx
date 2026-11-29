@@ -36,6 +36,14 @@ const LOGIN_STDIN = `printf '%s\\n' "$TOKEN" | showbug login`;
 
 const LOGIN_OTHER = `showbug login --api-url ${API_ORIGIN}`;
 
+const LOGIN_PASTE = `showbug login --scopes developer   # or full, or scope names
+showbug login --paste               # paste a token you made in the dashboard`;
+
+const INIT = `cd my-app
+showbug init                 # asks which project, shows the diff, asks once
+showbug init --yes --origin https://shop.example.com
+showbug doctor --project prj_… --url http://localhost:3000`;
+
 const API_CALL = `showbug api GET '/orgs/{org}/projects'
 showbug api POST '/orgs/{org}/projects' --data '{"name": "Docs site"}'`;
 
@@ -95,12 +103,36 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
   {
     title: "Sign in",
     commands: [
-      ["login", "Check an API token and save it.", "any"],
+      [
+        "login [--scopes <preset>] [--paste]",
+        "Sign in from the browser with a one-time code, or save a token you paste.",
+        "any",
+      ],
       ["logout", "Delete the saved token.", "local"],
       [
         "whoami",
         "Show the user, organisation, scopes and expiry of the token.",
         "any",
+      ],
+    ],
+  },
+  {
+    title: "Install and check",
+    commands: [
+      [
+        "init [--project <project>] [--origin <url>] [--yes] [--dry-run]",
+        "Install the widget in the app in this folder: detect the framework, pick or create the project, allow its localhost origin, add the script. Shows a diff first.",
+        "projects:write, keys:write",
+      ],
+      [
+        "doctor [--project <project>] [--url <url>]",
+        "Check the config, the API, the token and, with flags, the project’s keys and origins and a page. Prints a fix for each problem; exits 1 if one failed.",
+        "any",
+      ],
+      [
+        "snippet <project> [--framework <name>]",
+        "Print the script tag, with a live key, to add by hand.",
+        "keys:read",
       ],
     ],
   },
@@ -344,15 +376,18 @@ export default function CliPage() {
       </Section>
 
       <Section id="login" title="Signing in and configuration">
-        <p>
-          Create a token under <strong>Settings → API tokens</strong> (see{" "}
-          <A href="/docs/api-tokens">API tokens</A>), then:
-        </p>
         <CodeBlock code={LOGIN} />
         <p>
-          <C>showbug login</C> asks for the token, hides what you type, checks
-          the token with the API and saves it. <C>whoami</C> shows who the token
-          acts for:
+          <C>showbug login</C> opens the dashboard with a short code. Check the
+          code matches the one in your terminal, choose the organisation and
+          approve; the CLI saves the new API token. The code lasts ten minutes
+          and works once. The token is read-only unless you ask for more, and
+          you can revoke it under <strong>Settings → API tokens</strong> (see{" "}
+          <A href="/docs/api-tokens">API tokens</A>):
+        </p>
+        <CodeBlock code={LOGIN_PASTE} />
+        <p>
+          <C>whoami</C> shows who the token acts for:
         </p>
         <CodeBlock code={WHOAMI} />
         <p>
@@ -370,6 +405,15 @@ export default function CliPage() {
         <p>
           <C>showbug logout</C> deletes the saved token.
         </p>
+        <p>
+          In an app’s folder, <C>showbug init</C> detects Next.js, React or
+          plain HTML, picks or creates the project, allows the dev server’s
+          localhost origin and adds the script (in Next.js, the public key goes
+          in <C>.env.local</C>). <C>showbug doctor</C> checks the config, the
+          token, the API, the project’s keys and origins and, with <C>--url</C>,
+          the page itself, and prints a fix for each problem.
+        </p>
+        <CodeBlock code={INIT} />
         <RefTable
           head={["Setting", "Flag", "Environment variable", "Default"]}
           rows={[

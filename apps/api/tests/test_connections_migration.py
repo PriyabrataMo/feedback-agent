@@ -318,7 +318,7 @@ async def test_a_wrong_key_stops_the_migration_and_it_runs_once_the_key_is_right
     assert await database["connections"].count_documents({}) == 0
 
     monkeypatch.setenv("SECRETS_KEY", right)
-    assert await apply_pending(database, MIGRATIONS) == ["0007"]
+    assert await apply_pending(database, MIGRATIONS) == [m.version for m in MIGRATIONS[6:]]
     assert await database["destinations"].count_documents({"connection_id": {"$exists": True}}) == 2
 
 

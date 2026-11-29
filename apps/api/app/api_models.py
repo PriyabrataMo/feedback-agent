@@ -77,6 +77,10 @@ class Me(Model):
     user: User
     orgs: list[OrgSummary]
     token: TokenInfo | None = None
+    apiUrl: str | None = None
+    loaderUrl: str | None = None
+    dashboardUrl: str | None = None
+    docsUrl: str | None = None
 
 
 class Member(Model):
@@ -199,6 +203,21 @@ class ProjectKey(Model):
 
 class ProjectKeys(Model):
     keys: list[ProjectKey]
+
+
+class InstallSnippet(Model):
+    projectId: str = Field(examples=["prj_0123456789abcdef"])
+    keyId: str = Field(examples=["key_0123456789abcdef"])
+    publicKey: str = Field(examples=["pk_AbCd1234"])
+    loaderUrl: str = Field(examples=["https://showbugai.com/sdk/loader.js"])
+    apiUrl: str = Field(examples=["https://api.showbugai.com"])
+    html: str = Field(
+        description="The tag to put before </body> on every page that should show the widget."
+    )
+    nextApp: str = Field(
+        description="For a Next.js app router: the Script element for app/layout.tsx (needs "
+        '`import Script from "next/script"`).'
+    )
 
 
 class Project(Model):
