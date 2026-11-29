@@ -9,7 +9,7 @@ import { CLIP, DATA_DIR } from "./env";
 export default async function globalSetup() {
   if (fs.existsSync(CLIP)) return;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ["--mute-audio"] });
   try {
     const page = await browser.newPage();
     const base64 = await page.evaluate(async () => {
