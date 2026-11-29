@@ -124,7 +124,7 @@ const faqs = [
   },
   {
     q: "What data is captured, and where does it go?",
-    a: "The tab video with audio, a page replay, the transcript, console messages, request metadata without headers or bodies, the last clicks and the page address. Recordings and replays are stored in Amazon S3 in the Mumbai region and deleted after 30 days. OpenAI runs the voice agent and writes the summary; your tracker receives the ticket.",
+    a: "The tab video with audio, a page replay, the transcript, console messages, request metadata without headers or bodies, the last clicks and the page address. Recordings and replays are stored in Amazon S3 in the Mumbai region and kept for up to 90 days (you choose), longer on request. OpenAI runs the voice agent and writes the summary; your tracker receives the ticket.",
   },
   {
     q: "Are sensitive fields redacted?",

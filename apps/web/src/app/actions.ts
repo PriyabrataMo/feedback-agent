@@ -6,6 +6,7 @@ import type {
   NotificationPreferences,
   NotificationSwitch,
 } from "@/lib/insights";
+import { deletedPath, type Retention } from "@/lib/retention";
 import {
   errorMessage,
   messageFor,
@@ -150,6 +151,34 @@ export async function renameOrg(orgId: string, name: string) {
   return attempt(() =>
     authed<Org>(`/orgs/${seg(orgId)}`, { method: "PATCH", body: { name } }),
   );
+}
+
+/** One of the retention's choices. Owners only; the API decides. */
+export async function setRetention(orgId: string, days: number) {
+  return attempt(() =>
+    authed<Retention>(`/orgs/${seg(orgId)}/retention`, {
+      method: "PUT",
+      body: { days },
+    }),
+  );
+}
+
+/**
+ * Owner only. The organisation is hidden at once and erased after a grace period, so on success this leaves for a
+ * page of its own that says when: nothing under the organisation can be shown any more.
+ */
+export async function deleteOrg(
+  orgId: string,
+  confirm: string,
+): Promise<Result> {
+  const result = await attempt(() =>
+    authed<{ status: string; purgeAfter: string }>(`/orgs/${seg(orgId)}`, {
+      method: "DELETE",
+      body: { confirm },
+    }),
+  );
+  if (!result.ok) return result;
+  redirect(deletedPath(orgId, result.data.purgeAfter));
 }
 
 // ---- Members and invites ----------------------------------------------------------------------

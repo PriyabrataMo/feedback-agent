@@ -37,7 +37,7 @@ from ..api_models import (
     UpdateProjectBody,
 )
 from ..state import ServicesDep
-from ..tenancy import accounts, audit, orgs, projects
+from ..tenancy import accounts, audit, lifecycle, orgs, projects
 from ..tenancy.errors import Conflict
 from .deps import (
     ActorDep,
@@ -52,6 +52,8 @@ from .deps import (
     MemberLeave,
     MembersRead,
     MembersWrite,
+    OrgAdmin,
+    OrgOwner,
     OrgRead,
     OrgWrite,
     ProjectsRead,
@@ -166,6 +168,30 @@ async def rename_org(
     body: Body, access: OrgWrite, actor: ActorDep, services: ServicesDep
 ) -> dict[str, Any]:
     return await orgs.rename_org(services, actor, access, body.get("name"))
+
+
+# Not in the machine API's document: the dashboard's settings page, for signed-in people only.
+
+
+@router.get("/orgs/{org_id}/retention", include_in_schema=False)
+async def get_retention(access: OrgAdmin) -> dict[str, Any]:
+    return lifecycle.retention_view(access.org)
+
+
+@router.put("/orgs/{org_id}/retention", include_in_schema=False)
+async def set_retention(
+    body: Body, access: OrgOwner, actor: ActorDep, services: ServicesDep
+) -> dict[str, Any]:
+    """Owner only, and only one of the choices (a longer retention is the operator's: app/cli.py set-retention)."""
+    return await lifecycle.set_retention(services, actor, access, body.get("days"))
+
+
+@router.delete("/orgs/{org_id}", status_code=202, include_in_schema=False)
+async def delete_org(
+    body: Body, access: OrgOwner, actor: ActorDep, services: ServicesDep
+) -> dict[str, Any]:
+    """Owner only. Marks the org deleting at once and purges it after a grace period (tenancy/lifecycle.py)."""
+    return await lifecycle.request_deletion(services, actor, access, body.get("confirm"))
 
 
 # --- members and invites ----------------------------------------------------------------------------

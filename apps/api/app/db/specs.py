@@ -102,6 +102,9 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             immutable=("kind", "key", "invite_id", "to", "created_at"),
             secret_fields=("token_enc",),
         ),
+        # The rest of the worker's work: finalise a recording, expire old sessions, purge a deleted org.
+        # A job is org-wide, or a project's when it is about one of its sessions.
+        _spec("jobs", Kind.ORG, immutable=("kind", "key", "created_at"), project_aware=True),
         # A token's secret is only ever matched by its hash (the `api_token_lookup` door), never read.
         _spec(
             "api_tokens",

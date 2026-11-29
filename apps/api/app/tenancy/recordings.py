@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from ..db import DuplicateKey, Mongo
 from ..integrations.queue import TRACKERS, new_delivery, wants
 from ..sessions import Session, SessionStore, is_empty_report
+from . import jobs
 from .scope import OrgScope, ProjectScope
 
 log = logging.getLogger("showbug.sessions")
@@ -52,6 +53,7 @@ def session_of(row: dict[str, Any]) -> Session:
         assignee_id=row.get("assignee_id"),
         priority=row.get("priority"),
         env=row.get("env"),
+        final=row.get("final"),
     )
 
 
@@ -247,6 +249,8 @@ class MongoSessions:
                 await views.coll("deliveries").insert_one(
                     new_delivery(destination, id, "session.completed", now)
                 )
+            # The recording becomes two objects once its last chunk can no longer arrive (tenancy/finalize.py).
+            await views.coll("jobs").insert_one(jobs.finalize_job(id, now))
             return True
 
         return await self._mongo.transaction(body)

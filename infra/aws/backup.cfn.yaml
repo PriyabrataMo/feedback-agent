@@ -1,0 +1,257 @@
+# Intrinsic functions are written in long form (Ref:, Fn::Sub:, Fn::GetAtt:) on purpose, as in storage.cfn.yaml. The short
+# forms (!Ref, !Sub) are YAML tags, and the check-yaml hook in .pre-commit-config.yaml cannot parse them.
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  Showbug database backups. One private, versioned bucket encrypted with its own KMS key, and two managed policies that
+  this template attaches to nobody: WRITE for the backup job on the box (it can add backups and do nothing else) and READ
+  for the restore drill. Separate from the storage bucket, whose lifecycle rule deletes everything after RetentionDays.
+  Written without AWS access and not deployed: infra/aws/RUNBOOK.md has the apply order and what is untested.
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+    ConstraintDescription: Leave empty, or use 3-63 lowercase letters, digits and hyphens (no dots).
+    Description: >-
+      Leave empty to let CloudFormation generate a unique name (read it from the BucketName output). Bucket names are
+      global across all AWS accounts, so a fixed name can already be taken.
+
+  DailyRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 7
+    Description: How long a nightly archive (daily/) is kept.
+
+  MonthlyRetentionDays:
+    Type: Number
+    Default: 365
+    MinValue: 31
+    Description: >-
+      How long the first archive of each month (monthly/) is kept. 365 keeps twelve of them.
+
+  DeletedVersionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    Description: >-
+      Versioning keeps an archive that expired or was deleted for this many more days before S3 removes it for good.
+      That is the window in which a mistaken or malicious delete can still be undone.
+
+Conditions:
+  GenerateBucketName:
+    Fn::Equals:
+      - Ref: BucketName
+      - ""
+
+Resources:
+  # Losing this key means losing every backup, so it outlives the stack and a replacement never orphans the data.
+  # Rotation is on: S3 keeps decrypting old archives, KMS keeps the old key material.
+  Key:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the Showbug database backups.
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      # The account root statement lets IAM policies grant use of the key; the two managed policies below do.
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountRoot
+            Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: arn:aws:iam::${AWS::AccountId}:root
+            Action: "kms:*"
+            Resource: "*"
+      Tags:
+        - Key: app
+          Value: showbug
+
+  KeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/showbug-backup
+      TargetKeyId:
+        Ref: Key
+
+  Bucket:
+    Type: AWS::S3::Bucket
+    # The only copy of the database lives here after a bad day: deleting the stack must not delete it.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::If:
+          - GenerateBucketName
+          - Ref: AWS::NoValue
+          - Ref: BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # The bucket key makes S3 ask KMS once per bucket instead of once per object.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: "aws:kms"
+              KMSMasterKeyID:
+                Fn::GetAtt: [Key, Arn]
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          # S3 allows ExpiredObjectDeleteMarker only in a rule of its own, so expiry and housekeeping are separate.
+          - Id: daily-archives
+            Status: Enabled
+            Prefix: daily/
+            ExpirationInDays:
+              Ref: DailyRetentionDays
+            NoncurrentVersionExpiration:
+              NoncurrentDays:
+                Ref: DeletedVersionDays
+          - Id: monthly-archives
+            Status: Enabled
+            Prefix: monthly/
+            ExpirationInDays:
+              Ref: MonthlyRetentionDays
+            NoncurrentVersionExpiration:
+              NoncurrentDays:
+                Ref: DeletedVersionDays
+          - Id: housekeeping
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: app
+          Value: showbug
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - Fn::GetAtt: [Bucket, Arn]
+              - Fn::Sub: "${Bucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  # Attach to the instance role showbug-api-ec2 (it is not in a template): aws iam attach-role-policy, see the runbook.
+  # Put only. The job finds yesterday's size by listing, so it needs neither s3:GetObject nor s3:DeleteObject: a
+  # compromised box can add backups, but cannot read, overwrite-and-hide or remove the ones that exist.
+  WritePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Showbug backup job. Add archives under daily/ and monthly/, list them, publish the backup-age metric. No read, no delete.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PutArchives
+            Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:AbortMultipartUpload
+            Resource:
+              - Fn::Sub: "${Bucket.Arn}/daily/*"
+              - Fn::Sub: "${Bucket.Arn}/monthly/*"
+          - Sid: ListArchives
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              Fn::GetAtt: [Bucket, Arn]
+            Condition:
+              StringLike:
+                "s3:prefix":
+                  - "daily/*"
+                  - "monthly/*"
+          # kms:Decrypt as well: a multipart upload to a KMS-encrypted bucket needs it. Only through S3.
+          - Sid: EncryptThroughS3
+            Effect: Allow
+            Action:
+              - kms:GenerateDataKey
+              - kms:Decrypt
+            Resource:
+              Fn::GetAtt: [Key, Arn]
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  Fn::Sub: s3.${AWS::Region}.amazonaws.com
+          # The age of the newest backup, which the alarm in monitoring.cfn.yaml watches. PutMetricData has no
+          # resource-level permission, so the namespace is pinned with a condition.
+          - Sid: PublishBackupAge
+            Effect: Allow
+            Action: cloudwatch:PutMetricData
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "cloudwatch:namespace": Showbug/Backup
+
+  # For whoever runs scripts/restore-drill.sh with something other than an administrator profile (a CI role, say).
+  ReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Showbug restore drill. Read archives under daily/ and monthly/.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadArchives
+            Effect: Allow
+            Action: s3:GetObject
+            Resource:
+              - Fn::Sub: "${Bucket.Arn}/daily/*"
+              - Fn::Sub: "${Bucket.Arn}/monthly/*"
+          - Sid: ListArchives
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              Fn::GetAtt: [Bucket, Arn]
+            Condition:
+              StringLike:
+                "s3:prefix":
+                  - "daily/*"
+                  - "monthly/*"
+          - Sid: DecryptThroughS3
+            Effect: Allow
+            Action: kms:Decrypt
+            Resource:
+              Fn::GetAtt: [Key, Arn]
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  Fn::Sub: s3.${AWS::Region}.amazonaws.com
+
+Outputs:
+  BucketName:
+    Description: Set as BACKUP_BUCKET for the backup job and for scripts/restore-drill.sh.
+    Value:
+      Ref: Bucket
+  KeyArn:
+    Description: Set as BACKUP_KMS_KEY_ID for the backup job.
+    Value:
+      Fn::GetAtt: [Key, Arn]
+  WritePolicyArn:
+    Description: Attach to the instance role showbug-api-ec2.
+    Value:
+      Ref: WritePolicy
+  ReadPolicyArn:
+    Description: Attach to whoever runs the restore drill, if that is not an administrator.
+    Value:
+      Ref: ReadPolicy

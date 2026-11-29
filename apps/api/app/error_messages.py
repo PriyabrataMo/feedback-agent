@@ -32,6 +32,8 @@ MESSAGES: Final[dict[str, str]] = {
     "unsupported_media_type": "Send the body as application/json.",
     "conflict": "The request conflicts with the current state.",
     "slug_taken": "That name is taken. Choose another.",
+    "invalid_retention": "Retention must be 10, 15, 30, 45, 60 or 90 days. For longer, contact support.",
+    "confirmation_mismatch": "Type the organisation's slug to confirm deleting it.",
     "last_owner": "An organisation needs at least one owner.",
     "already_member": "That person is already a member.",
     "invite_email_mismatch": "This invite was sent to a different email address. Sign in with that account.",

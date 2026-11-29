@@ -1,0 +1,48 @@
+name: Uptime
+
+# Every 10 minutes: the three APIs answer /readyz, the three web apps answer /login, and every certificate has 14 or more
+# days left (scripts/check-endpoints.sh). A failed run emails the person who last edited the cron line below (GitHub's rule
+# for scheduled workflows). To be told somewhere else as well, add the repository secret UPTIME_WEBHOOK_URL (a Slack-style
+# incoming webhook); without it that step is skipped. This is a safety net, not a monitor: GitHub's scheduler can run a
+# job many minutes late under load, and it pauses a repository's schedules after 60 days without activity. The limits,
+# and the stronger alternative: infra/aws/RUNBOOK.md, "Uptime checks".
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+# Least privilege: the job only reads the one script.
+permissions:
+  contents: read
+
+# One check at a time. A run that is still going is left to finish, and only the newest waiting one is kept.
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: endpoints and certificates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # A secret cannot be read in an `if`, so the step below tests this copy of it.
+      UPTIME_WEBHOOK_URL: ${{ secrets.UPTIME_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Check the six URLs
+        run: bash scripts/check-endpoints.sh
+
+      # The URL is a credential: it goes to curl in a config file, not on the command line.
+      - name: Tell the webhook
+        if: ${{ failure() && env.UPTIME_WEBHOOK_URL != '' }}
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg text "Showbug uptime check failed: $RUN_URL" '{text: $text}' |
+            curl -fsS --max-time 10 -H 'Content-Type: application/json' --data @- \
+              --config <(printf 'url = "%s"\n' "$UPTIME_WEBHOOK_URL")

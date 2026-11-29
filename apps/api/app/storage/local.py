@@ -1,10 +1,11 @@
 import asyncio
 import hashlib
 import hmac
+import shutil
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 from .base import READ_PIECE, StorageProvider
 
@@ -46,6 +47,18 @@ class LocalStorage(StorageProvider):
             path = self._resolve(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
+
+        await asyncio.to_thread(write)
+
+    async def put_file(
+        self, key: str, source: IO[bytes], content_type: str, *, content_encoding: str | None = None
+    ) -> None:
+        def write() -> None:
+            path = self._resolve(key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            source.seek(0)
+            with path.open("wb") as out:
+                shutil.copyfileobj(source, out)
 
         await asyncio.to_thread(write)
 

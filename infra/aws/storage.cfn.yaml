@@ -28,14 +28,15 @@ Parameters:
 
   RetentionDays:
     Type: Number
-    Default: 30
+    Default: 400
     MinValue: 1
     MaxValue: 3650
     Description: >-
-      POLICY DECISION, not a technical default. Objects are deleted this many days after they were
-      written, for the whole bucket. It is the hard upper bound for every project, so set it to the
-      longest retention you are willing to promise any customer. Shorter per-project retention has to be
-      enforced by the API deleting earlier. This does not touch MongoDB, which has no expiry.
+      The backstop, not the policy. Objects are deleted this many days after they were written, for the
+      whole bucket, whatever the API does. The API's worker deletes a session, objects and rows, when it is
+      older than its organisation's retention (up to 90 days, or up to 365 set by an operator), so this must
+      be LONGER than the longest retention an organisation may have, or the bucket deletes recordings that the
+      dashboard still lists. 400 covers the 365-day maximum. It does not touch MongoDB.
 
   EnableVersioning:
     Type: String
@@ -73,6 +74,16 @@ Parameters:
       uploads recordings straight from the customer's page to the bucket, so a customer whose origin is
       missing here cannot upload. Empty creates no CORS rules, and then no browser can upload.
 
+  PlaybackOrigins:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Origins of the dashboard, which may GET a finished recording from the short-lived signed link the API
+      hands out when PLAYBACK_DIRECT is on (the rule allows GET and HEAD only). Comma separated, no spaces,
+      no trailing slash, for example https://app.showbugai.com,https://preprod.showbugai.com. Empty adds no
+      rule, and then PLAYBACK_DIRECT must stay off: the replay is fetched by the browser from the bucket,
+      and without this rule it fails. The recording itself plays without CORS, the replay does not.
+
 Conditions:
   GenerateBucketName:
     Fn::Equals:
@@ -94,6 +105,17 @@ Conditions:
               - ""
               - Ref: CorsAllowedOrigins
           - ""
+  HasPlaybackOrigins:
+    Fn::Not:
+      - Fn::Equals:
+          - Fn::Join:
+              - ""
+              - Ref: PlaybackOrigins
+          - ""
+  HasAnyCors:
+    Fn::Or:
+      - Condition: HasCorsOrigins
+      - Condition: HasPlaybackOrigins
 
 Resources:
   Bucket:
@@ -158,14 +180,28 @@ Resources:
             ExpiredObjectDeleteMarker: true
       CorsConfiguration:
         Fn::If:
-          - HasCorsOrigins
+          - HasAnyCors
           - CorsRules:
-              - AllowedOrigins:
-                  Ref: CorsAllowedOrigins
-                AllowedMethods: [PUT]
-                AllowedHeaders: ["*"]
-                ExposedHeaders: [ETag]
-                MaxAge: 3600
+              # The SDK uploads each chunk straight from the customer's page.
+              - Fn::If:
+                  - HasCorsOrigins
+                  - AllowedOrigins:
+                      Ref: CorsAllowedOrigins
+                    AllowedMethods: [PUT]
+                    AllowedHeaders: ["*"]
+                    ExposedHeaders: [ETag]
+                    MaxAge: 3600
+                  - Ref: AWS::NoValue
+              # The dashboard's browser reads a finished recording through a signed link (API: PLAYBACK_DIRECT).
+              - Fn::If:
+                  - HasPlaybackOrigins
+                  - AllowedOrigins:
+                      Ref: PlaybackOrigins
+                    AllowedMethods: [GET, HEAD]
+                    AllowedHeaders: ["*"]
+                    ExposedHeaders: [ETag, Content-Length, Content-Range, Accept-Ranges]
+                    MaxAge: 3600
+                  - Ref: AWS::NoValue
           - Ref: AWS::NoValue
       Tags:
         - Key: app

@@ -13,6 +13,10 @@ const PASSED = [
  * The session player runs in the browser, which holds no API token. This forwards exactly two reads
  * (a session's replay events and its recording) with the signed-in user's token; the API still decides
  * whether that user may see the session. Range is passed through so the video can seek.
+ *
+ * A finished recording is one object in storage. When the API is set to, it answers `redirect=true` with a
+ * short-lived signed link to it, and that is handed on: the browser fetches the video and the replay from
+ * storage itself, so neither passes through this server. Anything else is streamed as before.
  */
 export async function GET(
   request: NextRequest,
@@ -35,11 +39,21 @@ export async function GET(
   if (range) headers.range = range;
 
   const upstream = await fetch(
-    `${apiBase()}/orgs/${orgId}/sessions/${sessionId}/${kind}`,
-    { headers, cache: "no-store", signal: request.signal },
+    `${apiBase()}/orgs/${orgId}/sessions/${sessionId}/${kind}?redirect=true`,
+    { headers, cache: "no-store", redirect: "manual", signal: request.signal },
   ).catch(() => null);
   if (!upstream) {
     return Response.json({ error: "api_unreachable" }, { status: 502 });
+  }
+  if (upstream.status === 307) {
+    const link = upstream.headers.get("location") ?? "";
+    if (!link.startsWith("https://")) {
+      return Response.json({ error: "api_unreachable" }, { status: 502 });
+    }
+    return new Response(null, {
+      status: 307,
+      headers: { location: link, "cache-control": "private, no-store" },
+    });
   }
 
   const out = new Headers({

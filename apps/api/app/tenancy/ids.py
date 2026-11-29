@@ -27,6 +27,7 @@ type Prefix = Literal[
     "eml",
     "viw",
     "cmt",
+    "job",
 ]
 
 _SLUG_MAX: Final = 40

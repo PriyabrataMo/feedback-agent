@@ -1,0 +1,457 @@
+# Intrinsic functions are written in long form (Ref:, Fn::Sub:, Fn::GetAtt:) on purpose, as in storage.cfn.yaml. The short
+# forms (!Ref, !Sub) are YAML tags, and the check-yaml hook in .pre-commit-config.yaml cannot parse them.
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  Showbug monitoring, one stack: an SNS topic that emails you, CloudWatch alarms for the one EC2 box (host failure with
+  automatic recovery, hung OS, disk, memory, CPU credits, a stale database backup), a monthly cost budget, and a CloudTrail
+  trail of who changed what in the account. Written without AWS access and not deployed: infra/aws/RUNBOOK.md has the
+  apply order and what is untested.
+
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+    Description: >-
+      The showbug-api box. Find it by tag, never by guessing: the same account holds another project's instance.
+      aws ec2 describe-instances --filters Name=tag:Name,Values=showbug-api Name=instance-state-name,Values=running
+      --query 'Reservations[0].Instances[0].InstanceId' --output text
+
+  AlertEmail:
+    Type: String
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    ConstraintDescription: An email address.
+    Description: >-
+      Receives every alarm and the budget alerts. SNS sends a confirmation message first; nothing is delivered until
+      the link in it is clicked.
+
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: >-
+      Alerts at 80 percent and 100 percent of this, and when the forecast passes it. Gross spend: credits are not
+      subtracted, so the alert still fires while credits pay the bill (the account's credits end 2027-04-30).
+
+  DiskAlarmPercent:
+    Type: Number
+    Default: 80
+    MinValue: 1
+    MaxValue: 99
+    Description: Percent of the root volume in use that raises the disk alarm.
+
+  MemoryAlarmPercent:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    MaxValue: 99
+    Description: Percent of memory in use (not counting cache) that, held for 15 minutes, raises the memory alarm.
+
+  CpuCreditAlarmBalance:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    Description: A CPU credit balance below this, held for 15 minutes, raises the credit alarm.
+
+  BackupMaxAgeHours:
+    Type: Number
+    Default: 26
+    MinValue: 2
+    Description: >-
+      The newest backup of any database may be this old (hours) before the backup alarm fires. The job runs hourly and
+      backs up what is older than 23 hours, so 26 leaves room for two failed attempts.
+
+  TrailName:
+    Type: String
+    Default: showbug-trail
+    AllowedPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$'
+    Description: Name of the CloudTrail trail. It is part of the bucket policy, so it cannot be left to CloudFormation.
+
+  TrailBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+    ConstraintDescription: Leave empty, or use 3-63 lowercase letters, digits and hyphens (no dots).
+    Description: Leave empty to let CloudFormation generate a unique name (read it from the TrailBucketName output).
+
+  TrailRetentionDays:
+    Type: Number
+    Default: 365
+    MinValue: 90
+    Description: How long CloudTrail log files are kept before S3 deletes them.
+
+Conditions:
+  GenerateTrailBucketName:
+    Fn::Equals:
+      - Ref: TrailBucketName
+      - ""
+
+Resources:
+  # Left unencrypted on purpose: the AWS-managed SNS key does not let CloudWatch publish, and alarm messages hold no secret.
+  # The default topic policy already lets this account's alarms publish.
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: showbug-alerts
+      Subscription:
+        - Protocol: email
+          Endpoint:
+            Ref: AlertEmail
+      Tags:
+        - Key: app
+          Value: showbug
+
+  # --- the host ----------------------------------------------------------------------------------------------------
+
+  # The AWS hardware under the instance is impaired. Recovery keeps the instance id, the Elastic IP and the EBS volume;
+  # the instance restarts on other hardware, and Docker brings the containers back (--restart always).
+  # Missing data is not an alarm here: a stopped instance reports nothing and must not be "recovered".
+  SystemStatusAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-ec2-system-status
+      AlarmDescription: >-
+        AWS host problem under the showbug box. The box is being recovered automatically. Afterwards check
+        containers and /readyz (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - Fn::Sub: arn:aws:automate:${AWS::Region}:ec2:recover
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # The OS does not answer (a kernel hang, or memory so exhausted that nothing runs). Ten minutes of that, then a reboot.
+  # Needs Docker enabled at boot, which the box has (check: systemctl is-enabled docker).
+  InstanceStatusAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-ec2-instance-status
+      AlarmDescription: >-
+        The showbug box has not answered for 10 minutes and is being rebooted. Afterwards look for out-of-memory kills
+        (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - Fn::Sub: arn:aws:automate:${AWS::Region}:ec2:reboot
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # The next three read what the CloudWatch agent sends (infra/aws/server/cloudwatch-agent.json rolls the disk metric up
+  # to the InstanceId dimension, so no device or filesystem name has to be guessed here). If the agent stops, or the box
+  # does, nothing arrives and these alarm too: missing data counts as breaching. Deploy this stack after the agent runs.
+  DiskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-disk-high
+      AlarmDescription: >-
+        The root volume of the showbug box is filling up (Docker images and logs are the usual cause). Free space before
+        deploys fail (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: CWAgent
+      MetricName: disk_used_percent
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold:
+        Ref: DiskAlarmPercent
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # mem_used_percent counts memory that is neither free nor reclaimable cache, which is what the OOM killer looks at.
+  # The three environments' container limits add up to more than the box has, so a high value is the early warning.
+  MemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-memory-high
+      AlarmDescription: >-
+        Memory on the showbug box has been nearly full for 15 minutes; the next step is the OOM killer
+        (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: CWAgent
+      MetricName: mem_used_percent
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold:
+        Ref: MemoryAlarmPercent
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # Which credit metric matters depends on the instance's credit mode (aws ec2 describe-instance-credit-specifications).
+  # unlimited (the t4g default): the balance running out is no throttling. The instance borrows ("surplus credits")
+  # and is billed for those it cannot earn back within 24 hours, so CPUSurplusCreditBalance is the money signal and a
+  # low CPUCreditBalance is the early warning that it is about to start.
+  # standard: nothing is borrowed. A balance of 0 throttles the box to its baseline (20 percent of each vCPU), so the
+  # low-balance alarm is the one that matters, and CPUSurplusCreditBalance is never reported (not breaching, below).
+  CpuCreditLowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-cpu-credits-low
+      AlarmDescription: >-
+        The showbug box is spending CPU credits faster than it earns them. In standard credit mode it will be throttled;
+        in unlimited mode it will start to bill surplus credits (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: AWS/EC2
+      MetricName: CPUCreditBalance
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold:
+        Ref: CpuCreditAlarmBalance
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  CpuSurplusCreditAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-cpu-surplus-credits
+      AlarmDescription: >-
+        The showbug box (unlimited credit mode) has borrowed CPU credits for 15 minutes. Credits it cannot earn back
+        within 24 hours are billed (infra/aws/RUNBOOK.md, Alarms).
+      Namespace: AWS/EC2
+      MetricName: CPUSurplusCreditBalance
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Ref: InstanceId
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # --- the backup ---------------------------------------------------------------------------------------------------
+
+  # scripts/backup-nightly.sh publishes, every hour, the age of the oldest "newest backup" across the databases (9999 when
+  # a database has none). An alarm cannot look back more than 24 hours, so "no backup for 26 hours" is not expressible
+  # as an absence; the age is published as a number instead. 2 of 3 hourly readings must breach, so one late run does
+  # not page. Missing data breaches: if the hourly job stops running (the box is down), that is a missed backup too.
+  BackupStaleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: showbug-backup-stale
+      AlarmDescription: >-
+        The newest database backup is older than the limit, or the backup job stopped reporting. Check
+        systemctl status showbug-backup.service on the box (infra/aws/RUNBOOK.md, Backups).
+      Namespace: Showbug/Backup
+      MetricName: NewestBackupAgeHours
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold:
+        Ref: BackupMaxAgeHours
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - Ref: AlertTopic
+      OKActions:
+        - Ref: AlertTopic
+
+  # --- the bill -----------------------------------------------------------------------------------------------------
+
+  # A budget, not the AWS/Billing EstimatedCharges alarm: that metric exists only in us-east-1 and needs billing alerts
+  # switched on in the console, while Budgets works from any region and emails directly (no SNS confirmation). Credits
+  # are left out of the figure, so the alert fires on real usage while credits are still paying for it.
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: showbug-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount:
+            Ref: MonthlyBudgetUsd
+          Unit: USD
+        CostTypes:
+          IncludeCredit: false
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+
+  # --- who changed what ----------------------------------------------------------------------------------------------
+
+  # The console's event history keeps 90 days and cannot be checked for tampering. A trail keeps the management events
+  # in a bucket for TrailRetentionDays, with signed digests (log file validation) so an edited log shows. One
+  # multi-region trail: its first copy of management events is free, and activity in a region nobody uses is exactly
+  # what is worth seeing. Encrypted with SSE-S3: a KMS key for the logs would need its own key policy for CloudTrail,
+  # and the logs hold no customer data.
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::If:
+          - GenerateTrailBucketName
+          - Ref: AWS::NoValue
+          - Ref: TrailBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-logs
+            Status: Enabled
+            ExpirationInDays:
+              Ref: TrailRetentionDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: app
+          Value: showbug
+
+  # The bucket policy CloudTrail documents, limited to this one trail with aws:SourceArn.
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: TrailBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AWSCloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource:
+              Fn::GetAtt: [TrailBucket, Arn]
+            Condition:
+              StringEquals:
+                "aws:SourceArn":
+                  Fn::Sub: arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${TrailName}
+          - Sid: AWSCloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource:
+              Fn::Sub: "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                "s3:x-amz-acl": bucket-owner-full-control
+                "aws:SourceArn":
+                  Fn::Sub: arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${TrailName}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - Fn::GetAtt: [TrailBucket, Arn]
+              - Fn::Sub: "${TrailBucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName:
+        Ref: TrailName
+      S3BucketName:
+        Ref: TrailBucket
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+      Tags:
+        - Key: app
+          Value: showbug
+
+Outputs:
+  AlertTopicArn:
+    Description: The topic every alarm publishes to. Confirm the email subscription first.
+    Value:
+      Ref: AlertTopic
+  TrailBucketName:
+    Description: Where CloudTrail writes its log files.
+    Value:
+      Ref: TrailBucket
+  TrailName:
+    Description: The trail (aws cloudtrail get-trail-status --name).
+    Value:
+      Ref: Trail

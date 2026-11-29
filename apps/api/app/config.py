@@ -6,6 +6,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 API_ROOT = Path(__file__).resolve().parent.parent  # apps/api
+# How long an organisation may keep its recordings (docs/tenancy.md, "Retention"): an owner picks one of the choices,
+# and only an operator (`python -m app.cli set-retention`) sets a longer one, up to the maximum. The storage bucket's
+# lifecycle rule (infra/aws/storage.cfn.yaml, RetentionDays, 400) is the backstop and must stay longer than the maximum.
+RETENTION_CHOICES = (10, 15, 30, 45, 60, 90)
+DEFAULT_RETENTION_DAYS = 90
+MIN_RETENTION_DAYS = 10
+MAX_RETENTION_DAYS = 365
 
 
 @dataclass(frozen=True)
@@ -90,6 +97,17 @@ class Settings:
     # Salt of the hash that stands in for a client address in the per-address session limit. It is the waitlist's
     # salt (WAITLIST_IP_SALT) when one is set, so one secret salts both; without it DEV_STORAGE_SECRET does.
     ip_hash_salt: str | None = field(default=None, repr=False)
+    # Whether finalising a recording deletes the chunks and segments it was made from. Off, the originals stay until
+    # retention removes the session, so the previous build (which reads them) still plays every recording after a
+    # rollback: the expand half of expand and contract. Turn it on once that build can no longer be rolled back to.
+    finalize_drops_sources: bool = False
+    # The kill switch for the worker's lifecycle jobs (app/tenancy/lifecycle.py): `LIFECYCLE=off` stops it asking for
+    # them, and a retention or purge job that was already queued refuses to run and is tried again later. They
+    # delete data, so they can be stopped without a deploy. Finalising a recording is not one of them.
+    lifecycle: bool = True
+    # Answer a dashboard's request for a finished recording with a short-lived link to the bucket instead of
+    # streaming it through this process. Needs the bucket's CORS rule for GET (storage.cfn.yaml, PlaybackOrigins).
+    playback_direct: bool = False
 
     @property
     def demo_login_enabled(self) -> bool:
@@ -159,6 +177,12 @@ class Settings:
             org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
             platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
             ip_hash_salt=_opt("WAITLIST_IP_SALT"),
+            finalize_drops_sources=(os.environ.get("FINALIZE_DROP_SOURCES") or "").strip().lower()
+            in ("1", "on", "true", "yes"),
+            lifecycle=(os.environ.get("LIFECYCLE") or "").strip().lower()
+            not in ("off", "0", "false", "no"),
+            playback_direct=(os.environ.get("PLAYBACK_DIRECT") or "").strip().lower()
+            in ("1", "on", "true", "yes"),
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"
             and not _is_production(environment),

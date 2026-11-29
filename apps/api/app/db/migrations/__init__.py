@@ -20,6 +20,7 @@ from . import (
     m0008_device_codes,
     m0010_triage,
     m0011_insights,
+    m0012_jobs,
 )
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
@@ -33,4 +34,5 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     m0008_device_codes.MIGRATION,
     m0010_triage.MIGRATION,
     m0011_insights.MIGRATION,
+    m0012_jobs.MIGRATION,
 )

@@ -47,10 +47,13 @@ Realtime sessions re-bill growing context each turn, so real cost usually exceed
 ## 4. Illustrative tiers (placeholders, anchored to the competitor ladder)
 | Tier | Price | Included sessions | Concurrent cap | Other |
 |---|---|---|---|---|
-| Free | $0 | 10 | 1 | 1 project, 7-day retention, "Powered by" branding |
-| Starter | $39 | 100 | 2 | 3 projects, Linear/GitHub/Jira/webhook, managed storage, 30-day retention. Overage ~$0.60/session |
-| Growth | $149 | 500 | 5 | 15 projects, **BYOB storage**, 90-day retention, advanced masking, dedupe. Overage ~$0.40/session |
-| Business | from ~$499, custom | 2,000+ | 10+ | SSO, DPA, audit logs, 1-year retention |
+| Free | $0 | 10 | 1 | 1 project, up to 90-day retention, "Powered by" branding |
+| Starter | $39 | 100 | 2 | 3 projects, Linear/GitHub/Jira/webhook, managed storage, up to 90-day retention. Overage ~$0.60/session |
+| Growth | $149 | 500 | 5 | 15 projects, **BYOB storage**, up to 90-day retention, advanced masking, dedupe. Overage ~$0.40/session |
+| Business | from ~$499, custom | 2,000+ | 10+ | SSO, DPA, audit logs, longer retention on request (up to 1 year) |
+
+Retention (decided 2026-11-29): up to 90 days on all plans (the owner picks 10, 15, 30, 45, 60 or 90), longer on
+request, set by an operator up to 365 days. It is not a tier lever.
 
 ## 5. Margin check if a customer uses 100% of included sessions
 | Tier | Revenue | Cost @ $0.10/session | Gross margin | Cost @ $0.30/session | Gross margin |

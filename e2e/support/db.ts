@@ -146,6 +146,20 @@ export class TestDb {
     if (matchedCount !== 1) throw new Error("no such device code");
   }
 
+  /**
+   * A retention longer than an owner may pick, as the operator's `python -m app.cli set-retention` stores it (that
+   * command's own tests are apps/api/tests/test_lifecycle.py): the dashboard has no way to set one.
+   */
+  async setRetention(orgId: string, days: number) {
+    const { matchedCount } = await this.db()
+      .collection("orgs")
+      .updateOne(
+        { _id: orgId as never },
+        { $set: { retention_days: days, updated_at: new Date() } },
+      );
+    if (matchedCount !== 1) throw new Error(`no org ${orgId} in ${DB_NAME}`);
+  }
+
   async close() {
     await this.client?.close();
   }

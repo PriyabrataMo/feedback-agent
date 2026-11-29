@@ -4,6 +4,8 @@ Operator commands:
   python -m app.cli migrate                                    bring the database schema up to date
   python -m app.cli import-env-destination <org_id> <project>  turn LINEAR_*/TICKET_WEBHOOK_* into a destination
   python -m app.cli adopt-connections                          run migration 0007's backfill again (idempotent)
+  python -m app.cli restore-org <org_id>                       bring back an organisation that is waiting to be purged
+  python -m app.cli set-retention <org_id> <days>              keep an organisation's sessions longer (10 to 365 days)
 """
 
 import asyncio
@@ -52,6 +54,32 @@ async def import_env_destination(org_id: str, project_id: str) -> None:
         print(await import_env(services, org_id, project_id, os.environ))
 
 
+async def restore_org(org_id: str) -> None:
+    from .tenancy import lifecycle
+
+    async with open_services(Settings.from_env()) as services:
+        back = await lifecycle.cancel_deletion(services, org_id)
+        print(
+            f"{org_id}: {'active again' if back else 'is not waiting to be purged (or does not exist)'}"
+        )
+
+
+async def set_retention(org_id: str, days: str) -> None:
+    from .tenancy import lifecycle
+    from .tenancy.errors import Invalid
+
+    if not days.isdigit():
+        sys.exit("days must be a whole number from 10 to 365")
+    async with open_services(Settings.from_env()) as services:
+        try:
+            view = await lifecycle.operator_set_retention(services, org_id, int(days))
+        except Invalid:
+            sys.exit("days must be a whole number from 10 to 365")
+    if view is None:
+        sys.exit(f"{org_id}: no such organisation")
+    print(f"{org_id}: sessions are kept for {view['retentionDays']} days")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["gen-key"]:
@@ -62,5 +90,9 @@ if __name__ == "__main__":
         asyncio.run(adopt_connections(Settings.from_env()))
     elif len(args) == 3 and args[0] == "import-env-destination":
         asyncio.run(import_env_destination(args[1], args[2]))
+    elif len(args) == 2 and args[0] == "restore-org":
+        asyncio.run(restore_org(args[1]))
+    elif len(args) == 3 and args[0] == "set-retention":
+        asyncio.run(set_retention(args[1], args[2]))
     else:
         sys.exit(__doc__)

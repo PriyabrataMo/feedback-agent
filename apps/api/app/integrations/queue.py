@@ -86,17 +86,23 @@ class Queue:
         purpose: str = "delivery_queue",
         collection: str = "deliveries",
         *,
-        max_attempts: int | None = MAX_ATTEMPTS,
+        max_attempts: int | Mapping[str, int] | None = MAX_ATTEMPTS,
     ):
-        """`max_attempts`: a lease that ran out on the last attempt is not taken again (None: no limit)."""
+        """
+        `max_attempts`: a lease that ran out on the last attempt is not taken again (None: no limit; a mapping:
+        the limit of each `kind`, as the `jobs` queue keeps one per kind).
+        """
         self._rows = mongo.system(purpose).coll(collection)
         self._max = max_attempts
 
     def _expired(self, now: datetime, *, exhausted: bool) -> dict[str, Any]:
         """Running rows whose lease ran out: the job timed out or its worker died before it settled the row."""
         rows: dict[str, Any] = {"status": "running", "lease_until": {"$lt": now}}
-        if self._max is not None:
-            rows["attempts"] = {"$gte": self._max} if exhausted else {"$lt": self._max}
+        op = "$gte" if exhausted else "$lt"
+        if isinstance(self._max, Mapping):
+            rows["$or"] = [{"kind": kind, "attempts": {op: n}} for kind, n in self._max.items()]
+        elif self._max is not None:
+            rows["attempts"] = {op: self._max}
         return rows
 
     async def claim(

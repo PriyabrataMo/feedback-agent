@@ -70,4 +70,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # One process on purpose: the ticket worker runs inside it, and the dev session store is a SQLite file.
 # --proxy-headers makes uvicorn believe X-Forwarded-For and X-Forwarded-Proto, but only from the
 # addresses in FORWARDED_ALLOW_IPS (default 127.0.0.1). Behind a proxy (Caddy on AWS) the deploy sets it.
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+# --no-access-log: uvicorn's access line is plain text and carries the full path with its query string
+# (a signed URL); app/logs.py writes one JSON line per request without either.
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-access-log"]
