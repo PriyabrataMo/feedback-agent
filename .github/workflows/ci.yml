@@ -1,6 +1,6 @@
 name: CI
 
-# Pull requests run it directly. build.yml calls it (workflow_call) before every build: pushes to main and branch builds.
+# Pull requests run it directly. build.yml calls it (workflow_call) before it makes a build: red CI, no build.
 on:
   pull_request:
   workflow_call:

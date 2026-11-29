@@ -10,6 +10,7 @@ through the environment:
   FAKE_BUILD_FAIL      a tag prefix whose `docker build` fails
   FAKE_MIGRATE_FAIL    the migration helper (`docker run --rm ... python -c`) fails
   FAKE_CADDY_INVALID   `caddy validate` fails
+  FAKE_LOAD_FAIL       `docker load` fails (a truncated tarball)
 """
 
 import hashlib
@@ -177,7 +178,10 @@ def h_rmi(state, a):
 
 def h_load(state, a):
     fields = dict(line.split("=", 1) for line in sys.stdin.read().splitlines() if "=" in line)
+    if os.environ.get("FAKE_LOAD_FAIL"):
+        die("Error processing tar file(exit status 1): unexpected EOF")
     set_tag(state, fields["IMAGE"], web_id(fields["CONTENT"]))
+    print(f"Loaded image: {fields['IMAGE']}")  # what deploy.sh reads the image's name from
     return 0
 
 
