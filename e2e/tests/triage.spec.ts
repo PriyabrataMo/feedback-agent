@@ -393,4 +393,26 @@ test.describe("the command menu and the shortcuts", () => {
     await expect(page).toHaveURL(`${dash}/sessions`);
     await expect(page.getByRole("menu")).toHaveCount(0);
   });
+
+  test("the menu opens at once on a page that has not read the members @local", async ({
+    owner,
+  }) => {
+    const { page, dash } = owner;
+    await page.goto(dash);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Projects" }),
+    ).toBeVisible();
+    await hydrated(page.getByRole("button", { name: "Open command menu" }));
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (/\/orgs\/[^/]+\/members$/.test(new URL(request.url()).pathname))
+        asked.push(request.url());
+    });
+    await page.keyboard.press("Control+k");
+    await expect(
+      page.getByRole("dialog", { name: "Command menu" }),
+    ).toBeVisible();
+    // Only a triage command names people. Waiting for the list kept the menu shut for a second on most pages.
+    expect(asked).toEqual([]);
+  });
 });
