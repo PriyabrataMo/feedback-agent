@@ -17,7 +17,7 @@ export function TestLine({
   kind?: string;
 }) {
   const reached =
-    test?.ok && test.target && kind !== "webhook"
+    test?.ok && test.target && (kind === "linear" || kind === "github")
       ? kind === "linear"
         ? `the ${test.target} team`
         : test.target
