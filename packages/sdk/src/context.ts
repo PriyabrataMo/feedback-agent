@@ -259,19 +259,24 @@ export function installContextCollector(
     }
   };
 
+  // What the site hides (data-showbug-block, data-showbug-mask, an editor): a click inside it is not logged.
+  const hidden = `${BLOCK_SELECTOR},${MASK_TEXT_SELECTOR}`;
   addEventListener(
     "click",
     (e) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (!el || el.closest(`${BLOCK_SELECTOR},${MASK_TEXT_SELECTOR}`)) return;
+      if (!el || el.closest(hidden)) return;
       push(
         ctx.clicks,
         {
           selector: describe(el),
-          // Only small targets: a container's text is the whole page, and costly to build on every click.
-          text: el.closest("button,a,label,summary,[role=button]")
-            ? redact((el.textContent ?? "").trim().slice(0, 60))
-            : "",
+          // Only small targets: a container's text is the whole page, and costly to build on every click. And
+          // none with a hidden part: textContent would hold it.
+          text:
+            el.closest("button,a,label,summary,[role=button]") &&
+            !el.querySelector(hidden)
+              ? redact((el.textContent ?? "").trim().slice(0, 60))
+              : "",
           url: maskUrl(location.href),
           at: Date.now(),
         },
