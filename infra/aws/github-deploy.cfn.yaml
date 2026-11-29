@@ -28,6 +28,19 @@ Parameters:
     Type: String
   InstanceId:
     Type: String
+  KeepLegacyRole:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: >-
+      Migration only. "true" keeps the old shared role showbug-github-deploy until the per-environment repository
+      variables are set. The update that sets it back to "false" deletes that role.
+
+Conditions:
+  KeepLegacy:
+    Fn::Equals:
+      - Ref: KeepLegacyRole
+      - "true"
 
 Resources:
   GitHubOidc:
@@ -38,7 +51,7 @@ Resources:
 
   # The only thing a deploy role may run on the machine. The script is fixed and its two inputs are enumerated (SSM
   # refuses any other value), so a caller cannot pass a command. It unpacks the bundle that the role of that
-  # environment uploaded and runs its server/deploy.sh as root.
+  # environment uploaded and runs its server/deploy.sh as root, which is what AWS-RunShellScript was used for before.
   # NewVersion updates the document in place: its name is fixed, so a replacement would fail.
   DeployDocument:
     Type: AWS::SSM::Document
@@ -224,6 +237,60 @@ Resources:
                 Resource:
                   Fn::Sub: arn:aws:s3:::${BucketName}/deploy/prod/*
 
+  # LEGACY, migration only: the old shared role, as it runs today, present only while KeepLegacyRole is "true". It trusts all
+  # three environments in both subject forms (the immutable form was added by hand on 29 Nov to unblock deploys) and may run any shell command through AWS-RunShellScript. Once the per-environment repository
+  # variables are set and a deploy has worked, update the stack with KeepLegacyRole=false (the default) to delete it,
+  # then remove this block, the parameter, the KeepLegacy condition and the RoleArn output.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Condition: KeepLegacy
+    Properties:
+      RoleName: showbug-github-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                Ref: GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:prod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:prod"
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks]
+                Resource:
+                  Fn::Sub: arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/showbug-storage/*
+              - Effect: Allow
+                Action: [ec2:DescribeInstances]
+                Resource: "*"
+              - Effect: Allow
+                Action: [s3:PutObject]
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/deploy/*
+              - Effect: Allow
+                Action: [ssm:SendCommand]
+                Resource:
+                  - Fn::Sub: arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - Fn::Sub: arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript
+              - Effect: Allow
+                Action: [ssm:GetCommandInvocation]
+                Resource: "*"
+
 Outputs:
   DevRoleArn:
     Description: Set as the repository variable AWS_DEPLOY_ROLE_ARN_DEV.
@@ -241,3 +308,8 @@ Outputs:
     Description: The fixed SSM document scripts/deploy-api-aws.sh sends.
     Value:
       Ref: DeployDocument
+  RoleArn:
+    Condition: KeepLegacy
+    Description: The old shared role (legacy, see KeepLegacyRole).
+    Value:
+      Fn::GetAtt: [DeployRole, Arn]
