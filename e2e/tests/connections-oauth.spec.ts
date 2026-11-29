@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { call, createProject, record, SAID } from "../support/api";
 import { act } from "../support/act";
-import { BASE_URL, LINEAR_CLIENT_ID, SESSION_COOKIE } from "../support/env";
+import { BASE_URL, LINEAR_CLIENT_ID } from "../support/env";
 import { expect, test } from "../support/fixtures";
 import { provider } from "../support/providers";
 
@@ -22,18 +22,7 @@ const connectionsOf = (page: Page) =>
 async function linearSaysYes(
   page: Page,
   code: string,
-  session: string,
 ): Promise<{ authorize: () => URL }> {
-  // The callback route answers with a redirect built from the address Next believes it is served on, and the
-  // suite's production build (`next start -H 127.0.0.1`, a standalone output) believes `localhost`. Behind the real
-  // proxy that is the public host. Here the signed-in cookie is also given to that name, so the redirect lands signed in.
-  await page.context().addCookies([
-    {
-      name: SESSION_COOKIE,
-      value: session,
-      url: BASE_URL.replace("127.0.0.1", "localhost"),
-    },
-  ]);
   let seen: URL | undefined;
   await page.route("https://linear.app/oauth/authorize**", async (route) => {
     seen = new URL(route.request().url());
@@ -63,7 +52,7 @@ test("connect Linear with OAuth: the grant is exchanged, an expired token is ref
   const linear = provider("linear");
   const project = await createProject(user.token, org.id, "Shop", [ORIGIN]);
   const connections = connectionsOf(page);
-  const trip = await linearSaysYes(page, linear.code, user.token);
+  const trip = await linearSaysYes(page, linear.code);
 
   await test.step("Connect Linear sends the person to Linear, and the redirect back makes the connection", async () => {
     await page.goto(`${owner.dash}/settings/integrations`);
@@ -111,8 +100,11 @@ test("connect Linear with OAuth: the grant is exchanged, an expired token is ref
     expect(await (await answer).headerValue("location")).toContain(
       "notice=invalid_state",
     );
-    // The refusal sends the browser on to the organisation's dashboard: let that finish before the next page is opened.
-    await expect(page).toHaveURL(new RegExp(`/dashboard/${org.id}$`));
+    // The refusal lands on the organisation's Integrations page, which says why: let that finish before the next
+    // page is opened.
+    await expect(page).toHaveURL(
+      new RegExp(`/dashboard/${org.id}/settings/integrations\\?notice=`),
+    );
     expect((await linear.oauth()).exchanges).toHaveLength(1); // no second exchange
     const { connections: all } = await call<{ connections: unknown[] }>(
       `/orgs/${org.id}/connections`,
@@ -208,7 +200,7 @@ test("a Linear that refuses the code makes no connection @local", async ({
 }) => {
   const { page, org, user } = owner;
   const linear = provider("linear");
-  const trip = await linearSaysYes(page, `${linear.code}-revoked`, user.token);
+  const trip = await linearSaysYes(page, `${linear.code}-revoked`);
 
   await page.goto(`${owner.dash}/settings/integrations`);
   const answer = calledBack(page);
@@ -230,7 +222,7 @@ test("a failed connection says why on the page the person lands on @local", asyn
 }) => {
   const { page, user } = owner;
   const linear = provider("linear");
-  await linearSaysYes(page, `${linear.code}-revoked`, user.token);
+  await linearSaysYes(page, `${linear.code}-revoked`);
   await page.goto(`${owner.dash}/settings/integrations`);
   await act.click(page.getByRole("button", { name: "Connect Linear" }));
   await expect(

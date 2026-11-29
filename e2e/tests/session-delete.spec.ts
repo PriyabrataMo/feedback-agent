@@ -6,6 +6,7 @@ import {
   call,
   createProject,
   record,
+  SAID,
 } from "../support/api";
 import { act } from "../support/act";
 import { API, CLIP, DATA_DIR, OWN_STACK } from "../support/env";
@@ -42,9 +43,11 @@ test.describe("deleting a session", () => {
       events: [{ type: 4, data: { href: `${ORIGIN}/doomed` }, timestamp: 1 }],
       transcript: [{ role: "user", text: "Delete this report", at: 500 }],
     });
+    // The neighbour says something too: a session that reports nothing makes no delivery to keep.
     const kept = await record(project, {
       url: `${ORIGIN}/kept`,
       userId: "eli",
+      transcript: SAID,
     });
     const deliveries = () =>
       call<{ deliveries: { sessionId: string; test: boolean }[] }>(

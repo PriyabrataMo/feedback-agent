@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { call, createProject, rand, record, SAID } from "../support/api";
 import { act } from "../support/act";
-import { API, BASE_URL, GITHUB_APP, SESSION_COOKIE } from "../support/env";
+import { API, BASE_URL, GITHUB_APP } from "../support/env";
 import { expect, test } from "../support/fixtures";
 import { provider } from "../support/providers";
 
@@ -52,15 +52,6 @@ test("install the GitHub App: the setup redirect is verified, reports go out wit
     back.searchParams.set("state", installUrl.searchParams.get("state")!);
     await route.fulfill({ status: 302, headers: { location: back.href } });
   });
-  // The callback's redirect is built on the host Next believes it has (`localhost` for the suite's build); see
-  // connections-oauth.spec.ts. The signed-in cookie is given to that name too.
-  await page.context().addCookies([
-    {
-      name: SESSION_COOKIE,
-      value: user.token,
-      url: BASE_URL.replace("127.0.0.1", "localhost"),
-    },
-  ]);
 
   await test.step("Install GitHub App goes to GitHub, and the setup redirect makes the connection", async () => {
     await page.goto(`${owner.dash}/settings/integrations`);
@@ -101,8 +92,11 @@ test("install the GitHub App: the setup redirect is verified, reports go out wit
     expect(await (await refused).headerValue("location")).toContain(
       "notice=provider_refused",
     );
-    // The refusal sends the browser on to the organisation's dashboard: let that finish before the next page is opened.
-    await expect(page).toHaveURL(new RegExp(`/dashboard/${org.id}$`));
+    // The refusal lands on the organisation's Integrations page, which says why: let that finish before the next
+    // page is opened.
+    await expect(page).toHaveURL(
+      new RegExp(`/dashboard/${org.id}/settings/integrations\\?notice=`),
+    );
     const stored = await call<{ connections: unknown[] }>(
       `/orgs/${org.id}/connections`,
       { token: user.token },
