@@ -379,6 +379,7 @@ async def update(
     if not patch or set(patch) - (allowed[kind] | {"status"}):
         raise Invalid()
     sealed: dict[str, Any] = {}
+    moved: dict[str, Any] = {}
     if kind == "slack":
         if "url" in patch:
             sealed["secret_enc"] = seal(
@@ -390,6 +391,8 @@ async def update(
     elif kind == "webhook":
         if "url" in patch:
             config["url"] = await _check_hook_url(services, patch["url"], resolve)
+            # What the dashboard shows as "Connected as": the host it now sends to, as create_webhook sets it.
+            moved["account"] = {"name": httpx.URL(config["url"]).host}
         if "events" in patch:
             config["events"] = _events(patch["events"])
         ready = True
@@ -421,7 +424,15 @@ async def update(
         actor,
         scope,
         dest,
-        {"$set": {"config": config, "status": status, "health.open_until": None, **sealed}},
+        {
+            "$set": {
+                "config": config,
+                "status": status,
+                "health.open_until": None,
+                **sealed,
+                **moved,
+            }
+        },
         "integration.updated",
         {"fields": sorted(patch)},
         resume,
