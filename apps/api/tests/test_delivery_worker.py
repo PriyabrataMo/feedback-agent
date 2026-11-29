@@ -800,6 +800,39 @@ async def test_stop_waits_for_a_job_that_finishes_within_its_grace_and_hands_not
     assert not [r for r in caplog.records if "released leases" in r.getMessage()]
 
 
+async def test_stop_keeps_to_its_grace_even_when_every_slot_is_busy(
+    services: Services, world: World, clock: ManualClock, fast_loop: None
+) -> None:
+    """
+    With every slot taken the loop waits for one to free up. stop() must not wait for that before its grace
+    begins: the container is killed 30 seconds after SIGTERM (infra/aws/server/deploy.sh), and a lease that is
+    not handed back holds its job for 5 minutes.
+    """
+    await _hook(services, world)
+    session_id = await _ended_session(services, world)
+    entered = asyncio.Event()
+
+    async def hangs(_request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await asyncio.Event().wait()
+        return httpx.Response(204)
+
+    worker = _worker(services, hangs, concurrency=1)
+    await worker.start()
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.sleep(0.05)  # the loop is back at its slot, waiting
+        await asyncio.wait_for(worker.stop(grace=0.05), 2)
+    finally:
+        await _shut(worker)
+    [row] = await _deliveries(world, session_id=session_id)
+    assert (row["status"], row["lease_owner"], row["next_attempt_at"]) == (
+        "pending",
+        None,
+        clock.now(),
+    )
+
+
 async def test_a_nap_ends_at_once_when_woken_and_otherwise_when_it_runs_out(
     services: Services,
 ) -> None:
