@@ -105,12 +105,12 @@ def storable(value: Any) -> None:
 
 
 def finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and -(2**63) <= value < 2**63
-    )
+    """A finite double (any size: BSON stores it), or an int that fits in 64 bits."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return -(2**63) <= value < 2**63
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def has_card(text: str) -> bool:

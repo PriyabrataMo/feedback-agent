@@ -70,12 +70,7 @@ def clean_usage(value: object, depth: int = 0) -> dict | None:
     out: dict = {}
     for k, v in list(value.items())[:30]:
         key = str(k)[:40]
-        if (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and v == v
-            and abs(v) != float("inf")
-        ):
+        if _storable_number(v):
             out[key] = v
         elif (child := clean_usage(v, depth + 1)) is not None:
             out[key] = child
@@ -445,6 +440,18 @@ def _clean_navigations(value: object) -> list[dict]:
     return out
 
 
+# JSON has no integer limit; MongoDB stores at most 64 bits, and a bigger int fails the whole write.
+_INT64_LIMIT = 2**63
+
+
+def _storable_number(value: object) -> bool:
+    """A finite float, or an int that fits in 64 bits (`math.isfinite` itself overflows past ~1e308)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return -_INT64_LIMIT <= value < _INT64_LIMIT
+    return isinstance(value, float) and math.isfinite(value)
+
+
 def _number(value: object) -> float | int:
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    return value if ok else 0  # type: ignore[return-value]
+    return value if _storable_number(value) else 0  # type: ignore[return-value]
