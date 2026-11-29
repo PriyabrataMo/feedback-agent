@@ -379,6 +379,8 @@ if (!publicKey || !scriptUrl) {
         mic,
         getContext,
         maskAllText,
+        release: script?.dataset.release,
+        environment: script?.dataset.environment,
         subscribeNavigation,
         subscribeDiagnostics,
         markOwn: (url) => ownUrls.add(url.split("?")[0]),

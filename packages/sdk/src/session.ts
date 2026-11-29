@@ -94,7 +94,17 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     sessionId: string;
     maxSessionSeconds: number;
     realtime: ClientSessionInfo;
-  }>("/sessions", { url: maskUrl(location.href), user: opts.user });
+  }>("/sessions", {
+    url: maskUrl(location.href),
+    user: opts.user,
+    // What the server cannot see for itself; it reads the browser and OS from the User-Agent.
+    env: {
+      viewport: { width: innerWidth, height: innerHeight },
+      language: navigator.language,
+      release: opts.release,
+      environment: opts.environment,
+    },
+  });
   const { sessionId } = created;
   opts.onStarted?.({ maxSeconds: created.maxSessionSeconds });
 
