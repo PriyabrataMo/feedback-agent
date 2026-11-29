@@ -108,6 +108,11 @@ class Settings:
     # Answer a dashboard's request for a finished recording with a short-lived link to the bucket instead of
     # streaming it through this process. Needs the bucket's CORS rule for GET (storage.cfn.yaml, PlaybackOrigins).
     playback_direct: bool = False
+    # Which build this process belongs to (docs/releasing.md): the build workflow bakes BUILD_NUMBER and BUILD_COMMIT into
+    # the image, so they are the same in every environment the build runs in. /healthz and /readyz answer them, which is
+    # how a deploy's smoke check knows the environment runs the build it asked for. None outside a build (local runs).
+    build_number: int | None = None
+    build_commit: str | None = None
 
     @property
     def demo_login_enabled(self) -> bool:
@@ -186,7 +191,15 @@ class Settings:
             delivery_worker_in_api=(os.environ.get("DELIVERY_WORKER") or "").strip().lower()
             != "off"
             and not _is_production(environment),
+            build_number=_build_number(),
+            build_commit=_opt("BUILD_COMMIT"),
         )
+
+
+def _build_number() -> int | None:
+    """BUILD_NUMBER as an integer. Anything else is ignored rather than fatal: a health check must not stop a start."""
+    raw = _opt("BUILD_NUMBER")
+    return int(raw) if raw and raw.isdigit() else None
 
 
 def _opt(name: str) -> str | None:

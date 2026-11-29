@@ -28,6 +28,11 @@ WORKDIR /app
 COPY --from=build /repo/apps/web/.next/standalone ./
 COPY --from=build /repo/apps/web/.next/static apps/web/.next/static
 COPY --from=build /repo/apps/web/public apps/web/public
+# The build this image belongs to (docs/releasing.md), read per request by GET /api/version. Runtime stage only, so the
+# Next.js build above stays cacheable across builds. scripts/build-images.sh passes both.
+ARG BUILD_NUMBER=""
+ARG BUILD_COMMIT=""
+ENV BUILD_NUMBER=$BUILD_NUMBER BUILD_COMMIT=$BUILD_COMMIT
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

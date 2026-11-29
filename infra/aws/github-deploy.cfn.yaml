@@ -3,9 +3,11 @@
 AWSTemplateFormatVersion: "2010-09-09"
 
 Description: >-
-  Lets GitHub Actions deploy Showbug with short-lived OIDC credentials (no stored AWS keys). One role per
-  environment: only a job bound to the GitHub environment of the same name can assume it, it can upload only under
-  deploy/<env>/ in the storage bucket, and it can run only the fixed showbug-deploy SSM document.
+  Lets GitHub Actions build and deploy Showbug with short-lived OIDC credentials (no stored AWS keys). One build role:
+  only the Build workflow (build.yml) can assume it, and it is the only writer of builds under builds/ in the storage
+  bucket. One deploy role per environment: only a job bound to the GitHub environment of the same name can assume it, it
+  reads builds, records its own environment's deploys and smoke checks, uploads only under deploy/<env>/, and can run
+  only the fixed showbug-deploy SSM document.
 
 Parameters:
   GitHubOwner:
@@ -96,6 +98,104 @@ Resources:
                   aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$DEPLOY_ENV/api.tgz" - | tar -xzf -
                   bash server/deploy.sh "$DEPLOY_ENV" "$BUCKET" "$BASE" "$WEB" 2>&1 | grep -vE 'Pull|Download|Verifying|Waiting' | tail -c 4000
 
+  # Builds (docs/releasing.md): builds/<N>/api.tar.gz, web.tar.gz and manifest.json, written by the Build workflow
+  # (.github/workflows/build.yml, scripts/build-images.sh) and by nothing else. A build without manifest.json does not
+  # exist, and manifest.json is written once: S3 refuses this role's write of it unless it carries If-None-Match, which
+  # makes S3 itself refuse an overwrite (412), so a re-run or a race cannot replace a build that exists. The tarballs
+  # may be written again, because a re-run replaces a partial upload; the manifest records their sha256, and a deploy
+  # checks the tarball it loads against it. The role cannot write passed markers or environments/*: only a deploy says
+  # that a build passed an environment.
+  #
+  # Trust: build.yml on a branch of this repository. Branch builds are a manual dispatch on any branch, so `sub` allows
+  # every branch (no environment, no pull request: a pull_request run's sub is repo:...:pull_request and never matches).
+  # job_workflow_ref is the workflow file whose job asks, also when ci.yml or deploy.yml call build.yml, so another
+  # workflow on the same branch cannot borrow the role. It carries the repository name, hence the id checks too.
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: showbug-github-build
+      Description: GitHub Actions Build workflow (build.yml), the only writer of builds/ in the storage bucket.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                Ref: GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:repository_owner_id:
+                  Ref: GitHubOwnerId
+                token.actions.githubusercontent.com:repository_id:
+                  Ref: GitHubRepoId
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:ref:refs/heads/*"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:ref:refs/heads/*"
+                token.actions.githubusercontent.com:job_workflow_ref:
+                  Fn::Sub: "${GitHubOwner}/${GitHubRepo}/.github/workflows/build.yml@refs/heads/*"
+      Policies:
+        - PolicyName: write-builds
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The bucket name comes from the storage stack's outputs, as in scripts/deploy-api-aws.sh.
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource:
+                  Fn::Sub: arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/showbug-storage/*
+              # Is there a manifest for this number already? A listing answers "no" plainly, where a HEAD without
+              # list permission answers 403 for a missing key.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}
+                Condition:
+                  StringLike:
+                    s3:prefix: builds/*
+              # Tarballs: plain and multipart uploads, and dropping a multipart upload a cancelled run left behind.
+              - Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource:
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/api.tar.gz
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/web.tar.gz
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/manifest.json
+                Condition:
+                  "Null":
+                    s3:if-none-match: "false"
+
+  # What every deploy role reads: any build (a deploy loads its images and checks them against the manifest, a promotion
+  # looks for the preprod passed markers) and what each environment runs now (environments/<env>.json).
+  DeployReadBuildsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: showbug-github-deploy-read-builds
+      Roles:
+        - Ref: DeployRoleDev
+        - Ref: DeployRolePreprod
+        - Ref: DeployRoleProd
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              Fn::Sub: arn:aws:s3:::${BucketName}
+            Condition:
+              StringLike:
+                s3:prefix: [builds/*, environments/*]
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource:
+              - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*
+              - Fn::Sub: arn:aws:s3:::${BucketName}/environments/*
+
   # What every deploy role may do, the same for all three. IAM has no condition key for the parameters of a document
   # (only tags, document type and category), so any role can send showbug-deploy with any Env. What a role can change
   # is limited by its own upload prefix below: Env=prod from the dev role redeploys the bundle prod last uploaded.
@@ -168,6 +268,17 @@ Resources:
                 Action: s3:PutObject
                 Resource:
                   Fn::Sub: arn:aws:s3:::${BucketName}/deploy/dev/*
+        # Only its own environment: what runs there now, and that a build passed this environment's smoke check
+        # (builds/<N>/passed/dev-api and -web). So the dev role cannot mark a build as passed preprod.
+        - PolicyName: record-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/environments/dev.json
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/passed/dev-*
 
   DeployRolePreprod:
     Type: AWS::IAM::Role
@@ -202,6 +313,17 @@ Resources:
                 Action: s3:PutObject
                 Resource:
                   Fn::Sub: arn:aws:s3:::${BucketName}/deploy/preprod/*
+        # Only its own environment: what runs there now, and that a build passed this environment's smoke check
+        # (builds/<N>/passed/preprod-api and -web). So the dev role cannot mark a build as passed preprod.
+        - PolicyName: record-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/environments/preprod.json
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/passed/preprod-*
 
   DeployRoleProd:
     Type: AWS::IAM::Role
@@ -236,6 +358,17 @@ Resources:
                 Action: s3:PutObject
                 Resource:
                   Fn::Sub: arn:aws:s3:::${BucketName}/deploy/prod/*
+        # Only its own environment: what runs there now, and that a build passed this environment's smoke check
+        # (builds/<N>/passed/prod-api and -web). So the dev role cannot mark a build as passed preprod.
+        - PolicyName: record-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/environments/prod.json
+                  - Fn::Sub: arn:aws:s3:::${BucketName}/builds/*/passed/prod-*
 
   # LEGACY, migration only: the old shared role, as it runs today, present only while KeepLegacyRole is "true". It trusts all
   # three environments in both subject forms (the immutable form was added by hand on 29 Nov to unblock deploys) and may run any shell command through AWS-RunShellScript. Once the per-environment repository
@@ -292,6 +425,10 @@ Resources:
                 Resource: "*"
 
 Outputs:
+  BuildRoleArn:
+    Description: Set as the repository variable AWS_BUILD_ROLE_ARN.
+    Value:
+      Fn::GetAtt: [BuildRole, Arn]
   DevRoleArn:
     Description: Set as the repository variable AWS_DEPLOY_ROLE_ARN_DEV.
     Value:

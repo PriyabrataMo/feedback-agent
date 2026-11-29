@@ -140,9 +140,12 @@ def create_app(
 
     app.add_middleware(RequestLog)  # added last, so outermost: it times and tags everything above
 
+    # Both checks name the build this process runs, so a deploy can tell its build is the one answering.
+    build = {"build": settings.build_number, "commit": settings.build_commit}
+
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "realtime": app.state.realtime.__class__.__name__}
+        return {"ok": True, "realtime": app.state.realtime.__class__.__name__, **build}
 
     @app.get("/readyz")
     async def readyz():
@@ -155,9 +158,9 @@ def create_app(
                 queue = await Queue(services.mongo).stats(now)
                 jobs = await Queue(services.mongo, "job_queue", "jobs").stats(now)
             except Unavailable:
-                return JSONResponse({"ok": False}, status_code=503)
-            return {"ok": True, "deliveries": queue, "jobs": jobs}
-        return {"ok": True}
+                return JSONResponse({"ok": False, **build}, status_code=503)
+            return {"ok": True, "deliveries": queue, "jobs": jobs, **build}
+        return {"ok": True, **build}
 
     app.include_router(sdk.router)
     app.include_router(storage.router)
