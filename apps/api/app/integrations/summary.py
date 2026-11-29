@@ -12,7 +12,7 @@ for once. No collection or index is added; see docs/integrations.md.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import MISSING, fields, replace
 from datetime import timedelta
 from typing import Any
 
@@ -38,6 +38,30 @@ _tasks: set[asyncio.Task[None]] = (
 )  # a task nobody refers to can be collected before it finishes
 
 
+# What a stored draft must hold to be rebuilt as it is: the fields TicketDraft has no default for.
+_REQUIRED = tuple(f.name for f in fields(TicketDraft) if f.default is f.default_factory is MISSING)
+
+
+def _is_whole(stored: dict[str, Any]) -> bool:
+    return all(name in stored for name in _REQUIRED)
+
+
+async def _complete(
+    views: Any, session_id: str, stored: dict[str, Any], generated: TicketDraft
+) -> TicketDraft:
+    """
+    A draft stored with only some of its fields (a seeded or hand-edited one, or one written before a field
+    existed): keep what it holds and fill the rest from `generated`, in the row and in the result, never
+    overwriting a stored value.
+    """
+    missing = {k: v for k, v in generated.to_dict().items() if k not in stored}
+    if missing:
+        await views.coll("sessions").update_one(
+            {"_id": session_id}, {"$set": {f"ticket_draft.{k}": v for k, v in missing.items()}}
+        )
+    return TicketDraft.from_dict({**generated.to_dict(), **stored})
+
+
 async def ensure_draft(
     views: Any,
     row: dict[str, Any],
@@ -51,8 +75,9 @@ async def ensure_draft(
     that may pass raises SummaryUnavailable and stores nothing, unless this is the `last_try`: then the
     fallback is stored, so a ticket still goes out.
     """
-    if row.get("ticket_draft"):
-        return TicketDraft.from_dict(row["ticket_draft"])
+    stored = row.get("ticket_draft")
+    if stored and _is_whole(stored):
+        return TicketDraft.from_dict(stored)
     session = session_of(row)
     facts = build_facts(session)
     try:
@@ -69,6 +94,8 @@ async def ensure_draft(
         summary=summary,
         settings=tickets,
     )
+    if stored:  # a partial draft is already there: complete it rather than replace it
+        return await _complete(views, row["_id"], stored, draft)
     res = await views.coll("sessions").update_one(
         {"_id": row["_id"], "ticket_draft": None},
         {
@@ -81,8 +108,11 @@ async def ensure_draft(
     )
     if res.matched == 0:  # another worker summarised first: use theirs
         again = await views.coll("sessions").find_one({"_id": row["_id"]})
-        if again and again.get("ticket_draft"):
-            return TicketDraft.from_dict(again["ticket_draft"])
+        theirs = again.get("ticket_draft") if again else None
+        if theirs:  # it may hold only some fields (seeded, or stored before a field existed)
+            if _is_whole(theirs):
+                return TicketDraft.from_dict(theirs)
+            return await _complete(views, row["_id"], theirs, draft)
     return draft
 
 

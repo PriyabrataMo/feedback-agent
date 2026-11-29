@@ -157,7 +157,9 @@ jobs:
   # A tag a human pushed also gets a GitHub Release with generated notes (semantic-release writes its own).
   github-release:
     needs: deploy-prod
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    # A bare if gets an implicit success(), which counts every ancestor job: on a tag run deploy-dev, deploy-preprod and
+    # release are skipped, so the release was skipped too (v0.0.0). Check the direct need instead.
+    if: ${{ !cancelled() && needs.deploy-prod.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
