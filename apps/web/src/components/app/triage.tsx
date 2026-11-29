@@ -147,7 +147,10 @@ export function Assignee({
 }) {
   const name = assigneeName(members, id);
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5" title={name}>
+    <span
+      className="inline-flex max-w-full min-w-0 items-center gap-1.5"
+      title={name}
+    >
       <AssigneeAvatar name={id ? name : null} />
       <span className={cn("truncate", !id && "text-muted-foreground", compact)}>
         {name}

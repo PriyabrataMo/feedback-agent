@@ -176,7 +176,7 @@ function DeliveryHealth({
               </Lozenge>
               <Link
                 href={`/dashboard/${orgId}/projects/${seg(p.projectId)}/integrations`}
-                className="font-medium text-primary underline-offset-2 hover:underline"
+                className="max-w-full min-w-0 truncate font-medium text-primary underline-offset-2 hover:underline"
               >
                 {KIND_LABEL[p.kind]} · {p.projectName ?? "Project"}
               </Link>

@@ -46,10 +46,15 @@ function Target({
         : field === "kind"
           ? value
           : undefined;
-  if (name) return <span title={value}>{name}</span>;
+  if (name)
+    return (
+      <span className="max-w-full truncate" title={`${name} (${value})`}>
+        {name}
+      </span>
+    );
   return (
-    <span className="inline-flex items-center gap-1">
-      <code className="sb-code" title={value}>
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1">
+      <code className="sb-code min-w-0 truncate" title={value}>
         {value.length > 14 ? `${value.slice(0, 12)}…` : value}
       </code>
       <CopyButton
@@ -98,40 +103,47 @@ function AuditLog({ orgId }: { orgId: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {events.slice(0, shown).map((event) => (
-                <TableRow key={event.id} className="h-[35px]">
-                  <TableCell className="pl-5">
-                    <LocalTime iso={event.at} />
-                  </TableCell>
-                  <TableCell>
-                    {event.actor
-                      ? (names.people.get(event.actor.id) ?? "Former member")
-                      : "System"}
-                  </TableCell>
-                  <TableCell>
-                    {describeAction(event.action)}{" "}
-                    <code className="sb-code text-muted-foreground">
-                      {event.action}
-                    </code>
-                  </TableCell>
-                  <TableCell className="pr-5">
-                    {event.target ? (
-                      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {Object.entries(event.target).map(([field, value]) => (
-                          <Target
-                            key={field}
-                            field={field}
-                            value={String(value)}
-                            names={names}
-                          />
-                        ))}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+              {events.slice(0, shown).map((event) => {
+                const who = event.actor
+                  ? (names.people.get(event.actor.id) ?? "Former member")
+                  : "System";
+                return (
+                  <TableRow key={event.id} className="h-[35px]">
+                    <TableCell className="pl-5">
+                      <LocalTime iso={event.at} />
+                    </TableCell>
+                    <TableCell className="max-w-40 truncate" title={who}>
+                      {who}
+                    </TableCell>
+                    <TableCell>
+                      {describeAction(event.action)}{" "}
+                      {/* Below 1280 px the description says it; the raw name gives Target the room. */}
+                      <code className="sb-code text-muted-foreground max-xl:hidden">
+                        {event.action}
+                      </code>
+                    </TableCell>
+                    {/* Takes what the other columns leave; a long project or person name truncates in it. */}
+                    <TableCell className="w-full max-w-0 pr-5">
+                      {event.target ? (
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                          {Object.entries(event.target).map(
+                            ([field, value]) => (
+                              <Target
+                                key={field}
+                                field={field}
+                                value={String(value)}
+                                names={names}
+                              />
+                            ),
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
           <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
