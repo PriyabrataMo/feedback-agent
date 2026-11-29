@@ -95,14 +95,25 @@ export const showMe = (d: unknown) => {
   });
 };
 
-/** Only a web page is ever opened, whatever the server sent. */
+/** Only a web page is ever opened, whatever the server sent: as the address it parses to, and never with a quote. */
 const pageUrl = (u: string) => {
   try {
-    return /^https?:$/.test(new URL(u).protocol) ? u : undefined;
+    const url = new URL(u);
+    return /^https?:$/.test(url.protocol) && !url.href.includes('"')
+      ? url.href
+      : undefined;
   } catch {
     return undefined;
   }
 };
+
+/** How to open a page, with the link as one argument and no shell: `cmd /c start` would run the `&calc` of a link. */
+export const browserCommand = (platform: string, url: string) =>
+  platform === "darwin"
+    ? ["open", url]
+    : platform === "win32"
+      ? ["rundll32", "url.dll,FileProtocolHandler", url]
+      : ["xdg-open", url];
 
 type Code = {
   deviceCode?: string;

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { browserCommand } from "./login";
 import { run } from "./main";
 import type { Io } from "./types";
 
@@ -28,12 +29,7 @@ function ask(prompt: string, hidden = false) {
 
 /** Show a page in the default browser, if there is one. Failing is fine: the link was printed too. */
 function open(url: string) {
-  const [cmd, ...args] =
-    process.platform === "darwin"
-      ? ["open", url]
-      : process.platform === "win32"
-        ? ["cmd", "/c", "start", "", url]
-        : ["xdg-open", url];
+  const [cmd, ...args] = browserCommand(process.platform, url);
   try {
     spawn(cmd, args, { stdio: "ignore", detached: true })
       .on("error", () => {})
