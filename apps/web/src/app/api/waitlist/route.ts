@@ -20,6 +20,27 @@ function reply(status: number, error?: string) {
   });
 }
 
+/** The body as text, or null past `max` bytes: reading stops there, so a huge body is never held in memory. */
+async function readCapped(
+  request: Request,
+  max: number,
+): Promise<string | null> {
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 function text(value: string | null, max: number): string | null {
   if (!value) return null;
   const clean = value
@@ -100,15 +121,13 @@ export async function POST(request: Request) {
     return reply(422, "invalid_request");
   }
 
-  let raw: string;
+  let raw: string | null;
   try {
-    raw = await request.text();
+    raw = await readCapped(request, MAX_BODY_BYTES);
   } catch {
     return reply(422, "invalid_request");
   }
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
-    return reply(413, "request_too_large");
-  }
+  if (raw === null) return reply(413, "request_too_large");
 
   let json: unknown;
   try {
