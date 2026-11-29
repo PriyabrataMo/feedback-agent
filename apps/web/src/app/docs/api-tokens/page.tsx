@@ -35,11 +35,21 @@ const SCOPES = [
     "integrations:write",
     "Connect, change, test and remove integrations; retry deliveries and tickets.",
   ],
-  ["sessions:read", "View recorded sessions, replays and tickets."],
+  [
+    "sessions:read",
+    "View recorded sessions, replays, tickets, their facets and the trends.",
+  ],
   [
     "sessions:write",
     "Triage sessions (state, assignee, priority) and manage saved views.",
   ],
+  ["comments:read", "Read the comments on sessions."],
+  [
+    "comments:write",
+    "Comment on sessions and mention members; edit and delete your own comments.",
+  ],
+  ["notifications:read", "View your own email notification preferences."],
+  ["notifications:write", "Change your own email notification preferences."],
   ["audit:read", "Read the audit log."],
 ] as const;
 
