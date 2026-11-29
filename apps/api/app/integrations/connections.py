@@ -11,6 +11,7 @@ transaction. Secrets go in sealed and never come back out: a view shows who a co
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -46,6 +47,19 @@ def required_text(value: object, max_len: int, code: str = "invalid") -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > max_len:
         raise Invalid(code)
     return value.strip()
+
+
+# A pasted key or token goes into an HTTP header as is. A header holds ASCII only (httpx raises on anything else),
+# and no key or token Linear or GitHub issues has a space or a control character inside.
+_CREDENTIAL: Final = re.compile(r"[!-~]+")
+
+
+def credential_text(value: object, max_len: int, code: str) -> str:
+    """A pasted API key or token, trimmed: printable ASCII with nothing blank inside, or Invalid(code)."""
+    text = required_text(value, max_len, code)
+    if not _CREDENTIAL.fullmatch(text):
+        raise Invalid(code)
+    return text
 
 
 def callback_url(services: Services, provider: str) -> str:
@@ -261,7 +275,7 @@ async def connect_linear_key(
     body: Mapping[str, Any],
     http: httpx.AsyncClient,
 ) -> dict[str, Any]:
-    key = required_text(body.get("apiKey"), 200, "invalid_api_key")
+    key = credential_text(body.get("apiKey"), 200, "invalid_api_key")
     try:
         account = await linear.whoami(linear.api(http, key, oauth=False))
     except TicketError as exc:
@@ -279,7 +293,7 @@ async def connect_github_pat(
     body: Mapping[str, Any],
     http: httpx.AsyncClient,
 ) -> dict[str, Any]:
-    token = required_text(body.get("token"), 300, "invalid_token")
+    token = credential_text(body.get("token"), 300, "invalid_token")
     try:
         login = await github.whoami(http, token)
     except TicketError as exc:
