@@ -115,7 +115,10 @@ export function TokensView({
             of the person who creates it (never above admin), is shown once and
             expires. Read the{" "}
             <DocLink href="/docs/api-tokens">API tokens guide</DocLink> and the{" "}
-            <DocLink href="/docs/cli">CLI guide</DocLink>.
+            <DocLink href="/docs/cli">CLI guide</DocLink>. Signing in the CLI
+            yourself? <code className="sb-code">showbug login</code> asks you to
+            approve at <code className="sb-code">/device</code>, with no token
+            to copy.
           </>
         }
       />

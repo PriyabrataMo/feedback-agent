@@ -19,7 +19,15 @@ export const ME = {
     scopes: ["projects:read", "projects:write"],
     expiresAt: "2027-01-01T00:00:00Z",
   },
+  apiUrl: "https://api.example.test",
+  loaderUrl: "https://app.example.test/sdk/loader.js",
+  dashboardUrl: "https://app.example.test",
+  docsUrl: "https://app.example.test/docs",
 };
+
+/** The device code the fake hands out, and the short code a person types. */
+export const DEVICE_CODE = "dc_secret_device_code";
+export const USER_CODE = "ABCD-EFGH";
 
 export type Seen = {
   method: string;
@@ -36,6 +44,12 @@ export type Fault = {
   message?: string;
 };
 type Row = Record<string, unknown>;
+
+/** What each poll of POST /device/token answers, in turn (the last one repeats). */
+export type DeviceStep = "pending" | "slow_down" | "denied" | "expired" | "ok";
+
+/** What the API grants a sign-in that asks for no scopes: every :read scope it has. */
+export const DEFAULT_SCOPES = ["org:read", "projects:read", "sessions:read"];
 
 const SESSIONS = [1, 2, 3, 4, 5].map((n) => ({
   id: `ses_${n}`,
@@ -68,12 +82,39 @@ export function fakeApi() {
     projects,
     /** Answer every authenticated request with {}: for tests that only look at what was sent. */
     echo: false,
+    /** /healthz fails (the API is down). */
+    down: false,
+    /** What GET /me answers. */
+    me: ME as Row,
+    device: {
+      /** What each poll of POST /device/token answers, in turn (the last one repeats). */
+      script: ["pending", "ok"] as DeviceStep[],
+      polls: 0,
+      interval: 5,
+      expiresIn: 600,
+      requests: [] as unknown[],
+      /** What the API calls the page to open (a hostile one is not opened). */
+      complete: `https://app.example.test/device?code=${USER_CODE}`,
+      /** Leave the deviceCode out of the answer: an API that is not this one. */
+      broken: false,
+    },
     reset() {
       seen.length = 0;
       faults.length = 0;
       replays.clear();
       connections.clear();
       api.echo = false;
+      api.down = false;
+      api.me = ME;
+      Object.assign(api.device, {
+        script: ["pending", "ok"],
+        polls: 0,
+        interval: 5,
+        expiresIn: 600,
+        requests: [],
+        complete: `https://app.example.test/device?code=${USER_CODE}`,
+        broken: false,
+      });
       projects.clear();
       projects.set("prj_1", {
         id: "prj_1",
@@ -85,7 +126,7 @@ export function fakeApi() {
         keys: [
           {
             id: "key_1",
-            publicKey: "pk_demo",
+            publicKey: "pk_demo_key_1",
             label: "Default",
             status: "active",
           },
@@ -99,7 +140,7 @@ export function fakeApi() {
     const path = c.path.replace(/^\/api\/v1/, "");
     const body = (c.body ?? {}) as Row;
     if (api.echo) return json({});
-    if (path === "/me") return json(ME);
+    if (path === "/me") return json(api.me);
     if (path.startsWith("/orgs/") && !path.startsWith("/orgs/org_1"))
       return fail(
         403,
@@ -117,7 +158,8 @@ export function fakeApi() {
         name: body.name,
         status: "active",
         allowedOrigins: body.allowedOrigins ?? [],
-        keys: [],
+        // the real API makes a Default key with every project
+        keys: [{ id: "key_1", publicKey: `pk_new_key_${projects.size + 1}`, label: "Default", status: "active" }],
       };
       projects.set(project.id, project);
       if (key) replays.set(key, project);
@@ -168,7 +210,7 @@ export function fakeApi() {
       case "POST /keys": {
         const key = {
           id: `key_${keys.length + 1}`,
-          publicKey: "pk_new",
+          publicKey: `pk_new_key_${m[1]}_${keys.length + 1}`,
           label: body.label ?? null,
           status: "active",
         };
@@ -211,6 +253,40 @@ export function fakeApi() {
     }
   }
 
+  /** The sign-in endpoints: no credential yet, so they are answered before the token is checked. */
+  function device(c: Seen): Response {
+    const d = api.device;
+    d.requests.push(c.body);
+    if (c.path.endsWith("/device/code")) {
+      const b = (c.body ?? {}) as Row;
+      if (d.broken) return json({ hello: "not the device endpoint" });
+      if (((b.scopes as string[]) ?? []).some((x) => x.startsWith("nope")))
+        return fail(422, "invalid_scopes", "Scopes must be known scope names.");
+      return json({
+        deviceCode: DEVICE_CODE,
+        userCode: USER_CODE,
+        verificationUri: "https://app.example.test/device",
+        verificationUriComplete: d.complete,
+        expiresIn: d.expiresIn,
+        interval: d.interval,
+        scopes: b.scopes ?? DEFAULT_SCOPES,
+        clientName: b.clientName ?? null,
+      });
+    }
+    if ((c.body as Row | undefined)?.deviceCode !== DEVICE_CODE)
+      return fail(400, "invalid_device_code", "Unknown device code.");
+    const step = d.script[Math.min(d.polls++, d.script.length - 1)];
+    if (step === "ok")
+      return json({ token: TOKEN, tokenType: "Bearer", orgId: "org_1", scopes: ["projects:read"] });
+    const [status, code] = {
+      pending: [400, "authorization_pending"],
+      slow_down: [400, "slow_down"],
+      denied: [400, "access_denied"],
+      expired: [410, "expired_token"],
+    }[step] as [number, string];
+    return fail(status, code, code);
+  }
+
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
@@ -225,7 +301,13 @@ export function fakeApi() {
       };
       seen.push(call);
       const res =
-        call.headers.authorization === `Bearer ${TOKEN}`
+        url.pathname === "/healthz"
+          ? api.down
+            ? fail(503, "unavailable", "Down.")
+            : json({ ok: true })
+          : url.pathname.startsWith("/api/v1/device/")
+            ? device(call)
+            : call.headers.authorization === `Bearer ${TOKEN}`
           ? route(call)
           : fail(
               401,

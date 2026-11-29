@@ -70,6 +70,8 @@ async function sb(args: string[], o: Opts = {}) {
       return o.answers?.shift() ?? "";
     },
     sleep: async (ms) => void sleeps.push(ms),
+    cwd: home,
+    open: () => {},
   };
   const code = await run(args, io);
   const r = { code, out: out.join(""), err: err.join(""), sleeps, asked };
@@ -115,8 +117,8 @@ describe("login, logout, whoami", () => {
     expect(JSON.parse(readFileSync(CONFIG(), "utf8")).token).toBe(TOKEN);
   });
 
-  test("login on a terminal prompts without echo", async () => {
-    const r = await sb(["login"], {
+  test("login --paste on a terminal prompts without echo", async () => {
+    const r = await sb(["login", "--paste"], {
       env: { SHOWBUG_TOKEN: "" },
       tty: true,
       answers: [TOKEN],
@@ -131,7 +133,7 @@ describe("login, logout, whoami", () => {
     for (const args of [
       ["--token", "sbp_short"],
       ["--token", `dbt_${"a".repeat(43)}`],
-      [],
+      ["--stdin"],
     ]) {
       const r = await sb(["login", ...args], { env: { SHOWBUG_TOKEN: "" } });
       expect(r.code).toBe(2);
@@ -1093,7 +1095,8 @@ describe("command table against the contract", () => {
   test("every command is covered here", () => {
     const names = commands
       .map((c) => c.words.join(" "))
-      .filter((n) => n !== "login" && n !== "logout");
+      // these run several calls of their own and have their own test files
+      .filter((n) => !["login", "logout", "init", "doctor", "snippet"].includes(n));
     expect([...new Set(MAP.map((m) => nameOf(m.args)))].sort()).toEqual(
       names.sort(),
     );

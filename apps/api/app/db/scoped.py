@@ -509,7 +509,7 @@ type ProjectCollection = Literal[
     "deliveries",
     "oauth_states",
 ]
-type IdentityName = Literal["users", "auth_tokens"]
+type IdentityName = Literal["users", "auth_tokens", "device_codes"]
 
 _ORG_ORDER: Final = (
     # Children first, so a purge interrupted half way never leaves rows pointing at a missing parent.

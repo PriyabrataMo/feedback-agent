@@ -256,6 +256,40 @@ async def test_a_token_authenticates_and_me_describes_it(client: httpx.AsyncClie
     assert org.json()["role"] == "admin"
 
 
+async def test_me_says_where_showbug_lives_for_the_cli_to_install_the_widget(
+    client: httpx.AsyncClient, world: World, services: Services
+):
+    secret, _ = await make_token(client, world, scopes_=("org:read",))
+    body = (await client.get("/api/v1/me", headers=bearer(secret))).json()
+    web = services.settings.dashboard_base_url.rstrip("/")
+    assert body["loaderUrl"] == f"{web}/sdk/loader.js"
+    assert body["dashboardUrl"] == web and body["docsUrl"] == f"{web}/docs"
+    assert body["apiUrl"].startswith("http") and not body["apiUrl"].endswith("/")
+
+
+async def test_the_install_snippet_carries_the_newest_live_key_and_needs_keys_read(
+    client: httpx.AsyncClient, world: World, services: Services
+):
+    secret, _ = await make_token(client, world, scopes_=("keys:write",))
+    keys = f"/api/v1/orgs/{world.a.org_id}/projects/{world.a.project_id}/keys"
+    url = keys.removesuffix("/keys") + "/install"
+    newest = (await client.post(keys, json={"label": "web"}, headers=bearer(secret))).json()
+    body = (await client.get(url, headers=bearer(secret))).json()
+    web = services.settings.dashboard_base_url.rstrip("/")
+    assert body["keyId"] == newest["id"] and body["publicKey"] == newest["publicKey"]
+    assert body["loaderUrl"] == f"{web}/sdk/loader.js"
+    assert f'data-key="{newest["publicKey"]}"' in body["html"] and body["html"].endswith(
+        "</script>"
+    )
+    assert 'strategy="afterInteractive"' in body["nextApp"]
+    # every key revoked: say so, so the caller knows to make one
+    for key in (await client.get(keys, headers=bearer(secret))).json()["keys"]:
+        await client.delete(f"{keys}/{key['id']}", headers=bearer(secret))
+    assert_error(await client.get(url, headers=bearer(secret)), 409, "no_active_key")
+    reader, _ = await make_token(client, world, scopes_=("projects:read",))
+    assert_error(await client.get(url, headers=bearer(reader)), 403, "insufficient_scope")
+
+
 async def test_a_user_in_two_orgs_sees_only_the_tokens_org(client: httpx.AsyncClient, world: World):
     await world.raw["memberships"].insert_one(
         {

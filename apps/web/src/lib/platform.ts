@@ -28,6 +28,19 @@ export type Me = { user: User; orgs: OrgSummary[] };
 
 export type Org = OrgSummary & { createdAt: string };
 
+/** A terminal's request to sign in through the browser, as the approval page (`/device`) shows it. */
+export type DeviceRequest = {
+  /** `ABCD-EFGH`: what the terminal shows, so a person can check it is theirs. */
+  userCode: string;
+  clientName: string | null;
+  scopes: { name: string; description: string }[];
+  expiresInDays: number;
+  expiresAt: string;
+  status: "pending" | "approved" | "denied";
+  /** Only the organisations where this person is an owner or admin: the ones they may approve for. */
+  orgs: { id: string; name: string; role: Role }[];
+};
+
 export type Member = {
   userId: string;
   role: Role;
@@ -142,6 +155,13 @@ const MESSAGES: Record<string, string> = {
   api_unreachable: "The Showbug API could not be reached. Try again shortly.",
   storage_unavailable:
     "The recordings could not be reached, so nothing was deleted. Try again shortly.",
+  // Approving a terminal's sign-in (/device)
+  expired_token:
+    "This sign-in code has expired. Run the login again in your terminal.",
+  already_decided: "This sign-in request was already approved or denied.",
+  invalid_org: "Choose an organisation you own or administer.",
+  token_limit:
+    "This organisation has reached its limit of active API tokens. Revoke one in Settings → API tokens, then approve again.",
 };
 
 export const messageFor = (code: string) =>

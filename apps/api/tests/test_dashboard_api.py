@@ -82,7 +82,12 @@ async def test_google_sign_in_creates_an_account_once(
     assert again.json()["user"]["id"] == user["id"]
     assert await world.raw["users"].count_documents({"google_sub": "g-100"}) == 1
     me = await client.get("/api/v1/me", headers=bearer(first.json()["token"]))
-    assert me.json() == {"user": {**user, "pictureUrl": None}, "orgs": []}
+    body = me.json()
+    assert {k: body[k] for k in ("user", "orgs")} == {
+        "user": {**user, "pictureUrl": None},
+        "orgs": [],
+    }
+    assert body["loaderUrl"].endswith("/sdk/loader.js")  # where to install the widget from
 
 
 async def test_the_token_is_stored_only_as_a_hash(

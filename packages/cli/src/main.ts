@@ -155,8 +155,7 @@ export async function run(argv: string[], raw: Io): Promise<number> {
       io.out(`${cmdHelp(cmd)}\n`);
       return 0;
     }
-    await execute(cmd, argv, io, json);
-    return 0;
+    return await execute(cmd, argv, io, json);
   } catch (e) {
     const err =
       e instanceof CliError
@@ -233,7 +232,9 @@ async function execute(cmd: Cmd, argv: string[], io: Io, json: boolean) {
               : JSON.stringify(data, null, 2)
     }\n`,
   );
-  if (!json && cmd.note) io.out(`${cmd.note}\n`);
+  const note = typeof cmd.note === "function" ? cmd.note(data) : cmd.note;
+  if (!json && note) io.out(`${note}\n`);
+  return cmd.exit?.(data) ?? 0;
 }
 
 function context(cmd: Cmd, io: Io, a: Args, v: Vals, json: boolean): Ctx {
@@ -248,7 +249,7 @@ function context(cmd: Cmd, io: Io, a: Args, v: Vals, json: boolean): Ctx {
     },
     file,
   );
-  const clientFor = (token: string) =>
+  const clientFor = (token?: string) =>
     createClient({
       apiUrl: s.apiUrl,
       token,
@@ -266,8 +267,14 @@ function context(cmd: Cmd, io: Io, a: Args, v: Vals, json: boolean): Ctx {
     v,
     s,
     file,
+    json,
     client,
     clientFor,
+    useToken: (token, tokenOrg) => {
+      s.token = token;
+      org ??= tokenOrg;
+      main = undefined;
+    },
     // The token's only org, looked up on first need.
     org: async () => {
       if (org) return org;
