@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { SCOPES, effective, parseScopes } from "../src/login";
+import { SCOPES, browserCommand, effective, parseScopes } from "../src/login";
 import { DEFAULT_SCOPES, DEVICE_CODE, ME, OTHER_TOKEN, TOKEN } from "./fake-api";
 import { kit } from "./kit";
 
@@ -88,6 +88,26 @@ describe("login in the browser (device code)", () => {
     const r = await sb(["login"], { env: SIGNED_OUT });
     expect(r.code).toBe(0);
     expect(r.opened).toEqual([]);
+  });
+
+  test("a link is opened as the address it parses to, with no space or quote in it", async () => {
+    fake.device.complete = 'https://app.example.test/device?code=A B"&calc';
+    const r = await sb(["login"], { env: SIGNED_OUT });
+    expect(r.opened).toEqual(["https://app.example.test/device?code=A%20B%22&calc"]);
+  });
+
+  test("a link that keeps a quote (in its host) is never opened: it could split the browser's command line", async () => {
+    fake.device.complete = 'https://a"b.example.test/device';
+    const r = await sb(["login"], { env: SIGNED_OUT });
+    expect(r.code).toBe(0);
+    expect(r.opened).toEqual([]);
+  });
+
+  test("the browser is started without a shell, so an & in the link runs nothing", () => {
+    const url = "https://app.example.test/device?code=A&calc";
+    expect(browserCommand("win32", url)).toEqual(["rundll32", "url.dll,FileProtocolHandler", url]);
+    expect(browserCommand("darwin", url)).toEqual(["open", url]);
+    expect(browserCommand("linux", url)).toEqual(["xdg-open", url]);
   });
 
   test("--json: one JSON line for the code on stderr, the result on stdout", async () => {
