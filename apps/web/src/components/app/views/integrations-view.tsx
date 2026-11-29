@@ -27,7 +27,19 @@ export function IntegrationsView({
   const project = useApi(Q.project(org.id, projectId));
   const overview = useApi(Q.integrations(org.id, projectId));
   const { connections } = useApi(Q.connections(org.id));
-  const { deliveries } = useApi(Q.deliveries(org.id, projectId));
+  // A delivery being sent, or due in the next half minute (as after "Retry now"), is looked at again until it settles.
+  const { deliveries } = useApi(Q.deliveries(org.id, projectId), {
+    refetchInterval: (query) =>
+      query.state.data?.deliveries.some(
+        (d) =>
+          d.status === "running" ||
+          (d.status === "pending" &&
+            d.nextAttemptAt !== null &&
+            Date.parse(d.nextAttemptAt) < Date.now() + 30_000),
+      )
+        ? 3000
+        : false,
+  });
   const canEdit = atLeast(org.role, "admin");
   const ids = { orgId: org.id, projectId: project.id };
   const empty = overview.destinations.length === 0;
@@ -92,7 +104,7 @@ export function IntegrationsView({
           <div className="space-y-4">
             {overview.destinations.map((dest) => (
               <DestinationCard
-                key={`${dest.id}:${dest.updatedAt ?? ""}`}
+                key={dest.id}
                 ids={ids}
                 dest={dest}
                 canEdit={canEdit}

@@ -106,6 +106,7 @@ MESSAGES: Final[dict[str, str]] = {
     "provider_refused": "The provider rejected the credentials.",
     "provider_unavailable": "The provider could not be reached. Try again shortly.",
     "setup_incomplete": "Finish setting this integration up before turning it on.",
+    "not_a_tracker": "Only a Linear or GitHub integration can send a test issue.",
     "github_install_pending": "The GitHub App installation is waiting for an owner's approval.",
     "github_app_not_configured": "The GitHub App is not configured on this server.",
     "linear_oauth_not_configured": "Linear sign-in is not configured on this server.",

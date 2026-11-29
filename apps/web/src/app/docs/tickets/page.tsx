@@ -101,8 +101,11 @@ export default function TicketsPage() {
           <li>
             A delivery is tried up to 12 times, spread over several hours, when
             the tracker or your endpoint times out, is unreachable, or answers
-            with 408, 425, 429 or a 5xx. Another 4xx answer is permanent and
-            stops after 3 tries.
+            with 408, 425, 429 or a 5xx. Credentials the tracker refuses, a
+            GitHub token without access to the repository (403), a repository it
+            cannot see (404) or an issue GitHub rejects (422) fail at once, with
+            what to fix. A GitHub rate limit is tried again when GitHub says.
+            Another 4xx answer is permanent and stops after 3 tries.
           </li>
           <li>
             A failed ticket shows its reason in a red banner on the session

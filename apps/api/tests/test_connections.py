@@ -337,11 +337,9 @@ async def test_a_delivery_the_provider_refuses_marks_the_connection_not_just_one
     )
     await _ended(services, world, world.a.project_id)
     worker = _worker(services, linear_provider(refuse=True))
-    for _ in range(3):  # a refusal is permanent after three tries
-        assert await worker.run_once()
-        clock.advance(hours=7)
+    assert await worker.run_once()  # refused credentials are final at the first try
     row = await world.raw["connections"].find_one({"_id": conn["_id"]})
-    assert row["status"] == "error" and "rejected" in row["health"]["last_error"]
+    assert row["status"] == "error" and "refused" in row["health"]["last_error"]
     # The other project's destination is untouched but now reads as needing the connection fixed.
     assert (await world.raw["destinations"].find_one({"_id": other["_id"]}))["status"] == "active"
     _, access = await _admin(services, world)

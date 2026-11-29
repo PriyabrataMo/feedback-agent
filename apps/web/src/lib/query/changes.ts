@@ -30,6 +30,7 @@ import {
   removeDestination,
   retryDelivery,
   rotateSecret,
+  sendTestIssue,
   testDestination,
   updateDestination,
 } from "@/app/dashboard/[orgId]/projects/[projectId]/integrations/actions";
@@ -384,6 +385,13 @@ export const changes = {
     change({
       name: "testDestination",
       work: () => testDestination(o, p, destinationId),
+      invalidate: integration(o, p),
+    }),
+  /** Opens a real issue and closes it: in the delivery log as a test. */
+  sendTestIssue: (o: string, p: string, destinationId: string) =>
+    change({
+      name: "sendTestIssue",
+      work: () => sendTestIssue(o, p, destinationId),
       invalidate: integration(o, p),
     }),
   rotateSecret: (o: string, p: string, destinationId: string) =>

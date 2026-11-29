@@ -96,3 +96,42 @@ async def test_the_log_names_each_session_by_its_title(services: Services, world
         summarised: "The user clicked Pay",
         unnamed: None,
     }
+
+
+async def test_retry_now_makes_a_waiting_delivery_due_and_so_does_the_sessions_retry(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    """A delivery put back for an hour can be sent now, from the log or from the session page."""
+    from datetime import timedelta
+
+    actor, access = await _admin(services, world)
+    hook = await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    held = await _destination(
+        services, world, "webhook", url="https://hooks.example/held", events=["session.completed"]
+    )
+    await world.raw["destinations"].update_one({"_id": held["_id"]}, {"$set": {"status": "paused"}})
+    session_id = await _ended_session(services, world)
+    later = clock.now() + timedelta(hours=1)
+    await world.raw["deliveries"].update_many(
+        {"session_id": session_id}, {"$set": {"next_attempt_at": later, "attempts": 1}}
+    )
+    rows = {r["destination_id"]: r for r in await world.raw["deliveries"].find().to_list(None)}
+
+    shown = await manage.retry_delivery(
+        services, actor, access, world.a.project_id, rows[hook["_id"]]["_id"]
+    )
+    assert shown["status"] == "pending" and shown["nextAttemptAt"] == clock.now()
+
+    await world.raw["deliveries"].update_one(
+        {"_id": rows[hook["_id"]]["_id"]}, {"$set": {"next_attempt_at": later}}
+    )
+    session = SimpleNamespace(id=session_id, project_id=world.a.project_id)
+    assert await manage.retry_session(services, access, session) == 1
+    due = {
+        r["destination_id"]: r["next_attempt_at"]
+        for r in await world.raw["deliveries"].find().to_list(None)
+    }
+    assert due[hook["_id"]] == clock.now()
+    assert due[held["_id"]] == later  # a paused destination keeps holding its reports

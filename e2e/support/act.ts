@@ -31,4 +31,19 @@ export const act = {
     await hydrated(target);
     await target.selectOption(option);
   },
+  /**
+   * A searchable picker (components/integrations/target-picker.tsx): opens it and chooses each option by name. A
+   * single choice closes it; a multiple one stays open, so it is closed with Escape.
+   */
+  async pick(target: Locator, ...names: string[]) {
+    await hydrated(target);
+    await target.click();
+    const list = target.page().getByRole("listbox");
+    // Read before choosing: a single choice closes the list, and Escape then would close what it sits in.
+    const multiple = (await list.getAttribute("aria-multiselectable")) === "true";
+    for (const name of names)
+      await list.getByRole("option", { name, exact: true }).click();
+    if (multiple) await target.page().keyboard.press("Escape");
+    await expect(list).toBeHidden();
+  },
 };

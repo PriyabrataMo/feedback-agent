@@ -125,7 +125,7 @@ test("a new owner follows the checklist from an empty organisation to a Linear i
     const add = page.getByRole("dialog", { name: "Send reports to Linear" });
     await add.getByLabel("API key").fill(linear.credential);
     await add.getByRole("button", { name: "Connect", exact: true }).click();
-    await act.select(add.getByLabel("Team"), { label: "Engineering" });
+    await act.pick(add.getByLabel("Team"), "Engineering");
     await add.getByRole("button", { name: "Add destination" }).click();
     await expect(add).toBeHidden();
   });

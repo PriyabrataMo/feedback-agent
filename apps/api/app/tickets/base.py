@@ -26,6 +26,7 @@ class TicketError(Exception):
         retry_after: float | None = None,
         auth: bool = False,
         status: int | None = None,
+        final: bool = False,
     ):
         super().__init__(message)
         self.status = status  # the HTTP status the provider answered, when there was one
@@ -33,6 +34,7 @@ class TicketError(Exception):
         self.auth = auth  # credentials rejected: retrying or looking up can't help
         self.retryable = retryable
         self.retry_after = retry_after
+        self.final = final  # trying again cannot help: the delivery fails at once
 
 
 @dataclass

@@ -115,9 +115,7 @@ test("install the GitHub App: the setup redirect is verified, reports go out wit
     await expect(add.getByLabel("Connection")).toContainText(
       `${github.name} · GitHub App`,
     );
-    await act.select(add.getByLabel("Repository"), {
-      label: `${github.name}/api`,
-    });
+    await act.pick(add.getByLabel("Repository"), `${github.name}/api`);
     await add.getByRole("button", { name: "Add destination" }).click();
     await expect(add).toBeHidden();
 

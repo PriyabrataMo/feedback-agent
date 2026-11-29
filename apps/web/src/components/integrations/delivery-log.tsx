@@ -51,8 +51,10 @@ const matches = (d: Delivery, filter: Filter) =>
 export const tries = (d: Pick<Delivery, "attempts" | "maxAttempts">) =>
   `${d.attempts} of ${d.maxAttempts} ${d.maxAttempts === 1 ? "try" : "tries"}`;
 
+/** A failed delivery gets its tries again; a waiting one is sent now instead of at its next try. */
 export function Retry({ ids, delivery }: { ids: Ids; delivery: Delivery }) {
   const [pending, start] = useTransition();
+  const waiting = delivery.status === "pending";
   return (
     <Button
       size="sm"
@@ -65,13 +67,13 @@ export function Retry({ ids, delivery }: { ids: Ids; delivery: Delivery }) {
             ids.projectId,
             delivery.id,
           );
-          if (result.ok) {
-            toast.success("Queued again");
-          } else toast.error(result.error);
+          if (result.ok)
+            toast.success(waiting ? "Sending now" : "Queued again");
+          else toast.error(result.error);
         })
       }
     >
-      {pending ? "Queuing…" : "Retry"}
+      {pending ? "Queuing…" : waiting ? "Retry now" : "Retry"}
     </Button>
   );
 }
@@ -258,7 +260,7 @@ export function DeliveryLog({
                         <span className="inline-flex items-center gap-2">
                           <Lozenge>Test</Lozenge>
                           <span className="text-muted-foreground">
-                            Test event
+                            {d.testIssue ? "Test issue" : "Test event"}
                           </span>
                         </span>
                       ) : (
@@ -294,9 +296,13 @@ export function DeliveryLog({
                       )}
                     </TableCell>
                     <TableCell className="pr-5 text-right">
-                      {canEdit && d.status === "dead" && !d.test && (
-                        <Retry ids={ids} delivery={d} />
-                      )}
+                      {canEdit &&
+                        !d.test &&
+                        (d.status === "dead" ||
+                          (d.status === "pending" &&
+                            !held.includes(d.destinationId))) && (
+                          <Retry ids={ids} delivery={d} />
+                        )}
                     </TableCell>
                   </TableRow>
                   {expanded && (

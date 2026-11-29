@@ -8,6 +8,7 @@ export type FakeIssue = {
   body: string;
   labels: string[];
   target: string;
+  closed: boolean;
 };
 
 const base = (kind: "linear" | "github") =>
@@ -17,8 +18,8 @@ const base = (kind: "linear" | "github") =>
  * Credentials only this test uses, and what the fake provider (scripts/providers.ts) did with them. The name
  * is the workspace or the user the connection will say it is connected as.
  */
-export function provider(kind: "linear" | "github") {
-  const name = `${kind === "linear" ? "acme" : "octo"}-${rand()}`;
+export function provider(kind: "linear" | "github", tag = "") {
+  const name = `${kind === "linear" ? "acme" : "octo"}-${tag}${rand()}`;
   const credential = `${kind === "linear" ? "lin_api_" : "github_pat_"}${name}`;
   return {
     name,
@@ -31,11 +32,25 @@ export function provider(kind: "linear" | "github") {
       );
       return res.json();
     },
-    /** The next `times` issue creations are refused with `status`, and it says to try again in a second. */
-    async fail(status: number, times = 1) {
+    /**
+     * The next `times` issue creations are refused with `status`. It says to try again in `retryAfter` seconds
+     * (one by default; null says nothing).
+     */
+    async fail(
+      status: number,
+      times = 1,
+      retryAfter: string | null = "1",
+      message?: string,
+    ) {
       await fetch(`${base(kind)}/__fail`, {
         method: "POST",
-        body: JSON.stringify({ credential, status, times }),
+        body: JSON.stringify({
+          credential,
+          status,
+          times,
+          retryAfter,
+          message,
+        }),
       });
     },
     /** GitHub App: the code on the setup redirect for this account's installation `id`. */
@@ -66,11 +81,27 @@ export function provider(kind: "linear" | "github") {
       const res = await fetch(`${base(kind)}/__oauth?credential=${credential}`);
       return res.json();
     },
-    /** Issue creations wait, unanswered, until `hold(false)`: what is sent meanwhile is still on its way. */
-    async hold(hold: boolean) {
+    /**
+     * Issue creations (or, with `on`, GitHub's repository or label lists) wait, unanswered, until `hold(false)`: what
+     * is sent meanwhile is still on its way.
+     */
+    async hold(hold: boolean, on?: "repos" | "labels") {
       await fetch(`${base(kind)}/__hold`, {
         method: "POST",
-        body: JSON.stringify({ credential, hold }),
+        body: JSON.stringify({ credential, hold, on }),
+      });
+    },
+    /** GitHub: the next `times` reads of the repository (or label) list are refused with `status`. */
+    async failList(on: "repos" | "labels", status: number, times = 1) {
+      await fetch(`${base(kind)}/__fail`, {
+        method: "POST",
+        body: JSON.stringify({
+          credential,
+          status,
+          times,
+          retryAfter: null,
+          on,
+        }),
       });
     },
   };

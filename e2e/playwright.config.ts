@@ -119,7 +119,16 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // The session pages play recordings: a run makes no sound.
+        launchOptions: { args: ["--mute-audio"] },
+      },
+    },
+  ],
   webServer: OWN_STACK
     ? [
         {

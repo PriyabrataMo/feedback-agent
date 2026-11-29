@@ -519,7 +519,8 @@ async def session_media(
         "Retry a session's failed ticket deliveries",
         tag=docs.SESSIONS,
         ok=TicketRetry,
-        description="Queues the session's dead deliveries again, and a first delivery to each active or "
+        description="Queues the session's dead deliveries again, makes the ones waiting for a later try "
+        "due now (not those of a paused integration), and a first delivery to each active or "
         "paused integration it was never sent to (it ended before that was connected). The saved draft is "
         "reused, so nothing is re-summarised.",
     ),
