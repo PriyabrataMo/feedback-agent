@@ -36,6 +36,10 @@ const SCOPES = [
     "Connect, change, test and remove integrations; retry deliveries and tickets.",
   ],
   ["sessions:read", "View recorded sessions, replays and tickets."],
+  [
+    "sessions:write",
+    "Triage sessions (state, assignee, priority) and manage saved views.",
+  ],
   ["audit:read", "Read the audit log."],
 ] as const;
 

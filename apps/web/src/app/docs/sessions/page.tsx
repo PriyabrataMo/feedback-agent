@@ -7,6 +7,8 @@ export const metadata = docMetadata("/docs/sessions");
 const TOC = [
   ["list", "The sessions list"],
   ["detail", "A session’s page"],
+  ["triage", "Triage and saved views"],
+  ["shortcuts", "Keyboard shortcuts"],
   ["playback", "Video, replay and transcript"],
   ["timeline", "Timeline"],
   ["ticket-status", "Ticket status"],
@@ -46,6 +48,73 @@ export default function SessionsPage() {
           times, the reporter, the browser, and how much was stored (video
           chunks and replay segments). If a ticket was created, a link to it and
           the steps to reproduce are shown.
+        </p>
+      </Section>
+
+      <Section id="triage" title="Triage and saved views">
+        <p>
+          Every session has a <strong>state</strong> (New, Triaged, In progress,
+          Resolved or Ignored), a <strong>priority</strong> (Urgent, High,
+          Medium, Low or none) and an <strong>assignee</strong>, a member of the
+          organisation. A new report starts as New and unassigned. Members,
+          admins and owners change them from the bar under a session’s title, or
+          for up to 100 sessions at once by ticking rows in the list; viewers
+          see them. Every change is in the audit log.
+        </p>
+        <p>
+          Filter the list by state (<strong>Open</strong> is New, Triaged and In
+          progress), assignee and priority. The sidebar counts the{" "}
+          <strong>New reports</strong> and the open sessions{" "}
+          <strong>Assigned to me</strong>. With the list filtered, choose{" "}
+          <strong>Save view</strong> to keep the filters under a name in the
+          sidebar, for you or shared with the whole organisation. Its menu
+          renames, shares or deletes it; an admin can also remove a shared view.
+        </p>
+      </Section>
+
+      <Section id="shortcuts" title="Keyboard shortcuts">
+        <p>
+          <C>⌘ K</C> or <C>Ctrl K</C> opens the command menu: go to any page,
+          project or view, search sessions, or triage the session on screen.{" "}
+          <C>?</C> lists every shortcut.
+        </p>
+        <RefTable
+          head={["Keys", "Where", "What"]}
+          rows={[
+            [<C key="k">/</C>, "Anywhere", "Search sessions"],
+            [
+              <C key="k">g s</C>,
+              "Anywhere",
+              "Go to sessions (g p projects, g m members, g t settings)",
+            ],
+            [
+              <C key="k">j k</C>,
+              "Sessions list",
+              "Next and previous session; Enter opens it",
+            ],
+            [
+              <C key="k">x</C>,
+              "Sessions list",
+              "Select the session, for a change to many at once",
+            ],
+            [
+              <C key="k">1 – 5</C>,
+              "List or session",
+              "Set the state: New, Triaged, In progress, Resolved, Ignored",
+            ],
+            [<C key="k">e</C>, "List or session", "Resolve"],
+            [<C key="k">i</C>, "List or session", "Assign to me"],
+            [
+              <C key="k">s p a</C>,
+              "A session",
+              "Choose the state, the priority or the assignee",
+            ],
+          ]}
+        />
+        <p>
+          The single-key shortcuts can be turned off in the account menu, so
+          they never fire by accident with speech input. <C>⌘ K</C> always
+          works.
         </p>
       </Section>
 

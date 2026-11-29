@@ -1,4 +1,10 @@
 import type { Session } from "@/lib/platform";
+import {
+  PRIORITIES,
+  TRIAGE_FILTERS,
+  type Priority,
+  type TriageFilter,
+} from "@/lib/triage";
 
 /**
  * What narrows the sessions list. Every part lives in the address (`?status=ended&q=cart`), so a link, Back and
@@ -15,6 +21,12 @@ export type Range = (typeof RANGES)[number];
 export type SessionFilter = {
   project?: string;
   status?: Status;
+  /** Where the report stands in the team's workflow; `open` is new, triaged and in progress. */
+  triage?: TriageFilter;
+  /** `me`, `none` (nobody has it) or a member's user id. */
+  assignee?: string;
+  /** A priority, or `none` for reports without one. */
+  priority?: Priority | "none";
   range?: Range;
   q?: string;
   /** Newest first is the default and is not written down. */
@@ -43,6 +55,11 @@ export function parseFilter(read: Read): SessionFilter {
   };
   const project = get("project");
   const status = STATUSES.find((s) => s === get("status"));
+  const triage = TRIAGE_FILTERS.find((t) => t === get("triage"));
+  const assignee = get("assignee");
+  const priority = [...PRIORITIES, "none" as const].find(
+    (p) => p === get("priority"),
+  );
   const range = RANGES.find((r) => r === get("range"));
   const q = get("q")
     .replace(/\p{Cc}/gu, "")
@@ -51,6 +68,9 @@ export function parseFilter(read: Read): SessionFilter {
   return {
     ...(ID.test(project) && { project }),
     ...(status && { status }),
+    ...(triage && { triage }),
+    ...(ID.test(assignee) && { assignee }),
+    ...(priority && { priority }),
     ...(range && { range }),
     ...(q && { q }),
     ...(get("order") === "asc" && { order: "asc" as const }),
@@ -71,7 +91,15 @@ export function forProjects(
 
 /** Whether anything but the order narrows the list: "No sessions yet" and "None match" are different answers. */
 export const isNarrowed = (f: SessionFilter) =>
-  Boolean(f.project || f.status || f.range || f.q);
+  Boolean(
+    f.project ||
+    f.status ||
+    f.triage ||
+    f.assignee ||
+    f.priority ||
+    f.range ||
+    f.q,
+  );
 
 /**
  * The API's query string for the first page of a filter. "Last 7 days" is a moving window, so it is turned
@@ -81,6 +109,9 @@ export function sessionsQuery(filter: SessionFilter, now = Date.now()): string {
   const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
   if (filter.project) params.set("project", filter.project);
   if (filter.status) params.set("status", filter.status);
+  if (filter.triage) params.set("triage", filter.triage);
+  if (filter.assignee) params.set("assignee", filter.assignee);
+  if (filter.priority) params.set("priority", filter.priority);
   if (filter.q) params.set("q", filter.q);
   if (filter.order) params.set("order", filter.order);
   if (filter.range) {
@@ -89,3 +120,30 @@ export function sessionsQuery(filter: SessionFilter, now = Date.now()): string {
   }
   return params.toString();
 }
+
+/** The dashboard address of a filter (a saved view's link): the keys of the list's own query string. */
+export function filterHref(orgId: string, filter: SessionFilter): string {
+  const params = new URLSearchParams();
+  for (const key of FILTER_KEYS) {
+    const value = filter[key];
+    if (value) params.set(key, value);
+  }
+  const qs = params.toString();
+  return `/dashboard/${orgId}/sessions${qs ? `?${qs}` : ""}`;
+}
+
+/** Every key a filter can hold, in the order an address writes them. */
+export const FILTER_KEYS = [
+  "project",
+  "status",
+  "triage",
+  "assignee",
+  "priority",
+  "range",
+  "q",
+  "order",
+] as const satisfies readonly (keyof SessionFilter)[];
+
+/** Whether two filters narrow the list the same way: a saved view is "open" when the address holds exactly it. */
+export const sameFilter = (a: SessionFilter, b: SessionFilter) =>
+  FILTER_KEYS.every((key) => (a[key] ?? "") === (b[key] ?? ""));

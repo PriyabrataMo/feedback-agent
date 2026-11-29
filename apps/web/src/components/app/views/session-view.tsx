@@ -16,6 +16,7 @@ import { LinkButton } from "@/components/app/link-button";
 import { LocalTime } from "@/components/app/local-time";
 import { RetryTicket } from "@/components/app/retry-ticket";
 import { SessionChips, SummaryCard } from "@/components/app/session-summary";
+import { TriageBar } from "@/components/app/triage-bar";
 import { SessionDeliveries } from "@/components/integrations/session-deliveries";
 import {
   TicketLinks,
@@ -240,6 +241,9 @@ export function SessionView({
         {admin && <DeleteSession orgId={org.id} sessionId={session.id} />}
       </PageHeader>
       <SessionChips session={session} />
+      <Suspense fallback={<div className="h-8" />}>
+        <TriageBar orgId={org.id} session={session} />
+      </Suspense>
       {session.ticketStatus === "failed" && !session.ticketUrl && (
         <div
           role="alert"

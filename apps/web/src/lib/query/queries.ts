@@ -17,8 +17,10 @@ import type {
   Project,
   ProjectKey,
   Role,
+  SavedView,
   Session,
   SessionDetail,
+  TriageCounts,
 } from "@/lib/platform";
 import {
   sessionsQuery,
@@ -118,6 +120,20 @@ export const Q = {
     staleTime: STALE.list,
     paged: true,
   }),
+  /** The sidebar's figures: reports still new, and open ones on the caller's plate. Under "sessions", so a triage change refreshes it. */
+  triageCounts: (o: string) =>
+    query<TriageCounts>(
+      ["org", o, "sessions", "counts"],
+      `${org(o)}/sessions/counts`,
+      STALE.list,
+    ),
+  /** The caller's saved views and the organisation's shared ones. */
+  views: (o: string) =>
+    query<{ views: SavedView[] }>(
+      ["org", o, "views"],
+      `${org(o)}/views`,
+      STALE.list,
+    ),
   session: (o: string, s: string) =>
     query<SessionDetail>(
       ["org", o, "session", s],
@@ -185,14 +201,29 @@ export const Q = {
 
 /** Everything a page reads, so the server can start all of it at once and a link can warm it before the click. */
 export const pageQueries = {
-  shell: (o: string) => [Q.me(), Q.projects(o)],
+  shell: (o: string) => [Q.me(), Q.projects(o), Q.views(o), Q.triageCounts(o)],
   projects: (o: string) => [Q.me(), Q.projects(o), Q.sessions(o)],
   sessions: (o: string, filter: SessionFilter = {}) => [
     Q.me(),
     Q.projects(o),
+    Q.members(o),
     Q.sessionList(o, filter),
   ],
-  session: (o: string, s: string) => [Q.me(), Q.session(o, s)],
+  /** The sidebar's figures: reports still new, and open ones on the caller's plate. Under "sessions", so a triage change refreshes it. */
+  triageCounts: (o: string) =>
+    query<TriageCounts>(
+      ["org", o, "sessions", "counts"],
+      `${org(o)}/sessions/counts`,
+      STALE.list,
+    ),
+  /** The caller's saved views and the organisation's shared ones. */
+  views: (o: string) =>
+    query<{ views: SavedView[] }>(
+      ["org", o, "views"],
+      `${org(o)}/views`,
+      STALE.list,
+    ),
+  session: (o: string, s: string) => [Q.me(), Q.members(o), Q.session(o, s)],
   members: (o: string) => [Q.me(), Q.members(o), Q.invites(o)],
   settings: (o: string) => [Q.me(), Q.audit(o), Q.members(o)],
   project: (o: string, p: string) => [Q.me(), Q.project(o, p), Q.keys(o, p)],
@@ -239,7 +270,7 @@ const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
   new RegExp(
-    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections)$`,
+    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections|views)$`,
   ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(
@@ -255,6 +286,9 @@ const WHEN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 export const READABLE_PARAMS: Readonly<Record<string, RegExp>> = {
   project: new RegExp(`^${ID}$`),
   status: /^(active|ended|abandoned)$/,
+  triage: /^(new|triaged|in_progress|resolved|ignored|open)$/,
+  assignee: new RegExp(`^${ID}$`),
+  priority: /^(urgent|high|medium|low|none)$/,
   q: /^\P{Cc}{1,100}$/u,
   from: WHEN,
   to: WHEN,

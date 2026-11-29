@@ -499,6 +499,7 @@ type OrgCollection = Literal[
     "api_tokens",
     "idempotency_keys",
     "email_jobs",
+    "saved_views",
 ]
 type ProjectCollection = Literal[
     "project_keys",
@@ -524,6 +525,7 @@ _ORG_ORDER: Final = (
     "project_keys",
     "api_tokens",
     "invites",
+    "saved_views",
     "memberships",
     "audit_events",
     "projects",
