@@ -472,17 +472,19 @@ class DeliveryWorker:
         window = now.strftime("%Y%m%d%H%M")
         limit = RATE_PER_MINUTE[dest["kind"]]
         coll = views.coll("destinations")
-        same = await coll.update_one(
-            {"_id": dest["_id"], "rate.window": window, "rate.count": {"$lt": limit}},
-            {"$inc": {"rate.count": 1}},
-        )
+        room = {"_id": dest["_id"], "rate.window": window, "rate.count": {"$lt": limit}}
+        same = await coll.update_one(room, {"$inc": {"rate.count": 1}})
         if same.matched:
             return True
         fresh = await coll.update_one(
             {"_id": dest["_id"], "rate.window": {"$ne": window}},
             {"$set": {"rate": {"window": window, "count": 1}}},
         )
-        return fresh.matched > 0
+        if fresh.matched:
+            return True
+        # Another send opened this minute between the two updates: count this one in it, if there is room.
+        again = await coll.update_one(room, {"$inc": {"rate.count": 1}})
+        return again.matched > 0
 
     async def _fail(
         self, views: Any, doc: dict[str, Any], dest: dict[str, Any], exc: TicketError, latency: int
