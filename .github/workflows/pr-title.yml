@@ -1,8 +1,8 @@
 name: PR title
 
-# Pull requests are squash-merged and the PR title becomes the commit on main, which semantic-release reads to
-# cut the release (see docs/releasing.md). feat -> minor, fix and perf -> patch, "!" after the type -> major,
-# docs, chore, ci, refactor, style, test and build -> no release. Make this check required on main.
+# Pull requests are squash-merged and the PR title becomes the commit on main: its subject is what each build's
+# manifest and `scripts/builds.sh list` show (docs/releasing.md), so it has to say what the change is. Make this check
+# required on main.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
