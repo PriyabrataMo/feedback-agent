@@ -377,3 +377,19 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
     "Events: session.completed, ticket.created",
   );
 });
+
+test("a provider that sends the browser back with an error is reported on the Integrations page @local", async ({
+  owner,
+}) => {
+  const { page } = owner;
+  // The callback knows no organisation on a failure: /dashboard carries the notice to the org's Integrations page.
+  await page.goto("/integrations/callback/linear?error=access_denied");
+  await expect(page).toHaveURL(
+    /\/dashboard\/[^/]+\/settings\/integrations\?notice=provider_refused/,
+  );
+  await expect(
+    page.getByRole("status").filter({
+      hasText: "The provider refused the connection.",
+    }),
+  ).toBeVisible();
+});
