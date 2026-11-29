@@ -3,22 +3,39 @@
 Playwright (Chromium) drives the real dashboard, the real widget and the real API, so the golden flows keep working.
 Every pull request runs them (`.github/workflows/e2e.yml`).
 
-| Spec                       | What it covers                                                                                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.spec.ts`             | Demo sign-in and sign-out, a wrong password, the redirect from a private page, the organisation switcher                                                 |
-| `projects.spec.ts`         | Create a project, the snippet and its copy button, edit allowed origins, create and revoke a key                                                         |
-| `members.spec.ts`          | Invite (the status moves to Sent, then Accepted), change a role, remove, resend and revoke an invite, role limits                                        |
-| `sessions-filters.spec.ts` | The Sessions list: every filter, search, sort, Clear, Back and Forward, links with filters, and a regression test for a filter that waits on the API     |
-| `sessions-scale.spec.ts`   | The list at scale: 50 at a time, Load more and the total, oldest first, search and filters past the loaded rows, search keeping the filters              |
-| `hydration.spec.ts`        | Forms and choices rendered on the server stay disabled until the page is interactive: sign-in, settings, the landing form                                |
-| `session-detail.spec.ts`   | Replay, transcript click-to-seek, the console and network tabs, the ticket panel, empty states, another organisation's session                           |
-| `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                             |
-| `connections.spec.ts`      | Linear and GitHub connected once per organisation, destinations per project, test, deliver, retry, a missed session, disconnect, a pause holds           |
-| `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                |
-| `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                              |
-| `ux.spec.ts`               | Theme on a first visit, ways in, the last organisation, breadcrumbs, search, titles and summaries, the player layout, dense rows and phone cards, more   |
-| `widget.spec.ts`           | The widget on a customer's page: record, upload, end, and the session appears in the dashboard with its replay, video, transcript and masked card number |
-| `waitlist.spec.ts`         | The landing page's waitlist form, against the API (skipped until `feat/waitlist-api` is merged)                                                          |
+| Spec                       | What it covers                                                                                                                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.spec.ts`             | Demo sign-in and sign-out, a wrong password, the redirect from a private page, the organisation switcher                                                                                                                          |
+| `projects.spec.ts`         | Create a project, the snippet and its copy button, edit allowed origins, create and revoke a key                                                                                                                                  |
+| `members.spec.ts`          | Invite (the status moves to Sent, then Accepted), change a role, remove, resend and revoke an invite, role limits                                                                                                                 |
+| `sessions-filters.spec.ts` | The Sessions list: every filter, search, sort, Clear, Back and Forward, links with filters, and a regression test for a filter that waits on the API. Abandoned sessions are written straight into the database (`support/db.ts`) |
+| `sessions-scale.spec.ts`   | The list at scale: 50 at a time, Load more and the total, oldest first, search and filters past the loaded rows, search keeping the filters                                                                                       |
+| `hydration.spec.ts`        | Forms and choices rendered on the server stay disabled until the page is interactive: sign-in, settings, the landing form                                                                                                         |
+| `session-detail.spec.ts`   | Replay, transcript click-to-seek, the console and network tabs, the ticket panel, empty states, another organisation's session                                                                                                    |
+| `integrations.spec.ts`     | Add a webhook, a signed test event, deliveries in the log, a failed delivery and its Retry, pause and remove                                                                                                                      |
+| `connections.spec.ts`      | Linear and GitHub connected once per organisation, destinations per project, test, deliver, retry, a missed session, disconnect, a pause holds                                                                                    |
+| `settings.spec.ts`         | The audit log, rename, the last owner cannot leave, API tokens (shown once, work, revoke)                                                                                                                                         |
+| `docs.spec.ts`             | Every page of the docs navigation loads, and the logo goes to the dashboard                                                                                                                                                       |
+| `ux.spec.ts`               | Theme on a first visit, ways in, the last organisation, breadcrumbs, search, titles and summaries, the player layout, dense rows and phone cards, more                                                                            |
+| `widget.spec.ts`           | The widget on a customer's page: record, upload, end, and the session appears in the dashboard with its replay, video, transcript and masked card number                                                                          |
+| `waitlist.spec.ts`         | Nothing yet: both tests are `test.skip` until `feat/waitlist-api` is merged                                                                                                                                                       |
+
+### Not exercised end to end
+
+These have API tests (`apps/api/tests`) but no browser test, so a pass here says nothing about them:
+
+- **Abandoned sessions.** Nothing marks a session abandoned yet, so the filter tests seed those rows in the database.
+- **The realtime relay.** The stack has no `OPENAI_API_KEY`, so the mock voice agent runs and `POST /sessions/{id}/realtime`,
+  the one-call cap and the hang-up are never reached (`test_realtime_cap.py`).
+- **Session limits.** `APP_ENV=development` and a loopback client skip the per-address limit, and no spec starts enough
+  sessions to reach any ceiling (`test_session_ceilings.py`).
+- **Deleting a session.** No spec deletes one (`test_session_delete.py`).
+- **Linear OAuth and the GitHub App.** `connections.spec.ts` connects with a Linear API key and a GitHub token only: OAuth
+  start and completion, token refresh, the App install callback and the GitHub webhook are API-tested only
+  (`test_connections.py`).
+- **Production-only paths.** Local object storage instead of S3 (its signed `Content-Length`: `test_s3.py`), webhook
+  address checks (off outside production), and the delivery worker, which runs inside the API here and as
+  `python -m app.worker` in production.
 
 ## Run it
 

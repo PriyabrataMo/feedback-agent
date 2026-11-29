@@ -2,14 +2,16 @@
 A title, summary and steps for every ended session, whatever it is connected to.
 
 The delivery worker drafts a session when its first delivery runs, so a project with nothing connected never
-got one. This drafts it in the background of the API process: when the session ends, and again when an ended
-session without a draft is read, so a crash or a restart cannot leave one blank for good. The draft is stored
+got one. This drafts it in the background of the API process: when the session ends (after WORKER_GRACE when a
+delivery is queued, if the worker has not drafted it by then), and again when an ended session without a draft
+is read, so a crash, a restart or a model outage cannot leave one blank for good. The draft is stored
 once and shared (`ensure_draft`): the worker, a retry and this all use the same text, and the model is paid
 for once. No collection or index is added; see docs/integrations.md.
 """
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -21,12 +23,14 @@ from ..tenancy.scope import ProjectScope
 from ..tickets import TicketDraft
 from ..worker.render import build_draft
 from ..worker.settings import TicketSettings
-from ..worker.summarize import build_facts, summarize
+from ..worker.summarize import SummaryUnavailable, build_facts, fallback_summary, summarize
 
 log = logging.getLogger("showbug.summary")
 
 # A session with a delivery queued is drafted by the delivery worker within seconds; this leaves it alone that long.
 WORKER_GRACE = timedelta(minutes=2)
+
+_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep  # tests replace it
 
 _running: set[str] = set()  # sessions this process is drafting, so a burst of reads starts one call
 _tasks: set[asyncio.Task[None]] = (
@@ -35,14 +39,28 @@ _tasks: set[asyncio.Task[None]] = (
 
 
 async def ensure_draft(
-    views: Any, row: dict[str, Any], tickets: TicketSettings, client: httpx.AsyncClient
+    views: Any,
+    row: dict[str, Any],
+    tickets: TicketSettings,
+    client: httpx.AsyncClient,
+    *,
+    last_try: bool = False,
 ) -> TicketDraft:
-    """Summarise once per session; every destination, retry and reader reuses the stored draft."""
+    """
+    Summarise once per session; every destination, retry and reader reuses the stored draft. A model failure
+    that may pass raises SummaryUnavailable and stores nothing, unless this is the `last_try`: then the
+    fallback is stored, so a ticket still goes out.
+    """
     if row.get("ticket_draft"):
         return TicketDraft.from_dict(row["ticket_draft"])
     session = session_of(row)
     facts = build_facts(session)
-    summary = await summarize(facts, tickets, client)
+    try:
+        summary = await summarize(facts, tickets, client)
+    except SummaryUnavailable:
+        if not last_try:
+            raise
+        summary = fallback_summary(facts)
     draft = build_draft(
         project_id=row["project_id"],
         org_id=row["org_id"],
@@ -85,16 +103,22 @@ async def _run(state: Any, scope: ProjectScope, session_id: str) -> None:
         row = await views.coll("sessions").find_one({"_id": session_id})
         if row is None or row.get("status") != "ended" or row.get("ticket_draft"):
             return
-        # Deliveries draft it in the worker; step in only if that has not happened for a while.
-        recent = services.clock.now() - row["ended_at"] < WORKER_GRACE
-        if recent and await views.coll("deliveries").count({"session_id": session_id}):
-            return
+        # Deliveries draft it in the worker; give that the grace, then draft it here if it has not happened: a
+        # delivery that is paused, deferred or failing never gets as far as the draft.
+        wait = WORKER_GRACE - (services.clock.now() - row["ended_at"])
+        if wait > timedelta(0) and await views.coll("deliveries").count({"session_id": session_id}):
+            await _sleep(wait.total_seconds())
+            row = await views.coll("sessions").find_one({"_id": session_id})
+            if row is None or row.get("ticket_draft"):
+                return
         settings = services.settings
         tickets = replace(
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
             dashboard_base_url=settings.dashboard_base_url,
         )
         await ensure_draft(views, row, tickets, state.ticket_http)
+    except SummaryUnavailable as exc:  # it stays pending, and the next read of it tries again
+        log.warning("summary for %s not drafted yet: %s", session_id, exc.message)
     except Exception:
         log.exception("summary failed for %s", session_id)
     finally:

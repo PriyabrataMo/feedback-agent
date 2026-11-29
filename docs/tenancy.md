@@ -414,7 +414,8 @@ The client address is what uvicorn reports (`--proxy-headers`, trusted from `FOR
 Caddy that is the `X-Forwarded-For` Caddy sets, replacing any a client sent, and port 8000 is not published.
 An IPv6 address counts as its /64. In development this machine is exempt, as everyone is on it. Only a salted
 hash of the address is stored (salted with `WAITLIST_IP_SALT` when it is set, else with `DEV_STORAGE_SECRET`), and the TTL index drops it
-after two hours.
+after two hours. Set `WAITLIST_IP_SALT` in production: without it the API still starts but logs a warning, and if
+`DEV_STORAGE_SECRET` is also left at its default the stored hashes can be reversed.
 
 Other caps: event bodies 1 MB; transcript, console, network and click lists are clipped on `/end`; list
 queries 1000 rows; request bodies are read with a hard byte limit before parsing.
@@ -441,10 +442,13 @@ An org is `active`, `suspended` or `deleting`.
   (target the session id; meta its status and how many objects were removed; never transcript text). If storage
   fails the answer is `502 storage_unavailable` and nothing else has changed; if the database fails the objects
   are already gone and the retry finds none left, so the same request is always safe to send again. An `active`
-  session may be deleted (abandoned ones stay active). Tickets already created in Linear or GitHub, and webhooks
-  already sent, are not touched. A chunk the page was still uploading with an unexpired URL can land after the
-  purge (at most 5 minutes later); the session no longer exists to link it, and the bucket's lifecycle rule
-  removes it.
+  session may be deleted (abandoned ones stay active): it is set `cancelled` first, so the API signs no new
+  upload URL and stores no more replay events for it, and if the delete then fails it reads as abandoned.
+  Tickets already created in Linear or GitHub, and webhooks already sent, are not touched. A chunk the page was
+  still uploading through a URL signed before the delete (they live 5 minutes) can land after the purge, so the
+  API purges the session's prefix once more 6 minutes later (`LATE_PURGE_SECONDS`, a task in the API process).
+  If the API restarts inside that window such a chunk stays, with nothing pointing to it, until its project or
+  organisation is purged or the bucket's lifecycle rule expires it.
 
 ## Async and non-blocking rules
 

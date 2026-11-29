@@ -24,7 +24,13 @@ from app.tickets.sanitize import clean_line, clean_url, fenced
 from app.tickets.webhook import WebhookSink, sign
 from app.worker import TicketSettings
 from app.worker.render import build_draft
-from app.worker.summarize import RESPONSE_FORMAT, build_facts, fallback_summary, summarize
+from app.worker.summarize import (
+    RESPONSE_FORMAT,
+    SummaryUnavailable,
+    build_facts,
+    fallback_summary,
+    summarize,
+)
 
 H = {"X-Public-Key": "pk_dev_demo", "Origin": "http://localhost:3000"}
 
@@ -426,7 +432,7 @@ async def test_summarize_uses_llm_and_falls_back(tmp_path):
     assert seen["body"]["response_format"]["json_schema"]["strict"] is True
 
     for bad in (
-        httpx.Response(500),
+        httpx.Response(400),
         httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
         httpx.Response(200, json={"choices": [{"message": {"content": None, "refusal": "no"}}]}),
     ):
@@ -434,6 +440,30 @@ async def test_summarize_uses_llm_and_falls_back(tmp_path):
     assert (
         await summarize(facts, TicketSettings(), mock_client(lambda r: 1 / 0))
     ).source == "fallback"  # no key -> no call
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+@sync
+async def test_a_model_failure_that_may_pass_is_raised_not_replaced_by_the_fallback(
+    tmp_path, status: int
+) -> None:
+    """The fallback would be stored for good; a timeout, a 429 or a 5xx is tried again later instead."""
+    facts = build_facts(_session(tmp_path))
+    cfg = TicketSettings(openai_api_key="sk-x", openai_base_url="https://llm.test/v1")
+    with pytest.raises(SummaryUnavailable) as caught:
+        await summarize(facts, cfg, mock_client(lambda r: httpx.Response(status)))
+    assert caught.value.retryable and str(status) in caught.value.message
+
+
+@sync
+async def test_a_model_that_does_not_answer_is_raised_too(tmp_path) -> None:
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    facts = build_facts(_session(tmp_path))
+    cfg = TicketSettings(openai_api_key="sk-x", openai_base_url="https://llm.test/v1")
+    with pytest.raises(SummaryUnavailable, match="ReadTimeout"):
+        await summarize(facts, cfg, mock_client(timeout))
 
 
 # --- untrusted content ---------------------------------------------------------------------------

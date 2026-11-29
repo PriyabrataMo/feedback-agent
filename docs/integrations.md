@@ -194,10 +194,26 @@ Before connections, each Linear or GitHub destination held its own credentials. 
 **expand** half, and the build that is still running keeps working while it runs, because it only adds: the
 `connections` collection, an optional `connection_id` on destinations, and `project_id` no longer required on OAuth
 states (they can start from an organisation's settings). Its backfill gives **each existing Linear and GitHub
-destination a connection of its own**, with its credentials re-sealed to the connection (a destination whose secret
-cannot be opened is left as it was, to be connected again), and it can be run again. A destination that was in
-`error` becomes `active` and its connection `error`. The destinations keep their own sealed credentials until the
-**contract** half, a later migration, once no build reads them: run the backfill once more to catch a destination the
-old build made meanwhile, then remove `secret_enc`, `refresh_enc` and `token_expires_at` from Linear and GitHub
-destinations and require `connection_id` on them. Until then a rollback to the previous build still finds what it
-expects, except destinations made afterwards.
+destination a connection**, with its credentials re-sealed to the connection; one organisation's destinations with
+the same API key, token or App installation share one (an OAuth grant is never shared). A destination whose secret
+cannot be opened is left as it was, to be connected again, and counted. A destination that was in `error` becomes
+`active` and its connection `error`. The deploy log shows one line: how many destinations were adopted into how many
+connections, and how many were skipped.
+
+The backfill needs the API's `SECRETS_KEY` (and `SECRETS_KEY_PREVIOUS`). Without a key in production, with a key that
+is malformed, or with one that opens none of the destinations' secrets (and no existing connection either), the
+migration fails and is **not** recorded as applied, so the deploy stops before the API container is replaced. Fix the
+env file and deploy again; the migration's lease lets another run take over after 2 minutes. Before the first run on a
+database with tracker destinations, count them (`destinations` with `kind` `linear` or `github`) to compare with the
+log line.
+
+Run the backfill again by hand, with the API's env file, at any time (it changes nothing it already did):
+
+```
+python -m app.cli adopt-connections
+```
+
+The destinations keep their own sealed credentials until the **contract** half, a later migration, once no build
+reads them: run the backfill once more to catch a destination the old build made meanwhile, then remove `secret_enc`,
+`refresh_enc` and `token_expires_at` from Linear and GitHub destinations and require `connection_id` on them. A
+rollback to the previous build is safe only briefly: see "Roll back prod" in [releasing.md](releasing.md).

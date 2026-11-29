@@ -9,6 +9,7 @@ Two guards apply to every test:
   file read, a `time.sleep`, a blocking socket. "Non-blocking" is a tested property, not an intention.
 """
 
+import asyncio
 import inspect
 import os
 import secrets
@@ -74,6 +75,22 @@ def _forbid_blocking_calls(request: pytest.FixtureRequest) -> Iterator[None]:
     with blockbuster_ctx() as bb:
         bb.functions["os.stat"].can_block_in("pymongo/pool_options.py", "get_container_env_info")
         yield
+
+
+@pytest.fixture(autouse=True)
+def _background_waits_pass_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    A summary's grace (2 minutes) and a deleted session's late purge (6 minutes) are waits in background
+    tasks; here they pass at once, so no test leaves one behind. A test that looks at a wait sets its own.
+    """
+    from app.integrations import summary
+    from app.tenancy import deletion
+
+    async def at_once(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(summary, "_sleep", at_once)
+    monkeypatch.setattr(deletion, "_sleep", at_once)
 
 
 # --- a real MongoDB -------------------------------------------------------------------------------

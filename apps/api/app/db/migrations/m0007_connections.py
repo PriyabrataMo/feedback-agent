@@ -57,16 +57,73 @@ def _secret_box() -> Any:
     return SecretBox.from_settings(Settings.from_env())
 
 
-async def _adopt(db: Database) -> None:
-    """Each Linear and GitHub destination that has no connection yet gets one of its own."""
+def _opens_a_connection(box: Any, row: dict[str, Any] | None) -> bool:
+    """Whether `box` opens this connection's token: then the key is right, whatever a destination says."""
+    from ...tenancy.secretbox import SecretError
+
+    if row is None:
+        return False
+    try:
+        box.open(row["secret_enc"], context=f"{row['org_id']}/connection/{row['_id']}/token")
+    except SecretError:
+        return False
+    return True
+
+
+async def adopt(db: Database) -> dict[str, int]:
+    """
+    Each Linear and GitHub destination that has no connection yet gets one. Destinations of one organisation
+    with the same API key, token or App installation share it, so the org's count stays what it connected.
+    Safe to run again (`python -m app.cli adopt-connections`); returns what it did.
+
+    The secret box is built before any row is opened, so a missing or malformed `SECRETS_KEY` raises and the
+    migration is not recorded as applied. A secret that does not open (sealed under a key this one does not
+    know) stays with its destination, to be connected again, and is counted. When none opens and the key opens
+    no connection either, it is the key that is wrong, not the rows: that raises too.
+    """
+    from ...tenancy.secretbox import SecretError
+    from ..errors import MigrationError
+
     legacy = db["destinations"].find(
         {"kind": {"$in": ["linear", "github"]}, "connection_id": {"$exists": False}}
     )
     box: Any = None
     now = datetime.now(UTC)
+    adopted = opened = skipped = 0
+    shared: dict[tuple[str, ...], str] = {}  # one organisation's same credential -> its connection
+    made: set[str] = set()
     async for dest in legacy:
         org, project = dest["org_id"], dest["project_id"]
-        connection_id = "con_" + hashlib.sha256(dest["_id"].encode()).hexdigest()[:16]
+        plain: dict[str, str] = {}
+        if any(dest.get(field) for field, _ in _LEGACY_SECRETS):
+            if (
+                box is None
+            ):  # only when something has to be re-sealed: an empty database needs no key
+                box = await asyncio.to_thread(_secret_box)
+            try:
+                for field, purpose in _LEGACY_SECRETS:
+                    if dest.get(field):
+                        plain[field] = box.open(
+                            dest[field], context=f"{org}/{project}/{dest['_id']}/{purpose}"
+                        )
+            except SecretError as exc:
+                # A secret nobody can open stays with its destination, to be connected again.
+                log.warning("destination %s not adopted: %s", dest["_id"], exc.reason)
+                skipped += 1
+                continue
+            opened += 1
+        installation = (dest.get("config") or {}).get("installation_id")
+        same: tuple[str, ...] | None = None
+        if dest["auth"] in ("api_key", "pat") and plain.get("secret_enc"):
+            digest = hashlib.sha256(plain["secret_enc"].encode()).hexdigest()
+            same = (org, dest["kind"], dest["auth"], digest)
+        elif dest["auth"] == "app" and installation:
+            same = (org, dest["kind"], "app", str(installation))
+        connection_id = shared.get(same) if same else None
+        if connection_id is None:
+            connection_id = "con_" + hashlib.sha256(dest["_id"].encode()).hexdigest()[:16]
+            if same:
+                shared[same] = connection_id
         health = dest.get("health") or {}
         failed = dest.get("status") == "error"
         connection = {
@@ -89,28 +146,15 @@ async def _adopt(db: Database) -> None:
             connection["created_by"] = dest["created_by"]
         if dest.get("token_expires_at"):
             connection["token_expires_at"] = dest["token_expires_at"]
-        try:
-            if any(dest.get(field) for field, _ in _LEGACY_SECRETS):
-                if (
-                    box is None
-                ):  # only when something has to be re-sealed: an empty database needs no key
-                    box = await asyncio.to_thread(_secret_box)
-                for field, purpose in _LEGACY_SECRETS:
-                    if dest.get(field):
-                        plain = box.open(
-                            dest[field], context=f"{org}/{project}/{dest['_id']}/{purpose}"
-                        )
-                        connection[field] = box.seal(
-                            plain, context=f"{org}/connection/{connection_id}/{purpose}"
-                        )
-        except (
-            Exception
-        ) as exc:  # a secret nobody can open stays with its destination, to be connected again
-            log.warning("destination %s not adopted: %s", dest["_id"], type(exc).__name__)
-            continue
+        for field, purpose in _LEGACY_SECRETS:
+            if field in plain:
+                connection[field] = box.seal(
+                    plain[field], context=f"{org}/connection/{connection_id}/{purpose}"
+                )
         await db["connections"].update_one(
             {"_id": connection_id}, {"$setOnInsert": connection}, upsert=True
         )
+        made.add(connection_id)
         ready = bool(
             (dest.get("config") or {}).get("team_id") or (dest.get("config") or {}).get("repo")
         )
@@ -124,6 +168,27 @@ async def _adopt(db: Database) -> None:
                 }
             },
         )
+        adopted += 1
+    if skipped and not opened:
+        known = await db["connections"].find_one({"secret_enc": {"$type": "string"}})
+        if not _opens_a_connection(box, known):
+            raise MigrationError(
+                f"0007: none of the {skipped} Linear and GitHub destinations with credentials opens with "
+                "this SECRETS_KEY. Run it with the key the API seals with (and SECRETS_KEY_PREVIOUS)."
+            )
+    result = {"adopted": adopted, "connections": len(made), "skipped": skipped}
+    log.warning(
+        "0007 connections backfill: adopted %d destinations into %d connections; skipped %d whose "
+        "secrets did not open (they stay as they were, to be connected again)",
+        adopted,
+        len(made),
+        skipped,
+    )
+    return result
+
+
+async def _adopt(db: Database) -> None:
+    await adopt(db)
 
 
 STEPS = (

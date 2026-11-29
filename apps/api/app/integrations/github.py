@@ -22,6 +22,8 @@ from ..tickets.base import is_retryable_status, parse_retry_after
 API = "https://api.github.com"
 OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
 _MAX_BODY = 60_000
+# A late retry in a busy repository looks this far back (pages of 100 issues changed since it was queued).
+LOOKUP_PAGES = 10
 _HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 
@@ -174,24 +176,30 @@ class GitHubSink:
     labels: list[str]
 
     async def find(self, delivery_id: str, since: datetime) -> TicketResult | None:
-        data = await _call(
-            self.client,
-            "GET",
-            f"{API}/repos/{self.repo}/issues",
-            self.token,
-            "issue lookup",
-            params={
-                "state": "all",
-                "sort": "created",
-                "direction": "desc",
-                "per_page": 100,
-                "since": since.isoformat().replace("+00:00", "Z"),
-            },
-        )
+        """The issue this delivery made, looked for in what changed since: up to LOOKUP_PAGES pages of 100."""
         tag = marker(delivery_id)
-        for issue in data or []:
-            if tag in str(issue.get("body") or ""):
-                return _result(self.repo, issue)
+        for page in range(1, LOOKUP_PAGES + 1):
+            data = await _call(
+                self.client,
+                "GET",
+                f"{API}/repos/{self.repo}/issues",
+                self.token,
+                "issue lookup",
+                params={
+                    "state": "all",
+                    "sort": "created",
+                    "direction": "desc",
+                    "per_page": 100,
+                    "page": page,
+                    "since": since.isoformat().replace("+00:00", "Z"),
+                },
+            )
+            issues = data or []
+            for issue in issues:
+                if tag in str(issue.get("body") or ""):
+                    return _result(self.repo, issue)
+            if len(issues) < 100:
+                break
         return None
 
     async def create(

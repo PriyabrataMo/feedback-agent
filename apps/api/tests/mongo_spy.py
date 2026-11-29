@@ -30,6 +30,7 @@ class Seen:
     # What a `find` asked for, so a test can ask the server how it would run exactly that.
     filter: Any = None
     sort: Any = None
+    projection: Any = None
 
 
 class CommandSpy(monitoring.CommandListener):
@@ -61,6 +62,7 @@ class CommandSpy(monitoring.CommandListener):
                 limit=cmd.get("limit"),
                 filter=cmd.get("filter"),
                 sort=cmd.get("sort"),
+                projection=cmd.get("projection"),
             )
         )
 

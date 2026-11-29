@@ -26,9 +26,10 @@ from ..tickets import TicketDraft, TicketError, TicketResult
 from ..tickets.linear import LinearSink
 from ..tickets.sanitize import clean_line
 from ..worker.settings import TicketSettings
-from . import connections, github, linear, webhook
+from ..worker.summarize import SummaryUnavailable
+from . import connections, github, webhook
 from .connections import CONNECTION_SECRETS
-from .destinations import RATE_PER_MINUTE, SECRETS, open_, seal
+from .destinations import RATE_PER_MINUTE, SECRETS, open_
 from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
 from .ssrf import Resolver, system_resolver
 from .summary import ensure_draft
@@ -40,6 +41,7 @@ STOP_GRACE = 20.0
 IDLE_MIN, IDLE_MAX = 0.5, 5.0
 BREAKER_AFTER = 5  # consecutive endpoint failures that open a destination's circuit
 BREAKER_MAX = 3600.0
+EXHAUSTED = "the last attempt never finished (it timed out or its worker stopped)"
 
 type Handler = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -80,7 +82,8 @@ class DeliveryWorker:
         self._concurrency = concurrency or settings.worker_concurrency
         self.owner = owner or f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
         self._queue = Queue(self._mongo)
-        self._mail = Queue(self._mongo, "email_queue", "email_jobs")
+        # An email job that dies must also mark its invite (app/mail/jobs.py), so it keeps no attempt limit here.
+        self._mail = Queue(self._mongo, "email_queue", "email_jobs", max_attempts=None)
         self._tickets = replace(
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
             dashboard_base_url=settings.dashboard_base_url,
@@ -157,6 +160,11 @@ class DeliveryWorker:
     async def _claim(self) -> tuple[dict[str, Any], Handler] | None:
         """The next due job. Mail goes first: a person is waiting on an invitation."""
         now = self._clock.now()
+        for dead in await self._queue.sweep_exhausted(now, EXHAUSTED):
+            _emit("dead", dead, error=EXHAUSTED)
+            await self._ticket_failed(
+                self._mongo.project(ProjectScope.of_row(dead)), dead, EXHAUSTED
+            )
         if doc := await self._mail.claim(self.owner, now):
             return doc, self._send_mail
         if doc := await self._queue.claim(self.owner, now):
@@ -261,11 +269,12 @@ class DeliveryWorker:
             session = await views.coll("sessions").find_one({"_id": doc["session_id"]})
             if session is None:
                 raise TicketError("the session no longer exists")
-            draft = replace(await self._draft(views, session), idempotency_key=doc["key"])
+            last_try = doc["attempts"] >= doc["max_attempts"]
+            draft = replace(await self._draft(views, session, last_try), idempotency_key=doc["key"])
         config = dest.get("config") or {}
         if dest["kind"] == "linear":
             assert draft is not None and conn is not None
-            return await self._linear(conn, config, draft, now), 200
+            return await self._linear(conn, config, draft), 200
         if dest["kind"] == "github":
             assert draft is not None and conn is not None
             sink = github.GitHubSink(
@@ -278,7 +287,8 @@ class DeliveryWorker:
                 draft,
                 delivery_id=doc["_id"],
                 since=doc["created_at"] - timedelta(minutes=10),
-                look_first=doc["attempts"] > 1,
+                # Tried before: this or an earlier attempt (one retried by hand starts again at 0) may have made it.
+                look_first=doc["attempts"] > 1 or bool(doc.get("last_error")),
             )
             return result, 201
         secrets_ = [open_(self._box, dest, "secret_enc", "webhook") or ""]
@@ -299,17 +309,9 @@ class DeliveryWorker:
         return None, code
 
     async def _linear(
-        self,
-        conn: dict[str, Any],
-        config: dict[str, Any],
-        draft: TicketDraft,
-        now: datetime,
+        self, conn: dict[str, Any], config: dict[str, Any], draft: TicketDraft
     ) -> TicketResult:
         oauth = conn["auth"] == "oauth"
-        token = open_(self._box, conn, "secret_enc", "token") or ""
-        expires = conn.get("token_expires_at")
-        if oauth and expires and expires - timedelta(minutes=2) < now:
-            token = await self._refresh_linear(conn, now)
 
         def sink(api_key: str) -> LinearSink:
             return LinearSink(
@@ -322,45 +324,9 @@ class DeliveryWorker:
                 bearer=oauth,
             )
 
-        try:
-            return await sink(token).create(draft)
-        except TicketError as exc:
-            if not (exc.auth and oauth and conn.get("refresh_enc")):
-                raise
-        return await sink(await self._refresh_linear(conn, now)).create(draft)
-
-    async def _refresh_linear(self, conn: dict[str, Any], now: datetime) -> str:
-        settings = self._services.settings
-        refresh_token = open_(self._box, conn, "refresh_enc", "refresh")
-        if not refresh_token or not settings.linear_client_id or not settings.linear_client_secret:
-            raise TicketError("Linear access expired; reconnect Linear", auth=True)
-        rows = self._mongo.org(OrgScope(conn["org_id"])).coll("connections")
-        try:
-            tokens = await linear.refresh(
-                self._client,
-                refresh_token=refresh_token,
-                client_id=settings.linear_client_id,
-                client_secret=settings.linear_client_secret,
-                now=now,
-            )
-        except TicketError:
-            # Linear rotates the refresh token: when another delivery of this connection refreshed first, use its.
-            fresh = await rows.find_one({"_id": conn["_id"]}, reveal=CONNECTION_SECRETS)
-            if fresh is not None and fresh.get("secret_enc") != conn.get("secret_enc"):
-                conn.update(fresh)
-                return open_(self._box, fresh, "secret_enc", "token") or ""
-            raise
-        update = {
-            "secret_enc": seal(self._box, conn, "token", tokens.access),
-            "refresh_enc": seal(self._box, conn, "refresh", tokens.refresh)
-            if tokens.refresh
-            else None,
-            "token_expires_at": tokens.expires_at,
-            "updated_at": now,
-        }
-        await rows.update_one({"_id": conn["_id"]}, {"$set": update})
-        conn.update(update)
-        return tokens.access
+        return await connections.with_linear_token(
+            self._services, conn, self._client, lambda token: sink(token).create(draft)
+        )
 
     async def _github_token(self, conn: dict[str, Any], config: dict[str, Any]) -> str:
         if conn["auth"] == "pat":
@@ -380,8 +346,9 @@ class DeliveryWorker:
             .find_one({"_id": dest["connection_id"]}, reveal=CONNECTION_SECRETS)
         )
 
-    async def _draft(self, views: Any, row: dict[str, Any]) -> TicketDraft:
-        return await ensure_draft(views, row, self._tickets, self._client)
+    async def _draft(self, views: Any, row: dict[str, Any], last_try: bool) -> TicketDraft:
+        """A model failure that may pass is retried with the delivery's backoff; the last try keeps the fallback."""
+        return await ensure_draft(views, row, self._tickets, self._client, last_try=last_try)
 
     # --- outcomes ----------------------------------------------------------------------------------
 
@@ -475,6 +442,10 @@ class DeliveryWorker:
         if res.matched == 0:
             return _emit("lease_lost", doc)
         _emit("dead" if dead else "retry", doc, error=message, code=exc.status, latency_ms=latency)
+        if isinstance(exc, SummaryUnavailable):  # the model's outage, not the destination's
+            if dead:
+                await self._ticket_failed(views, doc, message)
+            return
 
         dests = views.coll("destinations")
         health: dict[str, Any] = {"health.last_error": message, "health.last_error_at": now}

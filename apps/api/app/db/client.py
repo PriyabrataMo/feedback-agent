@@ -131,6 +131,10 @@ class Mongo(_Views):
         """Bring the schema up to date. Safe to call from every instance at once."""
         return await apply_pending(self._db, MIGRATIONS)
 
+    async def rerun_backfill[T](self, run: Callable[[Database], Awaitable[T]]) -> T:
+        """An operator running a migration's backfill again by hand (`python -m app.cli`): they are idempotent."""
+        return await run(self._db)
+
     async def migration_status(self) -> list[tuple[str, str]]:
         """(version, 'applied' | 'applying' | 'pending') for each migration this build knows."""
         return await migration_states(self._db, MIGRATIONS)

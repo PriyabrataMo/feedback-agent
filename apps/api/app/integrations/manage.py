@@ -643,12 +643,24 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
             {"_id": {"$in": [r["_id"] for r in dead]}, "status": "dead"},
             {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now, "done_at": None}},
         )
+    # A succeeded delivery row expires after 30 days, so "never sent" is checked against the session too. It keeps
+    # only its newest issue's id; GitHub's is `owner/repo#n`, so a GitHub destination for that repository already
+    # has its issue. (Linear needs no check: its issue id is derived from the session, so it cannot repeat.) An
+    # older GitHub issue, when another tracker's landed after it, is not visible here.
+    stored = await views.coll("sessions").find_one(
+        {"_id": session.id}, projection={"ticket_external_id": 1}
+    )
+    newest = str((stored or {}).get("ticket_external_id") or "")
     first = [
         d
         for d in await views.coll("destinations").find(
             {"status": {"$in": ["active", "paused"]}}, limit=MAX_PER_PROJECT
         )
-        if d["_id"] not in reached and wants(d, "session.completed")
+        if d["_id"] not in reached
+        and wants(d, "session.completed")
+        and not (
+            d["kind"] == "github" and newest.startswith(f"{(d.get('config') or {}).get('repo')}#")
+        )
     ]
     queued = len(dead)
     for dest in first:

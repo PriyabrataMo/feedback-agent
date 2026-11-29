@@ -422,6 +422,116 @@ async def test_a_linear_token_refreshed_for_one_delivery_is_kept_for_the_rest(
     assert "lin_oauth_fresh" not in json.dumps(row, default=str)
 
 
+async def _expired_oauth(services: Services, world: World) -> dict:
+    """A Linear OAuth connection whose access token expired an hour ago; its refresh token is good."""
+    now = services.clock.now()
+    conn = await _connection(
+        services, world, "linear", auth="oauth", token_expires_at=now - timedelta(hours=1)
+    )
+    row = await world.raw["connections"].find_one({"_id": conn["_id"]})
+    context = f"{row['org_id']}/connection/{conn['_id']}/refresh"
+    await world.raw["connections"].update_one(
+        {"_id": conn["_id"]},
+        {"$set": {"refresh_enc": services.secrets.seal("refresh-1", context=context)}},
+    )
+    return conn
+
+
+def _linear_with_refresh(refreshes: list[int], *, refuse_refresh: bool = False):
+    """A Linear that refuses every access token but the one its token endpoint hands out."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            refreshes.append(1)
+            if refuse_refresh:
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                json={
+                    "access_token": "lin_oauth_fresh",
+                    "refresh_token": "refresh-2",
+                    "expires_in": 3600,
+                },
+            )
+        if request.headers["Authorization"] != "Bearer lin_oauth_fresh":
+            return httpx.Response(401)
+        return linear_provider()(request)
+
+    return handler
+
+
+async def test_testing_a_linear_connection_whose_access_token_expired_refreshes_it(
+    services: Services, world: World
+) -> None:
+    from dataclasses import replace
+
+    services = replace(
+        services,
+        settings=replace(services.settings, linear_client_id="cid", linear_client_secret="csecret"),
+    )
+    conn = await _expired_oauth(services, world)
+    await _destination(services, world, "linear", conn, world.a.project_id, team_id="team-1")
+    refreshes: list[int] = []
+    http = httpx.AsyncClient(transport=httpx.MockTransport(_linear_with_refresh(refreshes)))
+    actor, access = await _admin(services, world)
+
+    result = await connections.test(services, actor, access, conn["_id"], http)
+    row = await world.raw["connections"].find_one({"_id": conn["_id"]})
+    assert result["ok"] is True and row["status"] == "active" and len(refreshes) == 1
+    assert row["token_expires_at"] > services.clock.now()
+    # The pickers use the fresh token, and the report goes out with it, with no second refresh.
+    picked = await connections.options(services, access, conn["_id"], {}, http)
+    assert picked["teams"] == []
+    await _ended(services, world, world.a.project_id)
+    assert await _worker(services, _linear_with_refresh(refreshes)).run_once()
+    [delivery] = await _rows(world, "deliveries")
+    assert delivery["status"] == "succeeded" and len(refreshes) == 1
+
+
+async def test_a_linear_token_refused_before_its_expiry_is_refreshed_once_and_tried_again(
+    services: Services, world: World
+) -> None:
+    from dataclasses import replace
+
+    services = replace(
+        services,
+        settings=replace(services.settings, linear_client_id="cid", linear_client_secret="csecret"),
+    )
+    conn = await _expired_oauth(services, world)
+    later = services.clock.now() + timedelta(
+        hours=1
+    )  # Linear says it expires later; it refuses it now
+    await world.raw["connections"].update_one(
+        {"_id": conn["_id"]}, {"$set": {"token_expires_at": later}}
+    )
+    refreshes: list[int] = []
+    http = httpx.AsyncClient(transport=httpx.MockTransport(_linear_with_refresh(refreshes)))
+    actor, access = await _admin(services, world)
+    result = await connections.test(services, actor, access, conn["_id"], http)
+    assert result["ok"] is True and len(refreshes) == 1
+
+
+async def test_a_linear_connection_is_in_error_only_once_the_refresh_is_refused_too(
+    services: Services, world: World
+) -> None:
+    from dataclasses import replace
+
+    services = replace(
+        services,
+        settings=replace(services.settings, linear_client_id="cid", linear_client_secret="csecret"),
+    )
+    conn = await _expired_oauth(services, world)
+    refreshes: list[int] = []
+    linear = _linear_with_refresh(refreshes, refuse_refresh=True)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(linear))
+    actor, access = await _admin(services, world)
+    result = await connections.test(services, actor, access, conn["_id"], http)
+    row = await world.raw["connections"].find_one({"_id": conn["_id"]})
+    assert result["ok"] is False and len(refreshes) == 1
+    assert row["status"] == "error" and "refused the authorization" in row["health"]["last_error"]
+
+
 async def test_connecting_the_same_workspace_again_renews_the_connection(
     services: Services, world: World
 ) -> None:
@@ -544,6 +654,25 @@ async def test_a_session_that_ended_before_anything_was_connected_can_be_sent_af
     assert await _rows(world, "deliveries", status="succeeded", kind="linear")
     assert (await world.raw["sessions"].find_one({"_id": session_id}))["ticket_status"] == "created"
     assert len(provider.created) == 1  # type: ignore[attr-defined]
+
+
+async def test_a_late_retry_does_not_open_a_second_github_issue_once_the_delivery_row_expired(
+    services: Services, world: World
+) -> None:
+    """Succeeded rows go after 30 days; the session itself still says which issue it made."""
+    _, access = await _admin(services, world)
+    await _destination(services, world, "github", repo="acme/shop", labels=[])
+    other = await _destination(services, world, "github", repo="acme/other", labels=[])
+    session_id = await _ended_session(services, world)
+    await world.raw["deliveries"].delete_many({"session_id": session_id})  # expired
+    await world.raw["sessions"].update_one(
+        {"_id": session_id},
+        {"$set": {"ticket_status": "created", "ticket_external_id": "acme/shop#7"}},
+    )
+    session = SimpleNamespace(id=session_id, project_id=world.a.project_id)
+    assert await manage.retry_session(services, access, session) == 1
+    [queued] = await _rows(world, "deliveries", session_id=session_id)
+    assert queued["destination_id"] == other["_id"]
 
 
 async def test_a_session_lists_every_issue_it_made(services: Services, world: World) -> None:
@@ -730,3 +859,23 @@ async def test_a_provider_that_says_when_to_try_again_is_believed_even_for_a_ref
         assert row["status"] == "pending" and row["next_attempt_at"] - clock.now() == timedelta(
             seconds=7
         )
+
+
+async def test_an_org_over_the_cap_after_the_migration_sees_every_connection(
+    services: Services, world: World
+) -> None:
+    """Migration 0007 can leave more than MAX_PER_ORG: all are listed, and no new one is added."""
+    for _ in range(connections.MAX_PER_ORG + 5):
+        await _connection(services, world, "linear")
+    _actor, access = await _admin(services, world)
+    listed = await connections.overview(services, access)
+    assert len(listed["connections"]) == connections.MAX_PER_ORG + 5
+    app = make_platform_app(services)
+    app.state.ticket_http = httpx.AsyncClient(transport=httpx.MockTransport(linear_provider()))
+    async with api_client(app) as client:
+        refused = await client.post(
+            f"/api/v1/orgs/{world.a.org_id}/connections/linear/api-key",
+            json={"apiKey": LINEAR_KEY},
+            headers=bearer(world.a.token),
+        )
+    assert_error(refused, 409, "too_many_connections")

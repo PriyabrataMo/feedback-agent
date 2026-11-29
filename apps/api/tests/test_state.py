@@ -411,6 +411,26 @@ async def test_production_refuses_a_database_that_is_behind_and_changes_nothing(
         assert services.settings.is_production
 
 
+async def test_production_without_an_address_salt_starts_and_says_so_once(
+    fresh_mongo: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    mongo = await fresh_mongo()
+    async with services_for(mongo, tmp_path):  # migrated, as the deploy does first
+        pass
+    for salt, warned in ((None, True), ("a-random-salt", False)):
+        caplog.clear()
+        settings = production(tmp_path, ip_hash_salt=salt, dev_storage_secret="dev-only-secret")
+        with caplog.at_level("WARNING", logger="app.state"):
+            async with open_services(
+                settings, mongo=mongo, storage=MemoryStorage(), realtime=ScriptedRealtime()
+            ):
+                pass
+        said = [r.getMessage() for r in caplog.records if "WAITLIST_IP_SALT" in r.getMessage()]
+        assert len(said) == (1 if warned else 0)
+        if warned:
+            assert "public default" in said[0] and "a-random-salt" not in said[0]
+
+
 async def test_an_edited_migration_stops_start_up_everywhere(
     fresh_mongo: Any, raw_client: Any, tmp_path: Path
 ) -> None:

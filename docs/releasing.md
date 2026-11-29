@@ -76,6 +76,8 @@ Deploy the previous good tag by hand: Actions → Deploy → Run workflow → *U
 
 A rollback moves code only. It creates no tag, and the next release is still numbered from the highest tag. Migrations are forward-only (see Rollback in [deploy.md](deploy.md)): if the bad release ran one, fix forward or restore a backup. dev and preprod keep following `main`; merge a `fix:` PR to ship the repair.
 
+**After migration `0007_connections`, roll forward once the new build has served traffic.** Going back to a build from before it is safe only in its first minutes. The old build reads each Linear and GitHub destination's own credentials, but the new build keeps a refreshed Linear OAuth token on the connection only, and Linear spends the old refresh token when it hands out a new one: after the first refresh the old build's copy is dead, and every migrated Linear OAuth destination would have to be connected again by hand. A destination the new build created has no credentials of its own, so the old build sends it nothing. The other way round, a destination the old build creates after the backfill has no connection until `python -m app.cli adopt-connections` runs ([integrations.md](integrations.md)).
+
 ## When something fails
 
 - **The release job fails after the tag was pushed** (for example the GitHub Release could not be created): the tag exists, prod was skipped, and a re-run finds nothing new to release. Create the release by hand (`gh release create vX.Y.Z --generate-notes --verify-tag`), then run Deploy by hand for `prod` from that tag.

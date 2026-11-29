@@ -11,6 +11,7 @@ environment variables and never their values.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -32,6 +33,8 @@ from .storage import LocalStorage, S3Storage, StorageProvider
 from .tenancy.google import GoogleVerifier, JwksGoogleVerifier
 from .tenancy.passwords import PasswordHasher
 from .tenancy.secretbox import SecretBox
+
+log = logging.getLogger(__name__)
 
 # The landing page's waitlist lives here. Tenant data is never created next to a public form's.
 WAITLIST_DATABASE = "showbug"
@@ -208,6 +211,16 @@ async def open_services(
     problems = settings_problems(settings)
     if problems:
         raise ConfigError(problems)
+    if settings.is_production and _missing(settings.ip_hash_salt):
+        # Not refused: an environment without it must still deploy. The hash only lives two hours.
+        default = settings.dev_storage_secret == "dev-only-secret"
+        log.warning(
+            "WAITLIST_IP_SALT is not set: the per-address session limit hashes client addresses with "
+            "DEV_STORAGE_SECRET%s. Set WAITLIST_IP_SALT to a random value (docs/tenancy.md).",
+            ", which is the public default, so the stored hashes can be reversed"
+            if default
+            else "",
+        )
     async with AsyncExitStack() as stack:
         secrets = SecretBox.from_settings(settings)
         if mongo is None:

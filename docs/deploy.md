@@ -58,6 +58,7 @@ Secrets Manager, one JSON object each: `showbug/<env>/api` and `showbug/<env>/we
 | `SECRETS_KEY` | yes | Fernet key that seals project secrets; rotate with `SECRETS_KEY_PREVIOUS`, never just replace |
 | `OPENAI_API_KEY` | yes | voice agent and ticket summaries |
 | `DEV_STORAGE_SECRET` | yes | random |
+| `WAITLIST_IP_SALT` | should | random; salts the client-address hash of the per-address session limit. Without it the API logs a warning at start-up and uses `DEV_STORAGE_SECRET` |
 | `DEMO_LOGIN_EMAIL`, `DEMO_LOGIN_PASSWORD_HASH` | this or Google | the single demo account; off when either is empty |
 | `GOOGLE_CLIENT_ID` | this or the demo login | |
 | `DASHBOARD_BASE_URL` | no | default: the env's web URL |
