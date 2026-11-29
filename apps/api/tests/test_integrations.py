@@ -611,6 +611,11 @@ async def test_a_delivered_webhook_is_signed_with_a_stable_event_id(
         "fe80::1",
         "::ffff:127.0.0.1",
         "0.0.0.0",
+        # IPv6 forms that carry an IPv4 address: NAT64 (RFC 6052), IPv4-compatible, IPv4-translated
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::a00:5",
+        "::169.254.169.254",
+        "::ffff:0:a9fe:a9fe",
     ],
 )
 async def test_private_loopback_and_link_local_addresses_are_refused(address: str) -> None:
@@ -620,6 +625,14 @@ async def test_private_loopback_and_link_local_addresses_are_refused(address: st
     with pytest.raises(UnsafeUrl) as refused:
         await vetted_address("hooks.example", 443, allow_private=False, resolve=resolve)
     assert refused.value.reason == "private_address"
+
+
+async def test_nat64_to_a_public_address_is_allowed() -> None:
+    async def resolve(_h: str, _p: int) -> list[str]:
+        return ["64:ff9b::5db8:d822"]  # 93.184.216.34 through DNS64, on an IPv6-only host
+
+    address = await vetted_address("hooks.example", 443, allow_private=False, resolve=resolve)
+    assert str(address) == "64:ff9b::5db8:d822"
 
 
 async def test_production_needs_https_and_never_follows_a_redirect() -> None:

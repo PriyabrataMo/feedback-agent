@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 import { DOC_PAGES } from "@/app/docs/_lib/pages";
-import { SITE_UPDATED, SITE_URL } from "@/lib/site";
+import { CANONICAL_URL as SITE_URL, SITE_UPDATED } from "@/lib/site";
 
 // Only public, indexable pages. /demo is local only and /dashboard needs a sign-in.
 export default function sitemap(): MetadataRoute.Sitemap {

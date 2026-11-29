@@ -8,6 +8,7 @@ const TOC = [
   ["roles", "Roles"],
   ["invite", "Inviting people"],
   ["manage", "Changing roles and removing people"],
+  ["notifications", "Notifications"],
   ["audit", "Audit log"],
 ] as const;
 
@@ -29,17 +30,27 @@ export default function TeamPage() {
           rows={[
             ["See projects, keys, sessions and members", yes, yes, yes, yes],
             ["Leave the organisation", yes, yes, yes, yes],
+            ["Choose your own notification emails", yes, yes, yes, yes],
+            ["Triage sessions and write comments", no, yes, yes, yes],
             ["Create projects; edit origins, limits; pause", no, no, yes, yes],
             ["Create and revoke keys", no, no, yes, yes],
             ["Invite people; change and remove non-owners", no, no, yes, yes],
             ["Rename the organisation; see the audit log", no, no, yes, yes],
+            [
+              "Connect integrations; add Slack and other destinations",
+              no,
+              no,
+              yes,
+              yes,
+            ],
             ["Retry a failed ticket", no, no, yes, yes],
             ["Make, demote or remove owners", no, no, no, yes],
           ]}
         />
         <p>
-          Member has the same access as viewer today. An organisation always has
-          at least one owner: the last owner cannot be demoted or removed.
+          A member can triage sessions and comment on them; otherwise a member
+          sees what a viewer sees. An organisation always has at least one
+          owner: the last owner cannot be demoted or removed.
         </p>
       </Section>
 
@@ -83,6 +94,53 @@ export default function TeamPage() {
           Only an owner can make someone an owner or change an owner’s role.
           Anyone can leave an organisation, except its last owner.
         </p>
+      </Section>
+
+      <Section id="notifications" title="Notifications">
+        <p>
+          Showbug emails each person about what they chose, at the address they
+          sign in with. Open <strong>Settings</strong> →{" "}
+          <strong>Notifications</strong> (<strong>Choose emails</strong>) to
+          change them. The choices are your own and apply to this organisation
+          only; nobody else can change them.
+        </p>
+        <RefTable
+          head={["Switch", "Emails you when…", "Default"]}
+          rows={[
+            ["Every new report", "Any report’s summary is written.", "Off"],
+            [
+              "High and critical reports",
+              "A report is rated high or critical, even with the switch above off.",
+              "On",
+            ],
+            [
+              "Integrations that stop delivering",
+              "Linear, GitHub, Slack or a webhook gives up on a report. Owners and admins only, at most once a day per destination.",
+              "On",
+            ],
+            [
+              "Mentions in comments",
+              "Someone @mentions you on a session. The link opens the moment the comment is pinned to.",
+              "On",
+            ],
+          ]}
+        />
+        <Ul>
+          <li>
+            A report email has the severity and title as its subject, the
+            project, the page and the start of the summary, and a link to the
+            session.
+          </li>
+          <li>
+            A person gets at most 20 notification emails an hour. Past that,
+            Showbug skips them until the hour has passed; the reports, comments
+            and deliveries themselves are not affected.
+          </li>
+          <li>
+            Test deliveries never send a failure email, and you are never
+            emailed about your own mention.
+          </li>
+        </Ul>
       </Section>
 
       <Section id="audit" title="Audit log">

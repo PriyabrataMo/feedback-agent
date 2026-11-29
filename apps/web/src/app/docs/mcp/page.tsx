@@ -116,8 +116,9 @@ export default function McpPage() {
           <li>
             Most operations a token can call are tools: listing and creating
             projects, adding origins, creating and revoking SDK keys, connecting
-            Linear, GitHub and webhooks, reading sessions and failed deliveries,
-            and so on. The <A href="#tools">list below</A> has them all.
+            Linear, GitHub, Slack and webhooks, reading sessions and failed
+            deliveries, and so on. The <A href="#tools">list below</A> has them
+            all.
           </li>
           <li>
             Tools act in the token’s organisation, so none of them takes an

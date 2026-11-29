@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { cn } from "cn";
+import { CANONICAL_URL, SITE_NAME } from "@/lib/site";
 import { DOC_PAGES, DOC_SECTIONS, docPage } from "../_lib/pages";
 import { OnThisPage, type Toc } from "./on-this-page";
 
@@ -22,6 +23,12 @@ export function DocPage({
 
   return (
     <div className="flex gap-12">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(docJsonLd(page)).replace(/</g, "\\u003c"),
+        }}
+      />
       <article className="min-w-0 max-w-3xl flex-1">
         <header className="mb-10 space-y-3 border-b border-border pb-8">
           <p className="text-sm font-semibold text-primary">{section}</p>
@@ -84,4 +91,40 @@ function PageLink({
       <span className="mt-1 block font-semibold">{page.title}</span>
     </Link>
   );
+}
+
+/** TechArticle + BreadcrumbList (Home › Docs › page) for search engines. */
+function docJsonLd(page: { href: string; title: string; description: string }) {
+  const url = `${CANONICAL_URL}${page.href}`;
+  const crumbs = [
+    { name: SITE_NAME, url: CANONICAL_URL },
+    { name: "Docs", url: `${CANONICAL_URL}/docs` },
+    ...(page.href === "/docs" ? [] : [{ name: page.title, url }]),
+  ];
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        headline: page.title,
+        description: page.description,
+        url,
+        inLanguage: "en",
+        publisher: {
+          "@type": "Organization",
+          name: SITE_NAME,
+          url: CANONICAL_URL,
+        },
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: crumbs.map((c, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: c.name,
+          item: c.url,
+        })),
+      },
+    ],
+  };
 }
