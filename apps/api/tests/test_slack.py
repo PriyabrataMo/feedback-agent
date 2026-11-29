@@ -62,7 +62,9 @@ async def _report(services: Services, world: World, severity: str, title: str) -
         realtime_provider="mock",
         env={"page": "/checkout"},
     )
-    assert await store.end(session_id, transcript=[], context=None, usage=None)
+    # Something was reported: a session with nothing in it queues no delivery at all.
+    transcript = [{"role": "user", "text": "The pay button does nothing", "at": 1}]
+    assert await store.end(session_id, transcript=transcript, context=None, usage=None)
     draft = TicketDraft(
         project_id=world.a.project_id,
         session_id=session_id,
