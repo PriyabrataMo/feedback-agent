@@ -5,6 +5,7 @@ JSON has no integer limit and MongoDB has a 64-bit one. A widget, a modified SDK
 past 2^63 must still end its session (the report is the whole point of the session); the number is just not kept.
 """
 
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -124,3 +125,22 @@ async def test_a_usage_key_mongodb_cannot_store_does_not_stop_the_session_ending
     row = await world.raw["sessions"].find_one({"_id": session_id})
     assert row["status"] == "ended"
     assert row["usage"] == {"input": 5, "nested": {"deep": 2, "ok": 3}, "seconds": 4}
+
+
+@pytest.mark.parametrize("lead", [1, 8, 18])
+async def test_a_transcript_line_cut_through_a_card_number_keeps_none_of_its_digits(
+    client: httpx.AsyncClient, world: World, lead: int
+) -> None:
+    """A line is kept to 4000 characters; a card number that bound cuts through is still redacted."""
+    session_id = await _started(client, world)
+    text = "x" * (4000 - lead) + "4111 1111 1111 1111 was declined"
+    ended = await client.post(
+        f"/api/v1/sessions/{session_id}/end",
+        json={"transcript": [{"role": "user", "text": text, "at": 1}]},
+        headers=sdk_headers(world.a.public_key, origin=world.a.origin),
+    )
+    assert ended.status_code == 200, ended.text
+    row = await world.raw["sessions"].find_one({"_id": session_id})
+    [line] = row["transcript"]
+    assert len(line["text"]) <= 4000
+    assert not re.search(r"\d", line["text"]), line["text"][-30:]

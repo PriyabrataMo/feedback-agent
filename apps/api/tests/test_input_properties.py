@@ -336,6 +336,38 @@ def test_text_without_digits_is_never_touched(text: str):
     assert redact_card_numbers(text) == text
 
 
+# The texts from the client that the server cuts to a length, with that length.
+CUTS = [
+    ("click text", lambda text: _clean_clicks([{"text": text}])[0]["text"], 100),
+    (
+        "console message",
+        lambda text: _clean_console_entries([{"message": text}], 1)[0]["message"],
+        1000,
+    ),
+]
+
+
+@PROPERTY
+@given(
+    cut=st.sampled_from(CUTS),
+    card=cards,
+    sep=st.sampled_from(["", " ", "-"]),
+    lead=st.integers(min_value=-5, max_value=40),
+)
+@example(cut=CUTS[0], card="4111111111111111", sep=" ", lead=10)
+def test_a_cut_never_leaves_the_start_of_a_card_number_behind(
+    cut: Any, card: str, sep: str, lead: int
+):
+    """
+    A card number that starts `lead` characters before the length bound is cut through by it, and must still
+    leave none of its digits: the first twelve of a card number are not something to keep. The filler has no
+    digit, so any digit kept came from the card (inside the bound it is redacted, past it it is cut away).
+    """
+    name, clean, limit = cut
+    kept = clean("x" * (limit - lead) + spaced(card, sep) + " was declined")
+    assert not re.search(r"\d", kept), (name, kept[-40:])
+
+
 # --- pagination cursors ------------------------------------------------------------------------------
 
 offsets = st.integers(min_value=-(24 * 60 - 1), max_value=24 * 60 - 1).map(
