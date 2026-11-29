@@ -144,7 +144,11 @@ test("the API's address is the first setting given, without trailing slashes; pr
   expect(session.apiBase()).toBe("http://a.test/api/v1");
   setEnv({ SHOWBUG_API_URL: "" });
   expect(session.apiBase()).toBe("http://b.test/api/v1");
-  setEnv({ PUBLIC_API_URL: undefined, NEXT_PUBLIC_API_URL: undefined });
+  // The old build-time name is not read: one image serves every environment.
+  setEnv({
+    PUBLIC_API_URL: undefined,
+    NEXT_PUBLIC_API_URL: "https://baked.example",
+  });
   expect(session.apiBase()).toBe("http://localhost:8000/api/v1");
   setEnv({ NODE_ENV: "production" });
   expect(() => session.apiBase()).toThrow("SHOWBUG_API_URL is not set");
@@ -281,6 +285,8 @@ test("the origin customers load the SDK from is APP_URL when set, else the host 
     NEXT_PUBLIC_API_URL: "https://other.example",
   });
   expect(data.publicApiUrl()).toBe("https://api.example");
+  setEnv({ PUBLIC_API_URL: undefined });
+  expect(data.publicApiUrl()).toBe("http://localhost:8000");
 });
 
 test("an integrations action says why it was refused in the integrations' own words first", async () => {
@@ -323,4 +329,31 @@ test("/demo is gone from a production build that names no demo key, and needs no
   expect(onboarding.headers.get("location")).toBe(
     "http://localhost/login?next=%2Fonboarding",
   );
+});
+
+test("only the canonical host may be indexed, decided per request from SITE_URL", () => {
+  const robotsTag = (path: string) =>
+    proxy(new NextRequest(`http://localhost${path}`)).headers.get(
+      "x-robots-tag",
+    );
+  setEnv({ NODE_ENV: "production", SITE_URL: "https://showbugai.com/" });
+  expect(robotsTag("/")).toBeNull();
+  expect(robotsTag("/dashboard")).toBeNull();
+  setEnv({ SITE_URL: "https://dev.showbugai.com" });
+  expect(robotsTag("/")).toBe("noindex");
+  expect(robotsTag("/docs/install")).toBe("noindex");
+  // A redirect to sign in carries it too.
+  expect(robotsTag("/dashboard")).toBe("noindex");
+  // Unset: the public site in production (Vercel's apex), the local server elsewhere.
+  setEnv({ SITE_URL: undefined });
+  expect(robotsTag("/")).toBeNull();
+  setEnv({ NODE_ENV: "development" });
+  expect(robotsTag("/")).toBe("noindex");
+});
+
+test("pages outside /demo, /dashboard and /onboarding need no session", () => {
+  for (const path of ["/", "/docs/install", "/demonstration", "/dashboards"]) {
+    const res = proxy(new NextRequest(`http://localhost${path}`));
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+  }
 });

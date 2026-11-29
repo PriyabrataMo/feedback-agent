@@ -1,7 +1,7 @@
 #!/bin/bash
 # Deploys ONE environment (API and web) to the EC2 machine. See docs/deploy.md.
 #   AWS_PROFILE=personal3 scripts/deploy-api-aws.sh <dev|preprod|prod> [--no-web]
-# It bundles apps/api + infra/aws/server, builds the web image for that environment with Docker, uploads
+# It bundles apps/api + infra/aws/server, builds the web image with Docker, uploads
 # both to the storage bucket, and sends the fixed SSM document showbug-deploy (infra/aws/github-deploy.cfn.yaml), which
 # unpacks the bundle and runs infra/aws/server/deploy.sh on the machine (no SSH, no free-form command).
 set -euo pipefail
@@ -19,12 +19,7 @@ BUCKET=$(aws cloudformation describe-stacks --stack-name showbug-storage \
 INSTANCE=$(aws ec2 describe-instances --filters Name=tag:Name,Values=showbug-api Name=instance-state-name,Values=running \
   --query 'Reservations[0].Instances[0].InstanceId' --output text)
 [ -n "$BUCKET" ] && [ "$BUCKET" != None ] && [ "$INSTANCE" != None ] || { echo "bucket or instance not found" >&2; exit 1; }
-# The same host names as infra/aws/server/deploy.sh and the Caddyfile.
-case "$ENV" in
-  dev|preprod) API_ORIGIN="https://$ENV-api.showbugai.com" WEB_ORIGIN="https://$ENV.showbugai.com" ;;
-  prod)        API_ORIGIN="https://api.showbugai.com"    WEB_ORIGIN="https://app.showbugai.com" ;;
-  *) echo "unknown environment: $ENV" >&2; exit 2 ;;
-esac
+case "$ENV" in dev|preprod|prod) ;; *) echo "unknown environment: $ENV" >&2; exit 2 ;; esac
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 COPYFILE_DISABLE=1 tar -czf "$TMP/api.tgz" --exclude __pycache__ \
@@ -32,10 +27,8 @@ COPYFILE_DISABLE=1 tar -czf "$TMP/api.tgz" --exclude __pycache__ \
 aws s3 cp --only-show-errors "$TMP/api.tgz" "s3://$BUCKET/deploy/$ENV/api.tgz"
 
 if [ "$WEB" = web ]; then
-  # The public API and site URLs are baked into the browser bundle, so each environment has its own image.
-  docker build -q --platform linux/arm64 -f infra/aws/server/web.Dockerfile -t "showbug-web:$ENV" \
-    --build-arg "NEXT_PUBLIC_API_URL=${PUBLIC_API_ORIGIN:-$API_ORIGIN}" \
-    --build-arg "NEXT_PUBLIC_SITE_URL=${PUBLIC_WEB_ORIGIN:-$WEB_ORIGIN}" . >/dev/null
+  # The image holds nothing per environment: deploy.sh writes the public URLs into web.env, read at run time.
+  docker build -q --platform linux/arm64 -f infra/aws/server/web.Dockerfile -t "showbug-web:$ENV" . >/dev/null
   docker save "showbug-web:$ENV" | gzip > "$TMP/web.tar.gz"
   aws s3 cp --only-show-errors "$TMP/web.tar.gz" "s3://$BUCKET/deploy/$ENV/web.tar.gz"
 fi

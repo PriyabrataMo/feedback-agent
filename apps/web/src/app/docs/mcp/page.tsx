@@ -1,7 +1,7 @@
-import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, H3, RefTable, Section, Ul } from "../_components/prose";
-import { API_ORIGIN } from "../_lib/origins";
+import { OriginCode, WithOrigins } from "../_components/with-origins";
+import type { Origins } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 // Generated from the server's tool list by apps/api/tests/test_mcp_docs.py, which fails when they differ.
 import TOOLS from "./tools.json";
@@ -18,50 +18,54 @@ const TOC = [
   ["prompts", "Example prompts"],
 ] as const;
 
-const MCP_URL = `${API_ORIGIN}/mcp`;
+const CLAUDE_REMOTE = ({ api }: Origins) =>
+  `claude mcp add --transport http showbug ${api}/mcp --header "Authorization: Bearer sbp_..."`;
 
-const CLAUDE_REMOTE = `claude mcp add --transport http showbug ${MCP_URL} --header "Authorization: Bearer sbp_..."`;
+const CLAUDE_LOCAL = ({ api }: Origins) =>
+  `claude mcp add showbug --env SHOWBUG_TOKEN=sbp_... --env SHOWBUG_API_URL=${api} -- bunx @showbug/mcp`;
 
-const CLAUDE_LOCAL = `claude mcp add showbug --env SHOWBUG_TOKEN=sbp_... --env SHOWBUG_API_URL=${API_ORIGIN} -- bunx @showbug/mcp`;
-
-const CLAUDE_PROJECT_FILE = `{
+const CLAUDE_PROJECT_FILE = ({ api }: Origins) =>
+  `{
   "mcpServers": {
     "showbug": {
       "type": "http",
-      "url": "${MCP_URL}",
+      "url": "${api}/mcp",
       "headers": { "Authorization": "Bearer \${SHOWBUG_TOKEN}" }
     }
   }
 }`;
 
-const CURSOR_REMOTE = `{
+const CURSOR_REMOTE = ({ api }: Origins) =>
+  `{
   "mcpServers": {
     "showbug": {
-      "url": "${MCP_URL}",
+      "url": "${api}/mcp",
       "headers": { "Authorization": "Bearer \${env:SHOWBUG_TOKEN}" }
     }
   }
 }`;
 
-const CURSOR_LOCAL = `{
+const CURSOR_LOCAL = ({ api }: Origins) =>
+  `{
   "mcpServers": {
     "showbug": {
       "command": "bunx",
       "args": ["@showbug/mcp"],
       "env": {
         "SHOWBUG_TOKEN": "\${env:SHOWBUG_TOKEN}",
-        "SHOWBUG_API_URL": "${API_ORIGIN}"
+        "SHOWBUG_API_URL": "${api}"
       }
     }
   }
 }`;
 
-const GENERIC_LOCAL = `{
+const GENERIC_LOCAL = ({ api }: Origins) =>
+  `{
   "mcpServers": {
     "showbug": {
       "command": "bunx",
       "args": ["@showbug/mcp"],
-      "env": { "SHOWBUG_TOKEN": "sbp_...", "SHOWBUG_API_URL": "${API_ORIGIN}" }
+      "env": { "SHOWBUG_TOKEN": "sbp_...", "SHOWBUG_API_URL": "${api}" }
     }
   }
 }`;
@@ -138,8 +142,9 @@ export default function McpPage() {
             [
               "How",
               <>
-                The client sends requests to <C>POST {MCP_URL}</C>. Nothing to
-                install.
+                The client sends requests to{" "}
+                <WithOrigins>{({ api }) => <C>POST {api}/mcp</C>}</WithOrigins>.
+                Nothing to install.
               </>,
               <>
                 The client starts <C>bunx @showbug/mcp</C>, a small bridge that
@@ -190,9 +195,9 @@ export default function McpPage() {
           Create a token under <strong>Settings → API tokens</strong>, then add
           the server. For the remote server:
         </p>
-        <CodeBlock code={CLAUDE_REMOTE} />
+        <OriginCode code={CLAUDE_REMOTE} />
         <p>Or run the local bridge:</p>
-        <CodeBlock code={CLAUDE_LOCAL} />
+        <OriginCode code={CLAUDE_LOCAL} />
         <p>
           Run <C>claude mcp list</C> to see that it connects, or type{" "}
           <C>/mcp</C> inside Claude Code. Then ask something that needs the
@@ -211,7 +216,7 @@ export default function McpPage() {
             set <C>SHOWBUG_TOKEN</C> with a token of their own:
           </li>
         </Ul>
-        <CodeBlock code={CLAUDE_PROJECT_FILE} />
+        <OriginCode code={CLAUDE_PROJECT_FILE} />
       </Section>
 
       <Section id="cursor" title="Cursor">
@@ -219,9 +224,9 @@ export default function McpPage() {
           Add the server to <C>.cursor/mcp.json</C> in a project, or to{" "}
           <C>~/.cursor/mcp.json</C> for every project. For the remote server:
         </p>
-        <CodeBlock code={CURSOR_REMOTE} />
+        <OriginCode code={CURSOR_REMOTE} />
         <p>Or for the local bridge:</p>
-        <CodeBlock code={CURSOR_LOCAL} />
+        <OriginCode code={CURSOR_LOCAL} />
         <p>
           Cursor replaces <C>{"${env:SHOWBUG_TOKEN}"}</C> with the variable from
           its own environment, so the token stays out of the file. Start Cursor
@@ -239,7 +244,8 @@ export default function McpPage() {
         </p>
         <Ul>
           <li>
-            The address <C>{MCP_URL}</C>.
+            The address{" "}
+            <WithOrigins>{({ api }) => <C>{`${api}/mcp`}</C>}</WithOrigins>.
           </li>
           <li>
             The header <C>Authorization: Bearer sbp_...</C>.
@@ -249,7 +255,7 @@ export default function McpPage() {
           Otherwise use the local bridge. Most clients that start local servers,
           including desktop apps, take a configuration like this:
         </p>
-        <CodeBlock code={GENERIC_LOCAL} />
+        <OriginCode code={GENERIC_LOCAL} />
         <p>
           <C>bunx</C> comes with Bun. Without Bun, <C>npx -y @showbug/mcp</C>{" "}
           runs the same bridge with Node.js 20 or later: use <C>npx</C> as the

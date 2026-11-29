@@ -1,7 +1,6 @@
-import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, H3, RefTable, Section, Ul } from "../_components/prose";
-import { API_ORIGIN, WEB_ORIGIN } from "../_lib/origins";
+import { OriginCode } from "../_components/with-origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/privacy");
@@ -249,8 +248,11 @@ export default function PrivacyPage() {
             ],
           ]}
         />
-        <CodeBlock
-          code={`<!-- Hide a customer's address but keep the layout -->
+        <OriginCode
+          code={({
+            api,
+            web,
+          }) => `<!-- Hide a customer's address but keep the layout -->
 <div data-showbug-mask>12 Example Street, Pune</div>
 
 <!-- Replace a whole panel with a placeholder box -->
@@ -260,8 +262,8 @@ export default function PrivacyPage() {
 <input name="search" data-showbug-unmask />
 
 <!-- Hide all page text, not just fields: an attribute on the loader tag -->
-<script src="${WEB_ORIGIN}/sdk/loader.js"
-  data-key="pk_…" data-api="${API_ORIGIN}"
+<script src="${web}/sdk/loader.js"
+  data-key="pk_…" data-api="${api}"
   data-mask-all-text async></script>`}
         />
       </Section>

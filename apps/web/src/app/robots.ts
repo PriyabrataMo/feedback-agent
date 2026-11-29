@@ -1,7 +1,10 @@
 import type { MetadataRoute } from "next";
-import { CANONICAL_URL, INDEXABLE } from "@/lib/site";
+import { connection } from "next/server";
+import { CANONICAL_URL, isIndexable } from "@/lib/site";
 
-export default function robots(): MetadataRoute.Robots {
+// Built per request: whether this host is indexed comes from the server's env, and one build serves every host.
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  await connection();
   return {
     rules: {
       userAgent: "*",
@@ -9,7 +12,7 @@ export default function robots(): MetadataRoute.Robots {
       // Signed-in and sign-in-flow pages also send noindex; these are never worth a crawl.
       disallow: ["/dashboard", "/demo", "/api/", "/integrations/", "/device"],
     },
-    // Other hosts send X-Robots-Tag: noindex (next.config.ts) and list no sitemap.
-    ...(INDEXABLE && { sitemap: `${CANONICAL_URL}/sitemap.xml` }),
+    // Other hosts send X-Robots-Tag: noindex (src/proxy.ts) and list no sitemap.
+    ...(isIndexable() && { sitemap: `${CANONICAL_URL}/sitemap.xml` }),
   };
 }

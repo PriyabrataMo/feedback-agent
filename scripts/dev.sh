@@ -322,8 +322,8 @@ build_env() {
   API_ENVV=()
   if [ "$EXPORT_URI" = 1 ]; then API_ENVV=("MONGODB_URI=$LOCAL_URI"); fi
   WEB_ENVV=("PORT=$WEB_PORT")
-  if [ "$API_PORT" != 8000 ] && [ -z "${NEXT_PUBLIC_API_URL:-}" ]; then
-    WEB_ENVV+=("NEXT_PUBLIC_API_URL=http://localhost:$API_PORT")
+  if [ "$API_PORT" != 8000 ] && [ -z "${PUBLIC_API_URL:-}" ]; then
+    WEB_ENVV+=("PUBLIC_API_URL=http://localhost:$API_PORT")
   fi
 }
 
