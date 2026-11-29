@@ -283,9 +283,27 @@
           "destructive": false
         },
         {
+          "name": "get_session_triage_counts",
+          "does": "Count the sessions that need triage",
+          "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "bulk_update_sessions",
+          "does": "Triage several sessions at once",
+          "scope": "sessions:write",
+          "destructive": false
+        },
+        {
           "name": "get_session",
           "does": "Get a session",
           "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "update_session",
+          "does": "Triage a session",
+          "scope": "sessions:write",
           "destructive": false
         },
         {
@@ -293,6 +311,35 @@
           "does": "Retry a session's failed ticket deliveries",
           "scope": "integrations:write",
           "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Saved views",
+      "tools": [
+        {
+          "name": "list_saved_views",
+          "does": "List saved views",
+          "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "create_saved_view",
+          "does": "Save a view",
+          "scope": "sessions:write",
+          "destructive": false
+        },
+        {
+          "name": "update_saved_view",
+          "does": "Change a saved view",
+          "scope": "sessions:write",
+          "destructive": false
+        },
+        {
+          "name": "delete_saved_view",
+          "does": "Delete a saved view",
+          "scope": "sessions:write",
+          "destructive": true
         }
       ]
     }
