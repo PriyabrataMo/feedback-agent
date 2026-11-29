@@ -69,7 +69,9 @@ def clean_usage(value: object, depth: int = 0) -> dict | None:
         return None
     out: dict = {}
     for k, v in list(value.items())[:30]:
-        key = str(k)[:40]
+        key = str(k).replace("\x00", "")[:40]  # BSON keys cannot hold a NUL byte
+        if not key:
+            continue
         if _storable_number(v):
             out[key] = v
         elif (child := clean_usage(v, depth + 1)) is not None:
