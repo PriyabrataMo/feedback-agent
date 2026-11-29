@@ -11,7 +11,9 @@ NAME="${E2E_MONGO_CONTAINER:-showbug-e2e-mongo}"
 PORT="${E2E_MONGO_PORT:-27115}"
 DB="${E2E_MONGODB_DB:-showbug_e2e}"
 
-m() { docker exec "$NAME" mongosh --quiet --port "$PORT" --eval "$1"; }
+# HOME=/tmp: mongosh keeps its state in ~/.mongodb, which in this image is /data/db/.mongodb. During startup the image's
+# entrypoint chowns /data/db, and a mongosh lock file vanishing under it makes the entrypoint exit, killing the container.
+m() { docker exec -e HOME=/tmp "$NAME" mongosh --quiet --port "$PORT" --eval "$1"; }
 
 # wait_for WHAT JS: retry the mongosh expression JS until it exits 0, for at most 60 seconds.
 wait_for() {
@@ -29,7 +31,7 @@ case "${1:-up}" in
   up)
     if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
       docker rm -f "$NAME" >/dev/null 2>&1 || true
-      docker run -d --name "$NAME" -p "127.0.0.1:$PORT:$PORT" mongo:8 --replSet rs0 --bind_ip_all --port "$PORT" >/dev/null
+      docker run -d --name "$NAME" -p "127.0.0.1:$PORT:$PORT" mongo:8.0 --replSet rs0 --bind_ip_all --port "$PORT" >/dev/null
     fi
     wait_for "server" 'quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
     m "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:$PORT' }] }) }" >/dev/null
