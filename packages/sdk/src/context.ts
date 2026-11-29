@@ -24,12 +24,33 @@ const SECRET_TEXT = [
   /\b(authorization|password|passwd|secret|token|api[-_]?key)\s*[:=]\s*["']?[^\s,"';}]+/gi,
 ] as const;
 
-const redact = (text: string): string =>
-  SECRET_TEXT.reduce(
+/**
+ * How much of a text redact() reads: the patterns backtrack, and this runs on the host page's main thread for every
+ * console call.
+ */
+const REDACT_WINDOW = MAX_LOG_LENGTH * 4;
+/** What a cut leaves of a card number: up to 18 of its digits, each with the separator after it. */
+const CARD_START = /(?:\d[ -]?){1,18}$/;
+const CARD_START_LENGTH = 18 * 2;
+/** What a cut leaves of a JWT or an email. */
+const TOKEN_START =
+  /\beyJ[\w-]*(?:\.[\w-]*){0,2}$|(?<![\w.+-])[\w.+-]+@[\w.-]*$/;
+
+/** Cut text only after this: a cut made first leaves the start of a secret, which no pattern matches. */
+const redact = (text: string): string => {
+  const head = text.slice(0, REDACT_WINDOW);
+  const out = SECRET_TEXT.reduce(
     (value, pattern) => value.replace(pattern, "[REDACTED]"),
-    // Cut first: the patterns backtrack, and this runs on the host page's main thread for every console call.
-    redactCardNumbers(text.slice(0, MAX_LOG_LENGTH * 4)),
+    redactCardNumbers(head),
   );
+  if (head.length === text.length) return out;
+  // The window's end can cut through a secret, and once a long token before it is shortened to [REDACTED], what the
+  // cut left moves up into what the caller keeps: drop it. The card pattern runs on the end alone (on a long run of
+  // digits it is slow).
+  const kept = out.slice(0, -CARD_START_LENGTH);
+  const end = out.slice(-CARD_START_LENGTH).replace(CARD_START, "");
+  return (kept + end).replace(TOKEN_START, "");
+};
 
 /** Console arguments are hostile and often contain credentials. Serialize shallowly, redact, and bound them. */
 const formatConsole = (args: unknown[]): string => {
@@ -38,7 +59,9 @@ const formatConsole = (args: unknown[]): string => {
   let visited = 0;
   const replacer = function (this: unknown, key: string, value: unknown) {
     if (key && SECRET_KEY.test(key)) return "[REDACTED]";
-    if (typeof value === "string") return value.slice(0, MAX_LOG_LENGTH);
+    // Cut no shorter than what redact() reads of the whole message: the cut falls past it, so it cannot leave part of
+    // a secret in the message. (Redacting each string here first costs too much on the page's main thread.)
+    if (typeof value === "string") return value.slice(0, REDACT_WINDOW);
     if (typeof value === "bigint") return String(value);
     if (typeof value === "object" && value !== null) {
       if (seen.has(value)) return "[Circular]";
@@ -279,7 +302,7 @@ export function installContextCollector(
             text:
               el.closest("button,a,label,summary,[role=button]") &&
               !el.querySelector(hidden)
-                ? redact((el.textContent ?? "").trim().slice(0, 60))
+                ? redact((el.textContent ?? "").trim()).slice(0, 60)
                 : "",
             url: maskUrl(location.href),
             at: Date.now(),
