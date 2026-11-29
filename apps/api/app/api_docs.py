@@ -24,6 +24,9 @@ INTEGRATIONS: Tag = "Integrations"
 DELIVERIES: Tag = "Deliveries"
 SESSIONS: Tag = "Sessions"
 VIEWS: Tag = "Saved views"
+COMMENTS: Tag = "Comments"
+INSIGHTS: Tag = "Insights"
+NOTIFICATIONS: Tag = "Notifications"
 
 TAGS: list[dict[str, str]] = [
     {"name": ACCOUNT, "description": "Who the credential is."},
@@ -35,10 +38,16 @@ TAGS: list[dict[str, str]] = [
     {"name": PROJECTS, "description": "A project is one website or app that embeds the widget."},
     {"name": ORIGINS, "description": "The pages allowed to use a project's keys."},
     {"name": KEYS, "description": "Public keys that go in the widget's script tag."},
-    {"name": INTEGRATIONS, "description": "Where reports go: Linear, GitHub or your webhook."},
+    {
+        "name": INTEGRATIONS,
+        "description": "Where reports go: Linear, GitHub, Slack or your webhook.",
+    },
     {"name": DELIVERIES, "description": "The log of what was sent to integrations."},
     {"name": SESSIONS, "description": "Recorded sessions and the tickets made from them."},
     {"name": VIEWS, "description": "Named filters over the sessions list, personal or shared."},
+    {"name": COMMENTS, "description": "What the team says about a session, pinned to a moment."},
+    {"name": INSIGHTS, "description": "Trends and the environments reports came from."},
+    {"name": NOTIFICATIONS, "description": "Which emails you get from the organisation."},
 ]
 
 

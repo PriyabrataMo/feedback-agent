@@ -324,7 +324,7 @@ class Connections(Model):
 
 class Destination(Model):
     id: str = Field(examples=["dst_0123456789abcdef"])
-    kind: Literal["linear", "github", "webhook"]
+    kind: Literal["linear", "github", "webhook", "slack"]
     status: Literal["setup", "active", "paused", "error"] = Field(
         description="`paused` holds reports until it is resumed; `error` means its connection needs attention."
     )
@@ -355,10 +355,14 @@ class WebhookSecret(Model):
     )
 
 
+class SlackCreated(Model):
+    destination: Destination
+
+
 class Delivery(Model):
     id: str = Field(examples=["dlv_0123456789abcdef"])
     destinationId: str
-    kind: Literal["linear", "github", "webhook"]
+    kind: Literal["linear", "github", "webhook", "slack"]
     sessionId: str
     event: Literal["session.completed", "ticket.created"]
     eventId: str
@@ -506,6 +510,131 @@ class SavedViews(Model):
     )
 
 
+# --- insights -----------------------------------------------------------------------------------------
+
+
+class FacetValue(Model):
+    value: str = Field(examples=["Chrome"])
+    count: int
+
+
+class SessionFacets(Model):
+    days: int
+    total: int = Field(description="Sessions that match, counted up to 1,000.")
+    facets: dict[
+        Literal[
+            "browser", "os", "device", "release", "environment", "host", "page", "user", "account"
+        ],
+        list[FacetValue],
+    ] = Field(description="The most common values of each facet, most common first.")
+
+
+class StatsTotals(Model):
+    reports: int
+    highSeverity: int = Field(description="Reports rated high or critical.")
+    users: int = Field(description="Distinct identified users who reported.")
+    untriaged: int = Field(description="Ended reports not triaged yet, of any date, up to 1,000.")
+
+
+class StatsDay(Model):
+    date: str = Field(examples=["2026-11-28"])
+    total: int
+    critical: int
+    high: int
+    medium: int
+    low: int
+    unknown: int
+
+
+class PageCount(Model):
+    page: str = Field(examples=["/orders/:id"])
+    reports: int
+
+
+class RequestCount(Model):
+    request: str = Field(examples=["POST /api/orders 500"])
+    reports: int
+
+
+class DeliveryProblem(Model):
+    destinationId: str
+    projectId: str
+    projectName: str | None
+    kind: Literal["linear", "github", "webhook", "slack"]
+    status: Literal["failing", "paused", "error"]
+    lastError: str | None
+    since: datetime | None
+
+
+class DeliveryHealth(Model):
+    succeeded: int
+    failed: int
+    pending: int
+    problems: list[DeliveryProblem]
+
+
+class OrgStats(Model):
+    days: int
+    from_: datetime = Field(alias="from")
+    to: datetime
+    totals: StatsTotals
+    daily: list[StatsDay] = Field(description="Every day of the range, oldest first, UTC.")
+    topPages: list[PageCount]
+    topRequests: list[RequestCount]
+    delivery: DeliveryHealth | None = Field(
+        description="Null without `integrations:read`. Counts the deliveries of the range."
+    )
+
+
+# --- comments -----------------------------------------------------------------------------------------
+
+
+class Person(Model):
+    userId: str
+    name: str | None
+    email: str | None
+
+
+class CommentAuthor(Person):
+    pictureUrl: str | None
+
+
+class Comment(Model):
+    id: str = Field(examples=["cmt_0123456789abcdef"])
+    sessionId: str
+    projectId: str
+    author: CommentAuthor
+    body: str
+    atMs: int | None = Field(
+        description="Milliseconds from the start of the recording; null for the whole session."
+    )
+    mentions: list[Person]
+    createdAt: datetime
+    editedAt: datetime | None
+
+
+class Comments(Model):
+    comments: list[Comment]
+
+
+# --- notifications ------------------------------------------------------------------------------------
+
+
+class NotificationSwitches(Model):
+    newReport: bool = Field(description="Every new report.")
+    highSeverity: bool = Field(description="Reports rated high or critical.")
+    failingDeliveries: bool = Field(
+        description="An integration stopped delivering. Sent to admins and owners only."
+    )
+    mentions: bool = Field(description="Someone mentioned you in a comment.")
+
+
+class NotificationPreferences(Model):
+    preferences: NotificationSwitches
+    defaults: NotificationSwitches
+    email: str | None = Field(description="Where the emails go.")
+
+
 # --- request bodies -----------------------------------------------------------------------------------
 
 
@@ -606,6 +735,42 @@ class CreateWebhookBody(Model):
     )
 
 
+class CreateSlackBody(Model):
+    url: str = Field(
+        description="A Slack incoming-webhook URL. Stored sealed and never returned.",
+        examples=["https://hooks.slack.com/services/T000/B000/XXXX"],
+    )
+    minSeverity: Literal["any", "high"] = Field(
+        default="any", description="`high` posts only reports rated high or critical."
+    )
+
+
+class CreateCommentBody(Model):
+    body: str = Field(min_length=1, max_length=4000)
+    atMs: int | None = Field(
+        default=None, ge=0, description="Pin it to this moment of the recording."
+    )
+    mentions: list[str] = Field(
+        default=[], max_length=20, description="User ids of members to notify."
+    )
+
+
+class UpdateCommentBody(Model):
+    """Send only what changes."""
+
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    mentions: list[str] | None = Field(default=None, max_length=20)
+
+
+class UpdateNotificationPreferencesBody(Model):
+    """Send only the switches that change."""
+
+    newReport: bool | None = None
+    highSeverity: bool | None = None
+    failingDeliveries: bool | None = None
+    mentions: bool | None = None
+
+
 class UpdateIntegrationBody(Model):
     """Which fields apply depends on the integration's `kind`; others are rejected."""
 
@@ -617,10 +782,11 @@ class UpdateIntegrationBody(Model):
     repo: str | None = Field(default=None, description="GitHub, `owner/name`.")
     repoId: str | None = Field(default=None, description="GitHub.")
     labels: list[str] | None = Field(default=None, description="GitHub labels, up to 10.")
-    url: str | None = Field(default=None, description="Webhook, https.")
+    url: str | None = Field(default=None, description="Webhook, https; or Slack's webhook URL.")
     events: list[Literal["session.completed", "ticket.created"]] | None = Field(
         default=None, description="Webhook."
     )
+    minSeverity: Literal["any", "high"] | None = Field(default=None, description="Slack.")
 
 
 class UpdateSessionBody(Model):
@@ -683,4 +849,8 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     BulkUpdateSessionsBody,
     CreateViewBody,
     UpdateViewBody,
+    CreateSlackBody,
+    CreateCommentBody,
+    UpdateCommentBody,
+    UpdateNotificationPreferencesBody,
 )

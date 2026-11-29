@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Lozenge } from "@/components/app/bits";
-import { ConfirmButton } from "@/components/app/confirm";
+import { ConfirmButton, selectClass } from "@/components/app/confirm";
 import { LocalTime } from "@/components/app/local-time";
 import { Button } from "@/components/ui/button";
 import {
@@ -186,6 +186,102 @@ function EditEvents({ ids, dest }: { ids: Ids; dest: Destination }) {
   );
 }
 
+const MIN_SEVERITY = [
+  ["any", "Every report"],
+  ["high", "Only high and critical reports"],
+] as const;
+
+/** Which reports this Slack channel gets, and a new webhook URL when Slack issued one. The URL is never shown. */
+function SlackSettings({
+  ids,
+  dest,
+  canEdit,
+}: {
+  ids: Ids;
+  dest: Destination;
+  canEdit: boolean;
+}) {
+  const [pending, start] = useTransition();
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const save = (body: Record<string, unknown>, done: string) =>
+    start(async () => {
+      setUrlError(null);
+      const result = await changes.updateDestination(
+        ids.orgId,
+        ids.projectId,
+        dest.id,
+        body,
+      );
+      if (result.ok) toast.success(done);
+      else if ("url" in body) setUrlError(result.error);
+      else toast.error(result.error);
+    });
+  return (
+    <div className="flex flex-wrap items-start gap-4">
+      <div className="flex min-w-56 flex-col gap-1">
+        <label htmlFor={`${dest.id}-min`} className="text-sm font-medium">
+          Post
+        </label>
+        <select
+          id={`${dest.id}-min`}
+          className={selectClass}
+          defaultValue={dest.config.min_severity ?? "any"}
+          disabled={!canEdit || pending}
+          onChange={(event) =>
+            save({ minSeverity: event.target.value }, "Saved")
+          }
+        >
+          {MIN_SEVERITY.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {canEdit && (
+        <form
+          className="flex min-w-64 flex-1 flex-wrap items-start gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const url = String(new FormData(form).get("url") ?? "").trim();
+            save({ url }, "Webhook URL replaced");
+            form.reset();
+          }}
+        >
+          <Field
+            id={`${dest.id}-slack-url`}
+            label="Replace the webhook URL"
+            error={urlError}
+            className="min-w-64 flex-1"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                name="url"
+                type="url"
+                autoComplete="off"
+                placeholder="https://hooks.slack.com/services/…"
+                disabled={pending}
+                required
+              />
+            )}
+          </Field>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            className="mt-6"
+          >
+            Replace
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function WebhookSettings({
   ids,
   dest,
@@ -341,7 +437,9 @@ function TestButton({ ids, dest }: { ids: Ids; dest: Destination }) {
         ? "Testing…"
         : dest.kind === "webhook"
           ? "Send test event"
-          : "Test connection"}
+          : dest.kind === "slack"
+            ? "Send test message"
+            : "Test connection"}
     </Button>
   );
 }
@@ -404,7 +502,8 @@ export function DestinationCard({
             <span className="font-medium text-foreground">
               {dest.account.name || "—"}
             </span>{" "}
-            · {AUTH_LABEL[dest.auth]}
+            ·{" "}
+            {dest.kind === "slack" ? "Incoming webhook" : AUTH_LABEL[dest.auth]}
             {connection && (
               <>
                 {" "}
@@ -476,6 +575,8 @@ export function DestinationCard({
       </div>
       {dest.kind === "webhook" ? (
         <WebhookSettings ids={ids} dest={dest} canEdit={canEdit} />
+      ) : dest.kind === "slack" ? (
+        <SlackSettings ids={ids} dest={dest} canEdit={canEdit} />
       ) : (
         <TrackerSettings ids={ids} dest={dest} canEdit={canEdit} />
       )}

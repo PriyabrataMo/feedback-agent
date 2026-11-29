@@ -109,6 +109,15 @@ CONTRACT = {
     ("POST", f"{ORG}/views", "createSavedView"),
     ("PATCH", f"{ORG}/views/{{view_id}}", "updateSavedView"),
     ("DELETE", f"{ORG}/views/{{view_id}}", "deleteSavedView"),
+    ("GET", f"{ORG}/sessions/facets", "listSessionFacets"),
+    ("GET", f"{ORG}/stats", "getOrgStats"),
+    ("POST", f"{INTEGRATIONS}/slack", "createSlackIntegration"),
+    ("GET", f"{ORG}/sessions/{{session_id}}/comments", "listSessionComments"),
+    ("POST", f"{ORG}/sessions/{{session_id}}/comments", "createSessionComment"),
+    ("PATCH", f"{ORG}/sessions/{{session_id}}/comments/{{comment_id}}", "updateSessionComment"),
+    ("DELETE", f"{ORG}/sessions/{{session_id}}/comments/{{comment_id}}", "deleteSessionComment"),
+    ("GET", f"{ORG}/notifications/preferences", "getNotificationPreferences"),
+    ("PUT", f"{ORG}/notifications/preferences", "updateNotificationPreferences"),
 }
 DESTRUCTIVE = {
     "removeMember",
@@ -121,6 +130,7 @@ DESTRUCTIVE = {
     "rotateWebhookSecret",
     "deleteSession",
     "deleteSavedView",
+    "deleteSessionComment",
 }
 
 
@@ -185,7 +195,7 @@ async def test_every_operation_is_described(client: httpx.AsyncClient):
         declared = {p["name"] for p in op.get("parameters", []) if p["in"] == "path"}
         in_path = {part[1:-1] for part in path.split("/") if part.startswith("{")}
         assert declared == in_path, label
-        if method in ("POST", "PATCH") and op["operationId"] in BODY_OPERATIONS:
+        if method in ("POST", "PATCH", "PUT") and op["operationId"] in BODY_OPERATIONS:
             content = op["requestBody"]["content"]["application/json"]
             assert content["schema"]["$ref"].startswith("#/components/schemas/"), label
         assert op["responses"], label
@@ -211,6 +221,10 @@ BODY_OPERATIONS = {
     "bulkUpdateSessions",
     "createSavedView",
     "updateSavedView",
+    "createSlackIntegration",
+    "createSessionComment",
+    "updateSessionComment",
+    "updateNotificationPreferences",
 }
 
 

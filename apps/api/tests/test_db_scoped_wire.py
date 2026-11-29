@@ -418,6 +418,8 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
         [
             "usage_counters",
             "email_jobs",
+            "notification_prefs",
+            "comments",
             "idempotency_keys",
             "api_tokens",
             "deliveries",

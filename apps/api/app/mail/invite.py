@@ -30,7 +30,7 @@ def link(base: str, token: str) -> str:
     return f"{base}/invite/{token}"
 
 
-def _line(value: str, limit: int = 80) -> str:
+def one_line(value: str, limit: int = 80) -> str:
     """One printable line, so a name cannot start a new line of the email or of its subject."""
     printable = "".join(c for c in value if c.isprintable() or c.isspace())
     return " ".join(printable.split())[:limit]
@@ -39,7 +39,7 @@ def _line(value: str, limit: int = 80) -> str:
 def invite_email(
     *, to: str, inviter: str, org: str, role: str, url: str, expires_at: datetime
 ) -> Email:
-    who, team = _line(inviter), _line(org)
+    who, team = one_line(inviter), one_line(org)
     until = f"{expires_at.day} {expires_at:%B %Y}"
     text = (
         f"{who} invited you to join {team} on Showbug, with the {role} role.\n\n"

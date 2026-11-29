@@ -1,4 +1,4 @@
-export type DestinationKind = "linear" | "github" | "webhook";
+export type DestinationKind = "linear" | "github" | "webhook" | "slack";
 export type ConnectionKind = "linear" | "github";
 export type Auth = "oauth" | "api_key" | "app" | "pat" | "secret";
 
@@ -50,6 +50,8 @@ export type Destination = {
     labels?: string[];
     url?: string;
     events?: string[];
+    /** Slack: "high" posts only high and critical reports. */
+    min_severity?: "any" | "high";
   };
   health: {
     failures: number;
@@ -112,6 +114,7 @@ export const KIND_LABEL: Record<DestinationKind, string> = {
   linear: "Linear",
   github: "GitHub Issues",
   webhook: "Webhook",
+  slack: "Slack",
 };
 
 /** The provider's own name, for a connection (GitHub Issues is what a destination does with it). */

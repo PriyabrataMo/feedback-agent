@@ -40,6 +40,10 @@ export class TestDb {
       title?: string;
       /** A tracker that refused the ticket: needs a live Linear or GitHub to happen for real. */
       ticketFailed?: string;
+      /** Where it came from, as the widget and the server record it (browser, os, release, page…). */
+      env?: Record<string, string>;
+      /** The severity the summary gave it: the e2e stack has no model to rate one. */
+      severity?: "critical" | "high" | "medium" | "low";
     },
   ) {
     const set: Record<string, unknown> = {};
@@ -50,6 +54,8 @@ export class TestDb {
     if (fields.status) set.status = fields.status;
     if (fields.summary) set.summary = fields.summary;
     if (fields.title) set["ticket_draft.title"] = fields.title;
+    if (fields.env) set.env = fields.env;
+    if (fields.severity) set["ticket_draft.severity"] = fields.severity;
     if (fields.ticketFailed) {
       Object.assign(set, {
         ticket_status: "failed",
@@ -98,6 +104,20 @@ export class TestDb {
       .collection("sessions")
       .insertMany(docs as never);
     return ids;
+  }
+
+  /** The notice emails queued for an address, not its invitations (the stack logs mail; nothing is sent). */
+  async emails(to: string) {
+    return this.db()
+      .collection("email_jobs")
+      .find({ to: to.toLowerCase(), kind: { $ne: "invite" } })
+      .sort({ created_at: 1 })
+      .project<{ kind: string; data: Record<string, string> }>({
+        _id: 0,
+        kind: 1,
+        data: 1,
+      })
+      .toArray();
   }
 
   /** The waitlist has a database of its own: the sign-ups the landing page posts. */

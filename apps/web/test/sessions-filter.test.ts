@@ -7,13 +7,16 @@ import {
   queriesForHref,
 } from "../src/lib/query/queries";
 import {
+  MAX_FACET,
   MAX_SEARCH,
   PAGE_SIZE,
   forProjects,
   isNarrowed,
   parseFilter,
   sessionsQuery,
+  sameFilter,
 } from "../src/lib/sessions-filter";
+import { parseMoment, parseRange } from "../src/lib/insights";
 
 const read = (query: string) => {
   const params = new URLSearchParams(query);
@@ -164,19 +167,28 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
   for (const [name, value] of refused) {
     expect(READABLE_PARAMS[name]?.test(value), `${name}=${value}`).toBe(false);
   }
-  // Nothing else is forwarded, and the list is still the one read that takes them.
+  // Nothing else is forwarded: the list's filters, the Insights range and the environment breakdowns.
   expect(Object.keys(READABLE_PARAMS).sort()).toEqual([
+    "account",
     "assignee",
+    "browser",
     "cursor",
+    "days",
+    "device",
+    "environment",
     "from",
     "limit",
     "order",
+    "os",
+    "page",
     "priority",
     "project",
     "q",
+    "release",
     "status",
     "to",
     "triage",
+    "user",
   ]);
   expect(READABLE.some((shape) => shape.test("/orgs/org_1/sessions"))).toBe(
     true,
@@ -217,4 +229,73 @@ test("only a filter that narrows makes an empty list 'no match'", () => {
   ]) {
     expect(isNarrowed(filter)).toBe(true);
   }
+});
+
+test("a breakdown value from the address narrows the list, cleaned, and travels to the API", () => {
+  const filter = parseFilter(
+    read("browser=Chrome&page=%2Fcheckout&os=a%00b&device=&nope=1"),
+  );
+  expect(filter.facets).toEqual({
+    browser: "Chrome",
+    page: "/checkout",
+    os: "ab",
+  });
+  expect(isNarrowed(filter)).toBe(true);
+  expect(isNarrowed(parseFilter(read("")))).toBe(false);
+  const sent = new URLSearchParams(sessionsQuery(filter));
+  expect(sent.get("browser")).toBe("Chrome");
+  expect(sent.get("page")).toBe("/checkout");
+  expect(sent.has("nope")).toBe(false);
+  for (const [name, value] of sent) {
+    expect(READABLE_PARAMS[name]?.test(value), `${name}=${value}`).toBe(true);
+  }
+  const long = parseFilter(read(`release=${"v".repeat(500)}`));
+  expect(long.facets?.release).toHaveLength(MAX_FACET);
+  expect(READABLE_PARAMS.browser?.test("a\u0007b")).toBe(false);
+});
+
+test("the Insights reads are the ones the proxy forwards", () => {
+  for (const q of [
+    Q.stats("org_1", "30"),
+    Q.stats("org_1", "7", "prj_1"),
+    Q.facets("org_1", "14"),
+    Q.comments("org_1", "ses_1"),
+    Q.notificationPrefs("org_1"),
+  ]) {
+    const [path, query = ""] = q.path.split("?");
+    expect(
+      READABLE.some((shape) => shape.test(path)),
+      q.path,
+    ).toBe(true);
+    for (const [name, value] of new URLSearchParams(query)) {
+      expect(READABLE_PARAMS[name]?.test(value), `${name}=${value}`).toBe(true);
+    }
+  }
+  expect(READABLE_PARAMS.days?.test("365")).toBe(false);
+  expect(
+    queriesForHref("/dashboard/org_1/insights?days=30").map((q) => q.key),
+  ).toContainEqual(Q.stats("org_1", "30").key);
+  expect(
+    queriesForHref("/dashboard/org_1/settings/notifications").map((q) => q.key),
+  ).toContainEqual(Q.notificationPrefs("org_1").key);
+});
+
+test("a moment and a range from the address are read strictly", () => {
+  expect(parseMoment("42000")).toBe(42000);
+  expect(parseMoment("0")).toBe(0);
+  for (const bad of [null, "", "-1", "1e3", "4.2", "99999999", "12a"]) {
+    expect(parseMoment(bad), String(bad)).toBeNull();
+  }
+  expect(parseRange("30")).toBe("30");
+  expect(parseRange("31")).toBe("14");
+  expect(parseRange(undefined)).toBe("14");
+});
+
+test("a saved view is not the open one while an environment chip narrows the list", () => {
+  // Saved views keep only the list's own filters, so the chips must not make an address look like a view.
+  const view = { triage: "new" as const };
+  expect(sameFilter({ triage: "new" }, view)).toBe(true);
+  expect(
+    sameFilter({ triage: "new", facets: { browser: "Chrome" } }, view),
+  ).toBe(false);
 });

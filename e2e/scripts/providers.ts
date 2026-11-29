@@ -15,6 +15,10 @@
  * refused with 401 until it is refreshed.
  *   POST /__expire     {credential}                 the workspace's current access token has run out
  *   GET  /__oauth?credential=...                    what the token endpoint was asked, and what it handed out
+ *
+ * Slack's incoming webhooks are answered on the Linear port too (hooks.slack.com points there): each webhook path is a
+ * channel of its own. A path containing `gone` answers 404 `no_service`, as Slack does for a removed webhook.
+ *   GET  /__slack?path=/services/...               the messages posted to that webhook
  */
 import http from "node:http";
 
@@ -30,6 +34,7 @@ type Issue = {
   target: string;
 };
 const issues = new Map<string, Issue[]>();
+const slackPosts = new Map<string, unknown[]>();
 const failing = new Map<string, { status: number; times: number }>();
 const holds = new Map<string, { until: Promise<void>; release: () => void }>();
 
@@ -139,6 +144,10 @@ async function control(
       true
     );
   }
+  if (url.pathname === "/__slack") {
+    const found = slackPosts.get(url.searchParams.get("path") ?? "") ?? [];
+    return (send(response, 200, found), true);
+  }
   if (url.pathname === "/__issues") {
     const found = issues.get(url.searchParams.get("credential") ?? "") ?? [];
     return (send(response, 200, found), true);
@@ -203,12 +212,34 @@ async function linearOAuth(
   return refused();
 }
 
+// --- Slack ----------------------------------------------------------------------------------------
+
+/** An incoming webhook: Slack answers a plain-text `ok`, or a one-word reason. */
+async function slack(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  path: string,
+) {
+  const body = await read(request);
+  if (request.method !== "POST")
+    return response.writeHead(405).end("invalid_method");
+  if (path.includes("gone"))
+    return response
+      .writeHead(404, { "content-type": "text/plain" })
+      .end("no_service");
+  slackPosts.set(path, [...(slackPosts.get(path) ?? []), JSON.parse(body)]);
+  response.writeHead(200, { "content-type": "text/plain" }).end("ok");
+}
+
 async function linear(
   request: http.IncomingMessage,
   response: http.ServerResponse,
 ) {
   if (await control(request, response)) return;
   if (request.url?.startsWith("/oauth/")) return linearOAuth(request, response);
+  const path = new URL(request.url ?? "/", "http://fake").pathname;
+  if (/^\/(services|workflows|triggers)\//.test(path))
+    return slack(request, response, path);
   const token = String(request.headers.authorization ?? "").replace(
     /^Bearer /,
     "",

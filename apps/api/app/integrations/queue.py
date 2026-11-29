@@ -41,7 +41,7 @@ def wants(destination: Mapping[str, Any], event: str) -> bool:
     """Whether a destination is sent this event. A paused one is: its deliveries wait until it is resumed."""
     if destination.get("status") not in ("active", "paused"):
         return False
-    if destination["kind"] in TRACKERS:
+    if destination["kind"] in (*TRACKERS, "slack"):
         return event == "session.completed"
     return event in ((destination.get("config") or {}).get("events") or ())
 
@@ -99,14 +99,18 @@ class Queue:
             rows["attempts"] = {"$gte": self._max} if exhausted else {"$lt": self._max}
         return rows
 
-    async def claim(self, owner: str, now: datetime) -> dict[str, Any] | None:
+    async def claim(
+        self, owner: str, now: datetime, where: Mapping[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """`where` narrows what may be claimed (the mail worker takes invitations before notifications)."""
+        due = {
+            "$or": [
+                {"status": "pending", "next_attempt_at": {"$lte": now}},
+                self._expired(now, exhausted=False),
+            ]
+        }
         return await self._rows.find_one_and_update(
-            {
-                "$or": [
-                    {"status": "pending", "next_attempt_at": {"$lte": now}},
-                    self._expired(now, exhausted=False),
-                ]
-            },
+            {**due, **(where or {})},
             {
                 "$set": {
                     "status": "running",

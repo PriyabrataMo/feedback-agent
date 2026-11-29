@@ -95,6 +95,13 @@ MESSAGES: Final[dict[str, str]] = {
     "invalid_view": "A view's filter takes only project, status, triage, assignee, priority, range, q and "
     "order, each with a value the sessions list accepts.",
     "invalid_view_name": "A view's name must be 1 to 60 characters.",
+    "invalid_comment": "A comment must be 1 to 4,000 characters.",
+    "invalid_time": "The time (atMs) must be a whole number of milliseconds from 0 to 3,600,000, or null.",
+    "invalid_mentions": "Mentions must be at most 20 user ids, each a member of this organisation.",
+    "invalid_preferences": "Send one or more of newReport, highSeverity, failingDeliveries and "
+    "mentions, each true or false.",
+    "invalid_slack_url": "Use a Slack incoming-webhook URL, like https://hooks.slack.com/services/...",
+    "invalid_min_severity": "The minimum severity (minSeverity) must be any or high.",
     # integrations
     "provider_refused": "The provider rejected the credentials.",
     "provider_unavailable": "The provider could not be reached. Try again shortly.",

@@ -51,12 +51,20 @@ def session_of(row: dict[str, Any]) -> Session:
         triage=row.get("triage") or "new",
         assignee_id=row.get("assignee_id"),
         priority=row.get("priority"),
+        env=row.get("env"),
     )
 
 
 class Recordings(Protocol):
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,
     ) -> Session: ...
     async def delete(self, id: str) -> None: ...
     async def get(self, id: str) -> Session | None: ...
@@ -66,7 +74,13 @@ class Recordings(Protocol):
     async def claim_address(self, subject: str, limit: int) -> bool: ...
     async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool: ...
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        sig: dict | None = None,
     ) -> bool: ...
 
 
@@ -84,7 +98,14 @@ class MongoSessions:
         self._org_rows = mongo.org(org).coll("sessions") if org else None
 
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,
     ) -> Session:
         row: dict[str, Any] = {
             "_id": id,
@@ -106,6 +127,8 @@ class MongoSessions:
             "media_bytes": 0,
             "event_bytes": 0,
         }
+        if env:
+            row["env"] = env
         await self._rows.insert_one(row)
         return session_of({**row, "project_id": self._scope.project_id})
 
@@ -177,12 +200,19 @@ class MongoSessions:
         return row is not None
 
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        sig: dict | None = None,
     ) -> bool:
         """
         Mark the session ended and queue one delivery per active destination, atomically. A session that
         reported nothing (`is_empty_report`) is ended and kept, but queues nothing: its `ticket_status` is
         `skipped` with `ticket_skip_reason` "empty", so no tracker or webhook is sent a blank report.
+        `sig` is its failing request and console error (app/insights/fingerprint.py), for the trends.
         """
         now = self._now
         empty = is_empty_report(transcript, context)
@@ -205,6 +235,7 @@ class MongoSessions:
                         "usage": usage,
                         "ticket_status": "pending" if trackers else "skipped",
                         **({"ticket_skip_reason": "empty"} if empty else {}),
+                        **({"sig": sig} if sig else {}),
                     }
                 },
             )
@@ -228,7 +259,14 @@ class LocalSessions:
         self._store, self._project_id, self._base = store, project_id, prefix_base
 
     async def create(
-        self, *, id: str, url: str, user_agent: str, end_user: dict | None, realtime_provider: str
+        self,
+        *,
+        id: str,
+        url: str,
+        user_agent: str,
+        end_user: dict | None,
+        realtime_provider: str,
+        env: dict | None = None,
     ) -> Session:
         return self._store.create(
             id=id,
@@ -264,7 +302,13 @@ class LocalSessions:
         return self._store.count_up(id, counter, limit, by)
 
     async def end(
-        self, id: str, *, transcript: list[dict], context: dict | None, usage: dict | None
+        self,
+        id: str,
+        *,
+        transcript: list[dict],
+        context: dict | None,
+        usage: dict | None,
+        sig: dict | None = None,
     ) -> bool:
         return self._store.end(id, transcript=transcript, context=context, usage=usage) is not None
 

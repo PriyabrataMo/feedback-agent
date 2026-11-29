@@ -62,6 +62,7 @@ const api = {
     "api.linear.app": `http://127.0.0.1:${LINEAR_PORT}`,
     "api.github.com": `http://127.0.0.1:${GITHUB_PORT}`,
     "github.com": `http://127.0.0.1:${GITHUB_PORT}`, // the App's user-token exchange
+    "hooks.slack.com": `http://127.0.0.1:${LINEAR_PORT}`,
   }),
   // Linear's OAuth app, so "Connect Linear" is offered; its token endpoint is the fake's (PROVIDER_URLS above).
   LINEAR_OAUTH_CLIENT_ID: LINEAR_CLIENT_ID,

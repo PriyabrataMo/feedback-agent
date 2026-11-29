@@ -2,18 +2,25 @@ import { expect, type Page } from "@playwright/test";
 
 /**
  * The reporters of the rows on screen, in the order shown. A test names its sessions by reporter. The column is
- * found by its header: the table has gained a column before, and a position would quietly read another one.
+ * found by its header: the table has gained a column before, and a position would quietly read another one. Only the
+ * table on screen counts: the router keeps the page it came from mounted, hidden, and that may have a table too.
  */
 export const inOrder = (page: Page) => column(page, "Reporter");
 
-/** The text of one column, found by its header, in the order of the rows (textContent: a narrow list keeps a
- * column's words for screen readers only, and they still count). */
+/** The text of one column of the sessions table, found by its header, in the order of the rows (textContent: a
+ * narrow list keeps a column's words for screen readers only, and they still count). Only the visible table with a
+ * Reporter column is read: the router keeps the previous page mounted but hidden, and the Insights page has a table
+ * of its own. */
 export const column = (page: Page, header: string) => async () => {
-  const heads = await page.locator("thead th").allTextContents();
+  const table = page.locator("table:visible").filter({
+    has: page.locator("thead th", { hasText: /^Reporter$/ }),
+  });
+  if ((await table.count()) !== 1) return [];
+  const heads = await table.locator("thead th").allTextContents();
   const at = heads.findIndex((head) => head.trim() === header) + 1;
   if (!at) return [];
   return (
-    await page.locator(`tbody tr td:nth-child(${at})`).allTextContents()
+    await table.locator(`tbody tr td:nth-child(${at})`).allTextContents()
   ).map((text) => text.trim());
 };
 

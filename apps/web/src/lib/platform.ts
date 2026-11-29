@@ -192,6 +192,14 @@ const MESSAGES: Record<string, string> = {
   view_limit:
     "You have reached the number of saved views. Delete one to make room.",
   view_owner_only: "Only the person who made this view can change it.",
+  invalid_comment: "A comment must be 1 to 4,000 characters.",
+  invalid_time: "That moment is not in the recording.",
+  invalid_mentions:
+    "Mention at most 20 people, each a member of this organisation.",
+  invalid_preferences: "Those notification settings are not valid.",
+  invalid_slack_url:
+    "Paste a Slack incoming webhook URL: it starts with https://hooks.slack.com/services/.",
+  invalid_min_severity: "Choose every report or only high and critical ones.",
   storage_unavailable:
     "The recordings could not be reached, so nothing was deleted. Try again shortly.",
   // Approving a terminal's sign-in (/device)

@@ -5,7 +5,9 @@ import {
   createView,
   deleteView,
   createKey,
+  createComment,
   createProject,
+  deleteComment,
   deleteSession,
   removeMember,
   renameOrg,
@@ -14,6 +16,8 @@ import {
   retryTicket,
   revokeInvite,
   revokeKey,
+  updateComment,
+  updateNotificationPrefs,
   updateProject,
   updateSession,
   updateView,
@@ -21,6 +25,7 @@ import {
 } from "@/app/actions";
 import {
   createDestination,
+  createSlack,
   createWebhook,
   removeDestination,
   retryDelivery,
@@ -39,6 +44,11 @@ import {
   revokeToken,
 } from "@/app/dashboard/[orgId]/settings/tokens/actions";
 import type { ApiToken } from "@/app/dashboard/[orgId]/settings/tokens/actions";
+import type {
+  Comment,
+  NotificationPreferences,
+  NotificationSwitch,
+} from "@/lib/insights";
 import type {
   Invite,
   Me,
@@ -388,11 +398,69 @@ export const changes = {
       work: () => removeDestination(o, p, destinationId),
       invalidate: [...integration(o, p), Q.connections(o).key, audit(o)],
     }),
+  createSlack: (
+    o: string,
+    p: string,
+    url: string,
+    minSeverity: "any" | "high",
+  ) =>
+    change({
+      name: "createSlack",
+      work: () => createSlack(o, p, url, minSeverity),
+      invalidate: [...integration(o, p), audit(o)],
+    }),
   retryDelivery: (o: string, p: string, deliveryId: string) =>
     change({
       name: "retryDelivery",
       work: () => retryDelivery(o, p, deliveryId),
       invalidate: [Q.deliveries(o, p).key],
+    }),
+
+  // ---- comments on a session ----
+  createComment: (
+    o: string,
+    s: string,
+    body: { body: string; atMs: number | null; mentions: string[] },
+  ) =>
+    change({
+      name: "createComment",
+      work: () => createComment(o, s, body),
+      invalidate: [Q.comments(o, s).key],
+    }),
+  updateComment: (
+    o: string,
+    s: string,
+    commentId: string,
+    body: { body?: string; mentions?: string[] },
+  ) =>
+    change({
+      name: "updateComment",
+      work: () => updateComment(o, s, commentId, body),
+      invalidate: [Q.comments(o, s).key],
+    }),
+  deleteComment: (o: string, s: string, commentId: string) =>
+    change({
+      name: "deleteComment",
+      work: () => deleteComment(o, s, commentId),
+      optimistic: (client) =>
+        patch<{ comments: Comment[] }>(client, Q.comments(o, s).key, (d) => ({
+          comments: d.comments.filter((c) => c.id !== commentId),
+        })),
+      invalidate: [Q.comments(o, s).key],
+    }),
+
+  // ---- the signed-in member's emails ----
+  setNotification: (o: string, name: NotificationSwitch, on: boolean) =>
+    change({
+      name: "setNotification",
+      work: () => updateNotificationPrefs(o, { [name]: on }),
+      optimistic: (client) =>
+        patch<NotificationPreferences>(
+          client,
+          Q.notificationPrefs(o).key,
+          (d) => ({ ...d, preferences: { ...d.preferences, [name]: on } }),
+        ),
+      invalidate: [Q.notificationPrefs(o).key],
     }),
 
   // ---- API tokens ----

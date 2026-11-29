@@ -15,6 +15,7 @@ from ..http import (
     read_body,
     read_json,
 )
+from ..insights import facets, fingerprint
 from ..integrations import summary
 from ..privacy import redact_card_numbers
 from ..projects import Project
@@ -158,12 +159,15 @@ async def create_session(request: Request):
     async with _quota_lock(project.id):
         await _admit(request, store, project, origin)
         # Everything an organisation stores sits under its id, so one prefix is one tenant.
+        url = mask_url(body.get("url"))
+        user_agent = request.headers.get("user-agent", "")[:512]
         await store.create(
             id=session_id,
-            url=mask_url(body.get("url")),
-            user_agent=request.headers.get("user-agent", "")[:512],
+            url=url,
+            user_agent=user_agent,
             end_user=_clean_user(body.get("user")),
             realtime_provider=state.realtime.name,
+            env=facets.session_env(user_agent, url, body.get("env")),
         )
 
     try:
@@ -355,8 +359,13 @@ async def end_session(session_id: str, request: Request):
         else None
     )
 
+    host, _ = fingerprint.split_url(session.url)
     await store.end(
-        session_id, transcript=transcript, context=context, usage=clean_usage(body.get("usage"))
+        session_id,
+        transcript=transcript,
+        context=context,
+        usage=clean_usage(body.get("usage")),
+        sig=fingerprint.signature(context, host),
     )
     # The deliveries were queued with the session's end (the outbox); this only saves a poll.
     if local:

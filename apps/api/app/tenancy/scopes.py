@@ -20,8 +20,12 @@ SCOPES: Final[dict[str, str]] = {
     "members:write": "Change roles, remove members, send and revoke invites.",
     "integrations:read": "View integrations and the delivery log.",
     "integrations:write": "Connect, change, test and remove integrations; retry deliveries and tickets.",
-    "sessions:read": "View recorded sessions, replays and tickets.",
+    "sessions:read": "View recorded sessions, replays, tickets, their facets and the trends.",
     "sessions:write": "Triage sessions (state, assignee, priority) and keep saved views of the sessions list.",
+    "comments:read": "Read the comments on sessions.",
+    "comments:write": "Comment on sessions and mention members; edit and delete your own comments.",
+    "notifications:read": "View your own email notification preferences.",
+    "notifications:write": "Change your own email notification preferences.",
     "audit:read": "Read the audit log.",
 }
 MAX_SCOPES: Final = len(SCOPES)

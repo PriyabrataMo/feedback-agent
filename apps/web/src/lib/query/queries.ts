@@ -23,6 +23,13 @@ import type {
   TriageCounts,
 } from "@/lib/platform";
 import { atLeast } from "@/lib/platform";
+import type {
+  Comment,
+  NotificationPreferences,
+  OrgStats,
+  SessionFacets,
+} from "@/lib/insights";
+import { parseRange } from "@/lib/insights";
 import {
   sessionsQuery,
   type SessionFilter,
@@ -198,6 +205,33 @@ export const Q = {
       `${project(o, p)}/integrations/deliveries`,
       STALE.live,
     ),
+  /** The Insights figures over the last `days`: reports per day by severity, the top pages and requests. */
+  stats: (o: string, days: string, p?: string) =>
+    query<OrgStats>(
+      ["org", o, "insights", "stats", days, p ?? ""],
+      `${org(o)}/stats?days=${days}${p ? `&project=${seg(p)}` : ""}`,
+      STALE.list,
+    ),
+  /** The most common browsers, pages, releases and so on of the last `days`. */
+  facets: (o: string, days: string, p?: string) =>
+    query<SessionFacets>(
+      ["org", o, "insights", "facets", days, p ?? ""],
+      `${org(o)}/sessions/facets?days=${days}${p ? `&project=${seg(p)}` : ""}`,
+      STALE.list,
+    ),
+  comments: (o: string, s: string) =>
+    query<{ comments: Comment[] }>(
+      ["org", o, "session", s, "comments"],
+      `${org(o)}/sessions/${seg(s)}/comments`,
+      STALE.list,
+    ),
+  /** The signed-in member's own emails: per organisation. */
+  notificationPrefs: (o: string) =>
+    query<NotificationPreferences>(
+      ["org", o, "notifications"],
+      `${org(o)}/notifications/preferences`,
+      STALE.detail,
+    ),
 };
 
 /** Everything a page reads, so the server can start all of it at once and a link can warm it before the click. */
@@ -224,7 +258,19 @@ export const pageQueries = {
       `${org(o)}/views`,
       STALE.list,
     ),
-  session: (o: string, s: string) => [Q.me(), Q.members(o), Q.session(o, s)],
+  session: (o: string, s: string) => [
+    Q.me(),
+    Q.members(o),
+    Q.session(o, s),
+    Q.comments(o, s),
+  ],
+  insights: (o: string, days = "14", p?: string) => [
+    Q.me(),
+    Q.projects(o),
+    Q.stats(o, days, p),
+    Q.facets(o, days, p),
+  ],
+  notifications: (o: string) => [Q.me(), Q.notificationPrefs(o)],
   members: (o: string) => [Q.me(), Q.members(o), Q.invites(o)],
   settings: (o: string) => [Q.me(), Q.audit(o), Q.members(o)],
   project: (o: string, p: string) => [Q.me(), Q.project(o, p), Q.keys(o, p)],
@@ -262,14 +308,29 @@ export function queriesForHref(href: string): Query<unknown>[] {
       return id ? pageQueries.session(orgId, id) : pageQueries.sessions(orgId);
     case "members":
       return pageQueries.members(orgId);
+    case "insights": {
+      // The range and project of the link, read as the page reads them.
+      const query = new URLSearchParams(href.split("?")[1] ?? "");
+      const project = query.get("project") ?? "";
+      return pageQueries.insights(
+        orgId,
+        parseRange(query.get("days")),
+        READABLE_PARAMS.project?.test(project) ? project : undefined,
+      );
+    }
     case "settings":
-      return sub === "tokens"
+      return id === "tokens"
         ? pageQueries.tokens(orgId)
-        : sub === "integrations"
+        : id === "integrations"
           ? pageQueries.connections(orgId)
-          : pageQueries.settings(orgId);
+          : id === "notifications"
+            ? pageQueries.notifications(orgId)
+            : pageQueries.settings(orgId);
     case "projects":
-      return id ? pageQueries.project(orgId, id) : [];
+      if (!id) return [];
+      return sub === "integrations"
+        ? pageQueries.integrations(orgId, id)
+        : pageQueries.project(orgId, id);
     default:
       return [];
   }
@@ -286,16 +347,19 @@ export const READABLE: readonly RegExp[] = [
     `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections|views)$`,
   ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
+  new RegExp(`^/orgs/${ID}/sessions/${ID}/comments$`),
+  new RegExp(`^/orgs/${ID}/(stats|notifications/preferences)$`),
   new RegExp(
     `^/orgs/${ID}/projects/${ID}(/keys|/integrations|/integrations/deliveries)?$`,
   ),
 ];
 
 /**
- * The query-string keys a read may carry, each with the shape it must have. Only the sessions list has any: its
- * filters and its paging. The API checks them again; this keeps what the site forwards plain.
+ * The query-string keys a read may carry, each with the shape it must have: the sessions list's filters and
+ * paging, and the Insights range. The API checks them again; this keeps what the site forwards plain.
  */
 const WHEN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+const FACET_VALUE = /^\P{Cc}{1,200}$/u;
 export const READABLE_PARAMS: Readonly<Record<string, RegExp>> = {
   project: new RegExp(`^${ID}$`),
   status: /^(active|ended|abandoned)$/,
@@ -308,4 +372,13 @@ export const READABLE_PARAMS: Readonly<Record<string, RegExp>> = {
   order: /^(asc|desc)$/,
   limit: /^\d{1,3}$/,
   cursor: /^[A-Za-z0-9_-]{1,200}$/,
+  days: /^\d{1,2}$/,
+  browser: FACET_VALUE,
+  os: FACET_VALUE,
+  device: FACET_VALUE,
+  release: FACET_VALUE,
+  environment: FACET_VALUE,
+  page: FACET_VALUE,
+  user: FACET_VALUE,
+  account: FACET_VALUE,
 };

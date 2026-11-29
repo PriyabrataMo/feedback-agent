@@ -7,7 +7,7 @@ of another organisation is a 404, the same as one that does not exist.
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -19,6 +19,7 @@ from ..api_models import (
     BulkUpdated,
     BulkUpdateSessionsBody,
     SessionDetail,
+    SessionFacets,
     Sessions,
     SessionTriage,
     TicketRetry,
@@ -27,6 +28,7 @@ from ..api_models import (
 )
 from ..db import Contains, Unavailable
 from ..http import parse_json
+from ..insights import facets
 from ..integrations import summary
 from ..integrations.manage import retry_session, tickets_of, tickets_on_the_way
 from ..sessions import DRAFT_FIELDS, Session
@@ -213,6 +215,7 @@ LIST_FIELDS = {
         "triage",
         "assignee_id",
         "priority",
+        "env",
         *(f"ticket_draft.{field}" for field in DRAFT_FIELDS),
     )
 }
@@ -241,7 +244,9 @@ async def _within(seconds: float, read: Awaitable[int]) -> int | None:
         "one project, narrowed by status, triage state, assignee, priority, start time and a text search. "
         "Page with `limit` and `cursor`. "
         "The first page also says how many sessions match, counted up to 1,000. Each session carries its "
-        "transcript, summary, reproduction steps and ticket status.",
+        "transcript, summary, reproduction steps, ticket status and environment (`env`: browser, OS, "
+        "device, release, environment, page). The environment filters are exact matches; "
+        "`listSessionFacets` lists the values there are.",
     ),
 )
 async def list_sessions(
@@ -250,6 +255,7 @@ async def list_sessions(
     actor: ActorDep,
     project_ids: ProjectIds,
     page: SessionsPage,
+    facet: facets.FacetFilter,
     project: Annotated[str | None, Query(description="Only this project's sessions.")] = None,
     status: Annotated[
         Literal["active", "ended", "abandoned"] | None,
@@ -303,7 +309,7 @@ async def list_sessions(
         if project not in project_ids:
             raise Invalid("invalid_project")
         project_ids = [project]
-    filter_: dict[str, Any] = {"project_id": {"$in": project_ids}}
+    filter_: dict[str, Any] = {"project_id": {"$in": project_ids}, **facet}
     if status is not None:
         # A cancelled session reads as abandoned (tenancy/recordings.py).
         filter_["status"] = {"$in": ["abandoned", "cancelled"]} if status == "abandoned" else status
@@ -387,6 +393,43 @@ async def bulk_update_sessions(
     body: Body, services: ServicesDep, access: SessionsWrite, actor: ActorDep
 ) -> dict[str, Any]:
     return await triage.update_many(services, actor, access, body)
+
+
+@router.get(
+    "/facets",
+    **docs.op(
+        "listSessionFacets",
+        "Count sessions by environment",
+        tag=docs.INSIGHTS,
+        ok=SessionFacets,
+        description="The most common browsers, operating systems, devices, releases, environments, "
+        "sites, pages, users and accounts among the sessions started in the last `days`, most common "
+        "first. Narrow it with the same exact-match filters as `listSessions`; pass a value back to "
+        "`listSessions` to see those sessions.",
+    ),
+)
+async def session_facets(
+    services: ServicesDep,
+    project_ids: ProjectIds,
+    access: SessionsRead,
+    facet: facets.FacetFilter,
+    project: Annotated[str | None, Query(description="Only this project's sessions.")] = None,
+    days: Annotated[int, Query(ge=1, le=90, description="How many days back, 1 to 90.")] = 30,
+    limit: Annotated[int, Query(ge=1, le=50, description="Values per facet, 1 to 50.")] = 10,
+) -> dict[str, Any]:
+    if project is not None:
+        if project not in project_ids:
+            raise Invalid("invalid_project")
+        project_ids = [project]
+    since = services.clock.now() - timedelta(days=days)
+    base = {"project_id": {"$in": project_ids}, "started_at": {"$gte": since}, **facet}
+    sessions = services.mongo.org(access.scope).coll("sessions")
+    total = await sessions.count(base, limit=COUNT_CAP)
+    return {
+        "days": days,
+        "total": total,
+        "facets": await facets.facet_counts(sessions, base, limit),
+    }
 
 
 @router.get(

@@ -1,4 +1,5 @@
 import type { Priority, Triage } from "./triage";
+import type { SessionEnv } from "@/lib/insights";
 
 /** The shape of a recorded session, as the FastAPI backend (apps/api) returns it. */
 export type TranscriptSegment = {
@@ -14,6 +15,8 @@ export type Session = {
   url: string;
   userAgent: string;
   endUser: { userId?: string; accountId?: string; plan?: string } | null;
+  /** Browser, OS, device, release, environment, page…: what the widget sent and the server read. Older sessions have none. */
+  env?: SessionEnv | null;
   realtimeProvider: string;
   startedAt: string;
   endedAt: string | null;

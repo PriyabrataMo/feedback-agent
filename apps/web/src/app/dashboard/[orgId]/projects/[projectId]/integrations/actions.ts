@@ -34,6 +34,21 @@ export async function createWebhook(
   );
 }
 
+/** A Slack channel's incoming webhook. The URL is sealed and never shown again. */
+export async function createSlack(
+  orgId: string,
+  projectId: string,
+  url: string,
+  minSeverity: "any" | "high",
+) {
+  return attempt(() =>
+    authed<{ destination: Destination }>(`${base(orgId, projectId)}/slack`, {
+      method: "POST",
+      body: { url: url.trim(), minSeverity },
+    }),
+  );
+}
+
 export async function updateDestination(
   orgId: string,
   projectId: string,

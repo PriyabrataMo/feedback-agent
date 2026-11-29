@@ -15,6 +15,7 @@ from ..api_models import (
     Connections,
     ConnectLinearBody,
     CreateIntegrationBody,
+    CreateSlackBody,
     CreateWebhookBody,
     Deliveries,
     Delivery,
@@ -22,6 +23,7 @@ from ..api_models import (
     IntegrationOptions,
     Integrations,
     OAuthStart,
+    SlackCreated,
     StartConnectionBody,
     TestResult,
     UpdateIntegrationBody,
@@ -182,6 +184,33 @@ async def webhook(
         access,
         lambda: manage.create_webhook(services, actor, access, project_id, body),
         redact=("secret",),
+    )
+
+
+@router.post(
+    "/slack",
+    **docs.op(
+        "createSlackIntegration",
+        "Post a project's reports to Slack",
+        tag=docs.INTEGRATIONS,
+        status=201,
+        ok=SlackCreated,
+        body=CreateSlackBody,
+        description="Posts each finished report to a Slack channel through an incoming webhook (Slack, "
+        "Apps, Incoming Webhooks). The URL is stored sealed and never returned. With `minSeverity: high` "
+        "only reports rated high or critical are posted. Send a test message with `testIntegration`.",
+    ),
+)
+async def slack(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    body: Body,
+    idem: IdemDep,
+) -> dict[str, Any]:
+    return await idem.run(
+        access, lambda: manage.create_slack(services, actor, access, project_id, body)
     )
 
 

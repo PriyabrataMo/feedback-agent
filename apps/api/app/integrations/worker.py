@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from .. import notifications
 from ..mail import jobs as mail_jobs
 from ..state import Services
 from ..tenancy.recordings import iso
@@ -27,7 +28,7 @@ from ..tickets.linear import LinearSink
 from ..tickets.sanitize import clean_line
 from ..worker.settings import TicketSettings
 from ..worker.summarize import SummaryUnavailable
-from . import connections, github, webhook
+from . import connections, github, slack, webhook
 from .connections import CONNECTION_SECRETS
 from .destinations import RATE_PER_MINUTE, SECRETS, open_
 from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
@@ -158,17 +159,23 @@ class DeliveryWorker:
             task.add_done_callback(self._done(doc["_id"], slots))
 
     async def _claim(self) -> tuple[dict[str, Any], Handler] | None:
-        """The next due job. Mail goes first: a person is waiting on an invitation."""
+        """
+        The next due job. An invitation goes first (a person is waiting on it), then a delivery, then a
+        notification email, which can wait a moment.
+        """
         now = self._clock.now()
         for dead in await self._queue.sweep_exhausted(now, EXHAUSTED):
             _emit("dead", dead, error=EXHAUSTED)
+            await notifications.delivery_failed(self._services, dead, EXHAUSTED)
             await self._ticket_failed(
                 self._mongo.project(ProjectScope.of_row(dead)), dead, EXHAUSTED
             )
-        if doc := await self._mail.claim(self.owner, now):
+        if doc := await self._mail.claim(self.owner, now, {"kind": mail_jobs.KIND}):
             return doc, self._send_mail
         if doc := await self._queue.claim(self.owner, now):
             return doc, self.process
+        if doc := await self._mail.claim(self.owner, now):
+            return doc, self._send_mail
         return None
 
     async def _send_mail(self, doc: dict[str, Any]) -> None:
@@ -246,6 +253,9 @@ class DeliveryWorker:
         started = time.monotonic()
         try:
             result, code = await self._send(views, doc, dest, conn, now)
+        except slack.Skipped as skip:
+            fields = {"status": "cancelled", "done_at": now, "last_error": skip.reason}
+            await self._settle(views, doc, fields, "skipped")
         except TicketError as exc:
             await self._fail(views, doc, dest, exc, _ms(started))
         except Exception as exc:
@@ -272,6 +282,9 @@ class DeliveryWorker:
             last_try = doc["attempts"] >= doc["max_attempts"]
             draft = replace(await self._draft(views, session, last_try), idempotency_key=doc["key"])
         config = dest.get("config") or {}
+        if dest["kind"] == "slack":
+            assert draft is not None and session is not None
+            return None, await self._slack(views, doc, dest, session, draft)
         if dest["kind"] == "linear":
             assert draft is not None and conn is not None
             return await self._linear(conn, config, draft), 200
@@ -307,6 +320,38 @@ class DeliveryWorker:
             resolve=self._resolve,
         )
         return None, code
+
+    async def _slack(
+        self,
+        views: Any,
+        doc: dict[str, Any],
+        dest: dict[str, Any],
+        session: dict,
+        draft: TicketDraft,
+    ) -> int:
+        if not slack.passes((dest.get("config") or {}).get("min_severity"), draft.severity):
+            raise slack.Skipped("below the minimum severity of this Slack channel")
+        project = await (
+            self._mongo.org(OrgScope.of_row(doc))
+            .coll("projects")
+            .find_one({"_id": doc["project_id"]}, projection={"name": 1})
+        )
+        user = session.get("end_user") or {}
+        message = slack.report_message(
+            title=draft.title,
+            severity=draft.severity,
+            area=draft.area,
+            summary=draft.summary,
+            expected=draft.expected,
+            actual=draft.actual,
+            page=((session.get("env") or {}).get("page")) or draft.page_url,
+            reporter=user.get("userId") or user.get("email") or "",
+            project=(project or {}).get("name") or "",
+            url=draft.recording_url,
+            ticket_url=session.get("ticket_url"),
+        )
+        url = open_(self._box, dest, "secret_enc", "slack") or ""
+        return await slack.post(self._client, url, message)
 
     async def _linear(
         self, conn: dict[str, Any], config: dict[str, Any], draft: TicketDraft
@@ -348,7 +393,14 @@ class DeliveryWorker:
 
     async def _draft(self, views: Any, row: dict[str, Any], last_try: bool) -> TicketDraft:
         """A model failure that may pass is retried with the delivery's backoff; the last try keeps the fallback."""
-        return await ensure_draft(views, row, self._tickets, self._client, last_try=last_try)
+        return await ensure_draft(
+            views,
+            row,
+            self._tickets,
+            self._client,
+            last_try=last_try,
+            on_new=lambda draft: notifications.report_ready(self._services, row, draft),
+        )
 
     # --- outcomes ----------------------------------------------------------------------------------
 
@@ -372,6 +424,7 @@ class DeliveryWorker:
             views, doc, {"status": "dead", "done_at": now, "last_error": message}, "dead"
         )
         await self._ticket_failed(views, doc, message)
+        await notifications.delivery_failed(self._services, doc, message)
 
     async def _ticket_failed(self, views: Any, doc: dict[str, Any], message: str) -> None:
         if doc["kind"] in TRACKERS and doc["event"] == "session.completed":
@@ -442,6 +495,8 @@ class DeliveryWorker:
         if res.matched == 0:
             return _emit("lease_lost", doc)
         _emit("dead" if dead else "retry", doc, error=message, code=exc.status, latency_ms=latency)
+        if dead:
+            await notifications.delivery_failed(self._services, doc, message)
         if isinstance(exc, SummaryUnavailable):  # the model's outage, not the destination's
             if dead:
                 await self._ticket_failed(views, doc, message)

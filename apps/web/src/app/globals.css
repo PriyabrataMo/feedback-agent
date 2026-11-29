@@ -411,3 +411,13 @@ html:has(.sb-app) {
   background-position: right 0.5rem center;
   background-size: 1rem;
 }
+
+/* ---- Insights: reports by severity, one blue ramp light to dark (low to critical), stepped for each scheme and
+   checked with the dataviz validator (ordinal, both surfaces). Not rated is a neutral grey. ---- */
+:root {
+  --sev-low: light-dark(#84b9f3, #1b64be);
+  --sev-medium: light-dark(#519ced, #338ced);
+  --sev-high: light-dark(#2370cd, #6aabf1);
+  --sev-critical: light-dark(#0f4a96, #b6d5f8);
+  --sev-unknown: light-dark(#c4c4c4, #4d4d4d);
+}

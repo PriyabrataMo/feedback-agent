@@ -14,6 +14,14 @@ export function friendlyError(raw: string | null | undefined): string {
     return "The request to the endpoint failed.";
   const http = /webhook returned HTTP (\d{3})/i.exec(text);
   if (http) return `The endpoint answered with an error (HTTP ${http[1]}).`;
+  const slack = /slack returned HTTP (\d{3})(?: \(([a-z_]+)\))?/i.exec(text);
+  if (slack?.[2] === "no_service" || slack?.[2] === "channel_is_archived")
+    return "Slack no longer accepts this webhook: add the channel again with a new URL.";
+  if (slack) return `Slack answered with an error (HTTP ${slack[1]}).`;
+  if (/slack request failed/i.test(text))
+    return "Showbug could not reach Slack.";
+  if (/below the minimum severity/i.test(text))
+    return "Not posted: below this channel's minimum severity.";
   if (/not connected to an account/i.test(text))
     return "This destination has no connection. Remove it and add it again.";
   if (/connection needs to be reconnected/i.test(text))

@@ -487,7 +487,7 @@ def test_the_lists_the_migration_validates_with_are_the_ones_the_application_use
     # The migration keeps its own copy: it must never change once applied. A new state needs a new migration.
     assert m0010_triage.TRIAGE == sessions.TRIAGE_STATES
     assert m0010_triage.PRIORITIES == sessions.PRIORITIES
-    assert m0010_triage.MIGRATION.version == "0010" and MIGRATIONS[-1] is m0010_triage.MIGRATION
+    assert m0010_triage.MIGRATION.version == "0010" and m0010_triage.MIGRATION in MIGRATIONS
 
 
 async def test_the_database_itself_refuses_a_bad_triage_value(world: World):
@@ -518,7 +518,8 @@ async def test_the_migration_keeps_old_sessions_valid_and_reads_them_as_new(
     old = session_doc("org_old", "prj_old", "ses_old_1", status="ended", event_segments=2)
     del old["session_token_hash"]
     await database["sessions"].insert_one(old)
-    assert await apply_pending(database, MIGRATIONS) == ["0010"]
+    # Up to 0010 only: the later migrations have tests of their own.
+    assert await apply_pending(database, [m for m in MIGRATIONS if m.version <= "0010"]) == ["0010"]
     row = await database["sessions"].find_one({"_id": "ses_old_1"})
     assert row == old  # nothing was rewritten or backfilled
     assert (session_of(row).triage, session_of(row).assignee_id, session_of(row).priority) == (

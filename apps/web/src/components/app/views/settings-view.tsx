@@ -192,6 +192,18 @@ export function SettingsView({ orgId }: { orgId: string }) {
       )}
 
       <Section
+        title="Notifications"
+        description="The emails you get about new reports, failing integrations and mentions."
+      >
+        <LinkButton
+          variant="outline"
+          href={`/dashboard/${org.id}/settings/notifications`}
+        >
+          Choose emails
+        </LinkButton>
+      </Section>
+
+      <Section
         title="Integrations"
         description="Connect Linear and GitHub once for the organisation; each project chooses where its reports go."
       >

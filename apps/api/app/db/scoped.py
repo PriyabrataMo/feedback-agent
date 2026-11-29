@@ -500,6 +500,8 @@ type OrgCollection = Literal[
     "idempotency_keys",
     "email_jobs",
     "saved_views",
+    "comments",
+    "notification_prefs",
 ]
 type ProjectCollection = Literal[
     "project_keys",
@@ -509,6 +511,7 @@ type ProjectCollection = Literal[
     "destinations",
     "deliveries",
     "oauth_states",
+    "comments",
 ]
 type IdentityName = Literal["users", "auth_tokens", "device_codes"]
 
@@ -517,6 +520,8 @@ _ORG_ORDER: Final = (
     "usage_counters",
     "idempotency_keys",
     "email_jobs",
+    "notification_prefs",
+    "comments",
     "deliveries",
     "oauth_states",
     "destinations",
