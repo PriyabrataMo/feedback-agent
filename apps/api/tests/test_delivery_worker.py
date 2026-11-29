@@ -353,6 +353,42 @@ async def test_over_its_rate_a_delivery_waits_for_the_next_minute_without_spendi
     assert rate == {"window": "204001151201", "count": 2}
 
 
+async def test_two_sends_that_open_a_new_minute_together_are_both_let_through(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    """
+    At a minute boundary every send finds last minute's window. Two at once (two workers, or two slots of one)
+    both try to open the new one; the one that loses must count itself in the window the other opened, not wait
+    a minute with the window nearly empty.
+    """
+    dest = await _hook(services, world)
+    await world.raw["destinations"].update_one(
+        {"_id": dest["_id"]}, {"$set": {"rate": {"window": "204001151159", "count": 7}}}
+    )
+    views = services.mongo.project(_scope(world))
+    worker = _worker(services, never)
+
+    class Racing:
+        """The destinations collection, where another send opens the new minute right after our first look."""
+
+        def __init__(self) -> None:
+            self.raced = False
+
+        def coll(self, name: str) -> Any:
+            return self
+
+        async def update_one(self, *args: Any, **kwargs: Any) -> Any:
+            result = await views.coll("destinations").update_one(*args, **kwargs)
+            if not self.raced:
+                self.raced = True
+                assert await worker._take_rate(views, dest, clock.now())  # the other send
+            return result
+
+    assert await worker._take_rate(Racing(), dest, clock.now())
+    rate = (await world.raw["destinations"].find_one({"_id": dest["_id"]}))["rate"]
+    assert rate == {"window": "204001151200", "count": 2}
+
+
 # --- failures that are not the endpoint's answer ----------------------------------------------------
 
 
