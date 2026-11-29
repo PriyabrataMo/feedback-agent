@@ -59,7 +59,9 @@ jobs:
         run: |
           docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
 
-          mongosh() { docker exec mongo mongosh --quiet "$@"; }
+          # HOME=/tmp: mongosh writes ~/.mongodb, which is /data/db/.mongodb in this image, and a lock file there racing
+          # the entrypoint's chown of /data/db kills the container while it starts.
+          mongosh() { docker exec -e HOME=/tmp mongo mongosh --quiet "$@"; }
           fail() {
             echo "::error::$1"
             docker logs mongo | tail -n 40
