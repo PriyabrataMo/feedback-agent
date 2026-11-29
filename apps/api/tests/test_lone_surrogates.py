@@ -29,7 +29,7 @@ HALF = "\ud83d"  # the first half of 😀, alone
 REPLACED = "�"
 
 # Keys whose values are free text: with half a pair added they still pass validation, so they reach the database.
-FREE_TEXT = {"name", "label", "title", "q", "text", "message", "description", "note"}
+FREE_TEXT = {"name", "label", "title", "q", "text", "message", "description", "note", "body"}
 
 
 def _with_half(value: Any, everywhere: bool, key: str = "") -> Any:
@@ -72,14 +72,10 @@ async def test_no_operation_answers_500_to_half_a_surrogate_pair(
     values = {name: getattr(mine, name) for name in THINGS}
     owner = bearer(world.a.token)
     stored: dict[str, int] = {}
-    sent = 0
-    for method, path, op in await _operations(client):
-        if "requestBody" not in op:
-            continue
-        try:
-            url = path.format(org_id=world.a.org_id, provider="linear", **values)
-        except KeyError:
-            continue  # not an organisation's route
+    with_body = [(m, p, op) for m, p, op in await _operations(client) if "requestBody" in op]
+    assert len(with_body) >= 19
+    for method, path, op in with_body:
+        url = path.format(org_id=world.a.org_id, provider="linear", **values)
         body = _body(op["operationId"], mine)
         assert body is not None, op["operationId"]
         for everywhere in (False, True):
@@ -94,13 +90,20 @@ async def test_no_operation_answers_500_to_half_a_surrogate_pair(
             assert answer.status_code < 500, (op["operationId"], everywhere, answer.text)
             if not everywhere:
                 stored[op["operationId"]] = answer.status_code
-            sent += 1
-    assert sent >= 40
+    assert len(stored) == len(with_body)
     # The free text reached the database, mended, where an operation stores it.
-    for operation in ("createProject", "updateProject", "createProjectKey", "createApiToken"):
+    for operation in (
+        "createProject",
+        "updateProject",
+        "createProjectKey",
+        "createApiToken",
+        "createSessionComment",
+    ):
         assert stored[operation] in (200, 201), (operation, stored[operation])
     project = await world.raw["projects"].find_one({"_id": world.a.project_id})
     assert project["name"].endswith(REPLACED)
+    comment = await world.raw["comments"].find_one({"body": {"$regex": "^Planted by alpha"}})
+    assert comment is not None and comment["body"].endswith(REPLACED)
 
 
 async def test_an_mcp_call_with_half_a_surrogate_pair_is_answered_not_a_500(
