@@ -56,9 +56,10 @@ const formatConsole = (args: unknown[]): string => {
   };
   const text = args
     .map((arg) => {
-      if (arg instanceof Error) return arg.stack ?? arg.message;
       if (typeof arg === "string") return arg;
       try {
+        // Inside the try: even `instanceof` throws on some values (a revoked Proxy).
+        if (arg instanceof Error) return arg.stack ?? arg.message;
         const json = JSON.stringify(arg, replacer);
         return json === undefined ? String(arg) : json;
       } catch {
@@ -101,7 +102,9 @@ const describe = (el: Element): string => {
     node && parts.length < 4;
     node = node.parentElement
   ) {
-    const id = node.id ? `#${node.id}` : "";
+    // The attribute, not the property: in a form, <input name="id"> makes form.id that input.
+    const idValue = node.getAttribute("id");
+    const id = idValue ? `#${idValue}` : "";
     const testId = node.getAttribute("data-testid");
     parts.unshift(
       `${node.tagName.toLowerCase()}${id}${testId ? `[data-testid=${testId}]` : ""}`,
@@ -264,24 +267,28 @@ export function installContextCollector(
   addEventListener(
     "click",
     (e) => {
-      const el = e.target instanceof Element ? e.target : null;
-      if (!el || el.closest(hidden)) return;
-      push(
-        ctx.clicks,
-        {
-          selector: describe(el),
-          // Only small targets: a container's text is the whole page, and costly to build on every click. And
-          // none with a hidden part: textContent would hold it.
-          text:
-            el.closest("button,a,label,summary,[role=button]") &&
-            !el.querySelector(hidden)
-              ? redact((el.textContent ?? "").trim().slice(0, 60))
-              : "",
-          url: maskUrl(location.href),
-          at: Date.now(),
-        },
-        MAX_CLICKS,
-      );
+      try {
+        const el = e.target instanceof Element ? e.target : null;
+        if (!el || el.closest(hidden)) return;
+        push(
+          ctx.clicks,
+          {
+            selector: describe(el),
+            // Only small targets: a container's text is the whole page, and costly to build on every click. And
+            // none with a hidden part: textContent would hold it.
+            text:
+              el.closest("button,a,label,summary,[role=button]") &&
+              !el.querySelector(hidden)
+                ? redact((el.textContent ?? "").trim().slice(0, 60))
+                : "",
+            url: maskUrl(location.href),
+            at: Date.now(),
+          },
+          MAX_CLICKS,
+        );
+      } catch {
+        /* a page's own elements can defeat inspection (a form's inputs shadow its properties): skip the click */
+      }
     },
     { capture: true },
   );
