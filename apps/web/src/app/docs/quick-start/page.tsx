@@ -13,6 +13,7 @@ const TOC = [
   ["origins", "4. Allowed origins"],
   ["snippet", "5. Paste the snippet"],
   ["test", "6. Test it"],
+  ["tracker", "7. Connect a tracker"],
 ] as const;
 
 export default function QuickStartPage() {
@@ -33,6 +34,13 @@ export default function QuickStartPage() {
           An organisation holds your team, your projects and their sessions.
           After your first sign-in you are asked to name one; you become its
           owner. You can create more later from the organisation switcher.
+        </p>
+        <p>
+          The organisation’s home then shows a four-step checklist: create a
+          project, add the snippet, send a test report and connect a tracker.
+          Each step ticks itself off as soon as Showbug sees it done, so you can
+          follow it instead of this page. Owners and admins see it; hide it with{" "}
+          <strong>Hide</strong>.
         </p>
       </Section>
 
@@ -96,6 +104,34 @@ http://localhost:3000`}
           <p>
             Open the browser console and look for a <C>[showbug]</C> message,
             then see <A href="/docs/troubleshooting">Troubleshooting</A>.
+          </p>
+        </Callout>
+      </Section>
+
+      <Section id="tracker" title="7. Connect a tracker">
+        <p>
+          On the project’s page, open <strong>Integrations</strong> and choose{" "}
+          <strong>Add Linear destination</strong> or{" "}
+          <strong>Add GitHub destination</strong>. Connect the account in the
+          dialog (Connect Linear or an API key; the GitHub App or a token with{" "}
+          <em>Issues: Read and write</em>), pick the team or repository, then{" "}
+          <strong>Test connection</strong>.
+        </p>
+        <p>
+          The next report becomes an issue there shortly after it ends. A report
+          made before you connected reads <strong>No tracker</strong>: open it
+          and choose <strong>Send to connected trackers</strong>. See{" "}
+          <A href="/docs/integrations">Integrations</A>, and{" "}
+          <A href="/docs/troubleshooting#tickets">
+            No ticket in Linear or GitHub
+          </A>{" "}
+          if nothing arrives.
+        </p>
+        <Callout title="From a terminal">
+          <p>
+            In your app’s folder, <C>bunx @showbug/cli init</C> signs you in,
+            picks or creates the project, allows <C>localhost</C> and adds the
+            snippet. See <A href="/docs/cli">CLI</A>.
           </p>
         </Callout>
       </Section>

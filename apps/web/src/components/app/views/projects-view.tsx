@@ -9,6 +9,10 @@ import {
   PageHeader,
   StatusDot,
 } from "@/components/app/bits";
+import {
+  GettingStarted,
+  useSetupShown,
+} from "@/components/app/getting-started";
 import { LocalTime } from "@/components/app/local-time";
 import { PrefetchLink } from "@/components/app/prefetch-link";
 import { NewProjectDialog } from "@/components/app/project-panels";
@@ -137,8 +141,11 @@ function ProjectList({ orgId }: { orgId: string }) {
   const projects = useProjects(orgId);
   const { sessions } = useApi(Q.sessions(orgId));
   const canCreate = atLeast(org.role, "admin");
+  const setup = useSetupShown(orgId);
 
   if (projects.length === 0) {
+    // The checklist above already starts with creating one.
+    if (setup) return null;
     return (
       <EmptyState
         icon={<FolderKanban />}
@@ -166,7 +173,14 @@ function ProjectList({ orgId }: { orgId: string }) {
 }
 
 /** The title shows at once; the projects fill in below it. */
-export function ProjectsView({ orgId }: { orgId: string }) {
+export function ProjectsView({
+  orgId,
+  urls,
+}: {
+  orgId: string;
+  /** Where the SDK is served from and the API it talks to, for the snippet in the checklist. */
+  urls: { origin: string; apiUrl: string };
+}) {
   return (
     <>
       <PageHeader
@@ -177,6 +191,9 @@ export function ProjectsView({ orgId }: { orgId: string }) {
           <NewProject orgId={orgId} />
         </Suspense>
       </PageHeader>
+      <Suspense fallback={null}>
+        <GettingStarted orgId={orgId} urls={urls} />
+      </Suspense>
       <Suspense fallback={<ListSkeleton rows={4} />}>
         <ProjectList orgId={orgId} />
       </Suspense>

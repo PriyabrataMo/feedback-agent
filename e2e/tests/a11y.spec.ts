@@ -125,7 +125,10 @@ test("a project card shows where the keyboard is", async ({ owner }) => {
   const { page } = owner;
   const { project } = await seed(owner);
   await page.goto(owner.dash);
-  const link = page.getByRole("main").getByRole("link", { name: project.name });
+  // The card's own link (the setup checklist also links the project by name).
+  const link = page
+    .getByRole("article")
+    .getByRole("link", { name: project.name });
   // The ring is the link's own ::after, which covers the card; it shows as soon as the link has the focus.
   const ring = () =>
     link.evaluate((el) => getComputedStyle(el, "::after").boxShadow);

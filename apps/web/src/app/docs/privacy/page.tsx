@@ -312,6 +312,18 @@ export default function PrivacyPage() {
             failed requests, the last clicks and a link to the session. The link
             needs a dashboard sign-in.
           </li>
+          <li>
+            <strong>Slack</strong>, if a project posts to a channel, receives
+            the title, severity, area, the first 400 characters of the summary,
+            what was expected and what happened, the page address, the
+            identified user, the project’s name and a link to the session.
+          </li>
+          <li>
+            <strong>Amazon SES</strong> sends the notification emails your
+            members chose (and invitations). A report email carries its title,
+            severity, project, page address and the start of the summary; a
+            mention email carries the comment.
+          </li>
         </Ul>
       </Section>
     </DocPage>

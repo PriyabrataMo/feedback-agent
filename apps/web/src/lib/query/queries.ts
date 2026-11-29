@@ -237,7 +237,12 @@ export const Q = {
 /** Everything a page reads, so the server can start all of it at once and a link can warm it before the click. */
 export const pageQueries = {
   shell: (o: string) => [Q.me(), Q.projects(o), Q.views(o), Q.triageCounts(o)],
-  projects: (o: string) => [Q.me(), Q.projects(o), Q.sessions(o)],
+  projects: (o: string) => [
+    Q.me(),
+    Q.projects(o),
+    Q.sessions(o),
+    Q.connections(o),
+  ],
   sessions: (o: string, filter: SessionFilter = {}) => [
     Q.me(),
     Q.projects(o),

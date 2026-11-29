@@ -13,6 +13,8 @@ const TOC = [
   ["payload", "Events and payload"],
   ["verify", "Verifying the signature"],
   ["retries", "Retries and limits"],
+  ["slack", "Slack"],
+  ["email", "Email notifications"],
 ] as const;
 
 const PAYLOAD = `{
@@ -108,6 +110,11 @@ export default function IntegrationsPage() {
               "Opens an issue in the repository you pick, with your labels.",
             ],
             [
+              "Slack",
+              "Paste a Slack incoming webhook URL for the channel. Slack destinations belong to one project and use no connection.",
+              "Posts each finished report to the channel, or only the high and critical ones.",
+            ],
+            [
               "Webhook",
               "Enter an https endpoint and choose the events. The signing secret is shown once. Webhooks belong to one project and use no connection.",
               "Sends each event as signed JSON to your own system.",
@@ -116,10 +123,11 @@ export default function IntegrationsPage() {
         />
         <p>
           Each connect dialog links to the page where the key or token is made.
-          Use <C>Test connection</C> (a connection or a destination) or{" "}
-          <C>Send test event</C> (webhook) to check one. The answer stays on the
-          card (<C>Last test passed</C> or why it failed), and a test also shows
-          as a row in the delivery log marked <C>Test</C>.
+          Use <C>Test connection</C> (a connection or a destination),{" "}
+          <C>Send test event</C> (webhook) or <C>Send test message</C> (Slack)
+          to check one. The answer stays on the card (<C>Last test passed</C> or
+          why it failed), and a test also shows as a row in the delivery log
+          marked <C>Test</C>.
         </p>
         <p>
           A destination can be paused and resumed while you fix something. A
@@ -162,7 +170,10 @@ export default function IntegrationsPage() {
               <C key="s">Failed</C>,
               "Out of tries, or refused for good. Admins can retry it.",
             ],
-            [<C key="s">Cancelled</C>, "The destination was removed first."],
+            [
+              <C key="s">Cancelled</C>,
+              "The destination was removed first, or the report was below a Slack channel’s minimum severity.",
+            ],
           ]}
         />
         <Ul>
@@ -293,8 +304,8 @@ export default function IntegrationsPage() {
             public addresses. Redirects are not followed.
           </li>
           <li>
-            Rate limits per destination, per minute: Linear 60, GitHub 30,
-            webhook 120.
+            Rate limits per destination, per minute: Linear 60, GitHub 30, Slack
+            60, webhook 120.
           </li>
         </Ul>
         <Callout title="Sent by hand">
@@ -307,6 +318,70 @@ export default function IntegrationsPage() {
             <A href="/docs/tickets">Tickets</A> for what a ticket contains.
           </p>
         </Callout>
+      </Section>
+
+      <Section id="slack" title="Slack">
+        <p>
+          A Slack destination posts a project’s finished reports to one channel
+          through a Slack incoming webhook. Owners and admins add it on the
+          project’s <C>Integrations</C> page.
+        </p>
+        <Ol>
+          <li>
+            In Slack, create an app for your workspace (or open one you have),
+            turn on <strong>Incoming Webhooks</strong> and choose{" "}
+            <strong>Add New Webhook to Workspace</strong> for the channel. Copy
+            the URL, which starts with <C>https://hooks.slack.com/services/</C>.
+          </li>
+          <li>
+            On the project’s <C>Integrations</C> page, choose <C>Add Slack</C>,
+            paste the URL as <C>Webhook URL</C> and pick <C>Every report</C> or{" "}
+            <C>Only high and critical reports</C>.
+          </li>
+          <li>
+            Choose <C>Send test message</C>. The channel gets “Showbug is
+            connected to this channel.”
+          </li>
+        </Ol>
+        <p>
+          Each message has a colour bar for the severity, the title linked to
+          the session, the first lines of the summary, the area, project, page
+          and reporter, what was expected and what happened, and an{" "}
+          <C>Open in Showbug</C> button (with <C>Open ticket</C> too, when the
+          Linear or GitHub issue already exists). What users said is posted as
+          plain text, so it cannot mention anyone or add a link.
+        </p>
+        <Ul>
+          <li>
+            The URL is the credential: anyone who has it can post to the
+            channel. Showbug encrypts it and never shows it again. To move to
+            another channel, or after Slack revokes the URL, paste a new one
+            under <C>Replace the webhook URL</C> on the destination’s card.
+          </li>
+          <li>
+            Only Slack’s own hosts are accepted: <C>hooks.slack.com</C> and{" "}
+            <C>hooks.slack-gov.com</C>, over https, with no query string.
+          </li>
+          <li>
+            A report below the channel’s minimum is not posted. Its row in the
+            delivery log reads <C>Cancelled</C>, with “Not posted: below this
+            channel’s minimum severity.”
+          </li>
+          <li>
+            Slack posts are retried, paused and logged like any other delivery.
+            See <A href="/docs/troubleshooting#slack">Troubleshooting</A> when
+            nothing arrives.
+          </li>
+        </Ul>
+      </Section>
+
+      <Section id="email" title="Email notifications">
+        <p>
+          Showbug can also email people about new reports, about a destination
+          that stopped delivering, and about mentions in comments. Each member
+          chooses their own under <C>Settings</C> → <C>Notifications</C>. See{" "}
+          <A href="/docs/team#notifications">Notifications</A>.
+        </p>
       </Section>
     </DocPage>
   );

@@ -8,10 +8,12 @@ const TOC = [
   ["list", "The sessions list"],
   ["detail", "A session’s page"],
   ["triage", "Triage and saved views"],
+  ["comments", "Comments and mentions"],
   ["shortcuts", "Keyboard shortcuts"],
   ["playback", "Video, replay and transcript"],
   ["timeline", "Timeline"],
   ["ticket-status", "Ticket status"],
+  ["insights", "Insights"],
 ] as const;
 
 export default function SessionsPage() {
@@ -70,6 +72,37 @@ export default function SessionsPage() {
           sidebar, for you or shared with the whole organisation. Its menu
           renames, shares or deletes it; an admin can also remove a shared view.
         </p>
+      </Section>
+
+      <Section id="comments" title="Comments and mentions">
+        <p>
+          The <strong>Comments</strong> tab beside the player holds the team’s
+          notes on a session. Everyone who can see the session reads them;
+          members, admins and owners write them.
+        </p>
+        <Ul>
+          <li>
+            Tick <strong>At 0:42</strong> (the player’s current time) to pin a
+            comment to that moment. Its time then plays the recording from
+            there, and a link to it opens the session at that moment.
+          </li>
+          <li>
+            <strong>Mention</strong> picks a member of the organisation to name.
+            Each person you mention gets an email, unless they turned{" "}
+            <strong>Mentions in comments</strong> off; editing a comment emails
+            only the people it names for the first time. See{" "}
+            <A href="/docs/team#notifications">Notifications</A>.
+          </li>
+          <li>
+            <C>Cmd</C>+<C>Enter</C> (<C>Ctrl</C>+<C>Enter</C>) posts. A comment
+            can be 4,000 characters and mention 20 people, and a session can
+            have 500 comments.
+          </li>
+          <li>
+            Only its author edits a comment. The author, an admin or an owner
+            deletes it, for everyone. Comments go when their session is deleted.
+          </li>
+        </Ul>
       </Section>
 
       <Section id="shortcuts" title="Keyboard shortcuts">
@@ -183,6 +216,41 @@ export default function SessionsPage() {
         <p>
           See <A href="/docs/tickets">Tickets</A> to connect a tracker.
         </p>
+      </Section>
+
+      <Section id="insights" title="Insights">
+        <p>
+          <strong>Insights</strong> in the sidebar shows how many reports come
+          in, how bad they are, where they come from and whether they reach your
+          tools. Everyone in the organisation can open it. Choose the last 7,
+          14, 30 or 90 days (14 at first) and, with more than one project, one
+          project or all of them.
+        </p>
+        <RefTable
+          head={["Part", "What it shows"]}
+          rows={[
+            [
+              "Reports, High or critical, People reporting, Untriaged",
+              "Totals for the range. Untriaged counts finished reports still New, of any date.",
+            ],
+            [
+              "Reports per day",
+              "Each day’s reports by the severity the summary gave them, in UTC.",
+            ],
+            [
+              "Top pages and Top failing requests",
+              "Where reports were recorded (ids in paths folded together), and the failed request each report saw first.",
+            ],
+            [
+              "Delivery health",
+              "How many deliveries were Delivered, Gave up or are On their way, and each Linear, GitHub, Slack or webhook destination that is Failing, Paused or Needs attention.",
+            ],
+            [
+              "Breakdown",
+              "The most common browsers, operating systems, devices, releases, environments, pages, users and accounts. Open one to see its sessions.",
+            ],
+          ]}
+        />
       </Section>
     </DocPage>
   );

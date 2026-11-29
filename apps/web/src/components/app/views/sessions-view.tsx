@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { PlayCircle } from "lucide-react";
 import { cn } from "cn";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/bits";
+import { LinkButton } from "@/components/app/link-button";
+import { NewProjectDialog } from "@/components/app/project-panels";
 import {
   SessionFilters,
   SessionsTable,
@@ -14,7 +16,7 @@ import { useHydrated } from "@/components/app/until-hydrated";
 import { Button } from "@/components/ui/button";
 import { atLeast, type Member, type Project } from "@/lib/platform";
 import { useApi, useApiPages, useOrg, useProjects } from "@/lib/query/hooks";
-import { Q } from "@/lib/query/queries";
+import { Q, seg } from "@/lib/query/queries";
 import {
   forProjects,
   isNarrowed,
@@ -65,6 +67,7 @@ function Results({
   members,
   meId,
   canTriage,
+  canCreate,
   nav,
 }: {
   orgId: string;
@@ -73,6 +76,7 @@ function Results({
   members: Member[];
   meId: string;
   canTriage: boolean;
+  canCreate: boolean;
   nav: ReturnType<typeof useSessionParams>;
 }) {
   const {
@@ -95,14 +99,32 @@ function Results({
           narrowed
             ? "Change or clear the filters above to see more."
             : projects.length === 0
-              ? "Create a project and add the snippet to your site. Reports show up here as soon as someone records one."
-              : "Reports show up here as soon as someone clicks “Report a problem” on a page with your snippet."
+              ? canCreate
+                ? "Create a project and add its snippet to your site. Reports show up here as soon as someone records one."
+                : "No projects yet. An admin or owner of this organisation can create one."
+              : "Reports show up here as soon as someone clicks “Report a problem” on a page with your snippet. Nothing yet? Check that the snippet is on the page and its origin is allowed."
         }
       >
-        {narrowed && (
+        {narrowed ? (
           <Button variant="outline" disabled={!ready} onClick={nav.clear}>
             Clear filters
           </Button>
+        ) : projects.length === 0 ? (
+          canCreate && <NewProjectDialog orgId={orgId} primary />
+        ) : (
+          <div className="flex flex-wrap justify-center gap-2">
+            <LinkButton
+              href={`/dashboard/${orgId}/projects/${seg(projects[0]!.id)}#install`}
+            >
+              Get the snippet
+            </LinkButton>
+            <LinkButton
+              variant="outline"
+              href="/docs/troubleshooting#no-reports"
+            >
+              Troubleshooting
+            </LinkButton>
+          </div>
         )}
       </EmptyState>
     );
@@ -146,6 +168,7 @@ function Filtered({ orgId }: { orgId: string }) {
   const projects = useProjects(orgId);
   const { members } = useApi(Q.members(orgId));
   const canTriage = atLeast(org.role, "member");
+  const canCreate = atLeast(org.role, "admin");
   const params = useSearchParams();
   const nav = useSessionParams();
   const filter = forProjects(
@@ -171,6 +194,7 @@ function Filtered({ orgId }: { orgId: string }) {
           members={members}
           meId={me.user.id}
           canTriage={canTriage}
+          canCreate={canCreate}
           nav={nav}
         />
       </Suspense>

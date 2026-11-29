@@ -105,3 +105,23 @@ test("the docs' code is in the page as served, with this environment's addresses
   await expect(main.getByText("list_integration_options")).toHaveCount(0);
   await context.close();
 });
+
+test("the changelog lists GitHub's releases, or says where to read them", async ({
+  page,
+}) => {
+  const response = await page.goto("/docs/changelog");
+  expect(response?.status()).toBe(200);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("heading", { level: 1, name: "Changelog" }),
+  ).toBeVisible();
+  // Read from GitHub on the server: either releases, each with its own link, or a link to the releases page.
+  const releases = main.getByRole("link", { name: "On GitHub" });
+  const fallback = main.getByRole("link", { name: "GitHub Releases" });
+  await expect(releases.or(fallback).first()).toBeVisible();
+  for (const link of await releases.all())
+    await expect(link).toHaveAttribute(
+      "href",
+      /^https:\/\/github\.com\/PriyabrataMo\/feedback-agent\/releases\/tag\//,
+    );
+});
