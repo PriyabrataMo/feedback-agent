@@ -7,6 +7,14 @@
       "@semantic-release/release-notes-generator",
       { "preset": "conventionalcommits" }
     ],
+    "./.github/release/notes-file.cjs",
+    [
+      "@semantic-release/git",
+      {
+        "assets": ["releases/*.md"],
+        "message": "chore(release): ${nextRelease.gitTag} [skip ci]"
+      }
+    ],
     [
       "@semantic-release/github",
       { "successCommentCondition": false, "failCommentCondition": false }

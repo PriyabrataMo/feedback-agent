@@ -179,6 +179,9 @@ jobs:
           bun run --filter @showbug/cli test
           bun run --filter @showbug/mcp test
 
+      - name: Release plugin tests
+        run: node --test .github/release/
+
       - name: Build
         run: |
           bun run --filter @showbug/react build

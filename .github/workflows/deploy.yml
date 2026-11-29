@@ -79,7 +79,10 @@ jobs:
 
   # semantic-release reads the commits since the last tag (squash merges: one per PR, worded like its title).
   # feat -> minor, fix and perf -> patch, breaking -> major: it pushes the tag vX.Y.Z and creates the GitHub Release.
-  # Anything else releases nothing and prod is skipped. It never commits to main. Config: .releaserc.json.
+  # Anything else releases nothing and prod is skipped. Config: .releaserc.json.
+  # It writes releases/<tag>.md and releases/README.md (.github/release/notes-file.cjs) and commits them to main as
+  # "chore(release): <tag> [skip ci]" (@semantic-release/git); [skip ci] keeps that commit from starting this workflow
+  # again, and the tag goes on that commit, so prod ships with its own notes. Main's PR rule lets GitHub Actions push.
   # Tags pushed with GITHUB_TOKEN do not start other workflows, so this tag cannot start the tag flow below and
   # prod is deployed by this run. (A personal or App token here would start that flow too: a second prod deploy.)
   release:
@@ -120,6 +123,7 @@ jobs:
           -p semantic-release@25.0.9
           -p @semantic-release/commit-analyzer@13.0.1
           -p @semantic-release/release-notes-generator@14.1.1
+          -p @semantic-release/git@11.0.1
           -p @semantic-release/github@12.0.11
           -p conventional-changelog-conventionalcommits@9.3.1
           semantic-release
