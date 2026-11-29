@@ -6,6 +6,7 @@ failure at either step leaves something the same request can finish. Only a sign
 never an API token, and another organisation's session is the same 404 as one that does not exist.
 """
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -309,3 +310,64 @@ async def test_when_the_database_fails_after_storage_a_retry_finds_nothing_left_
     assert await world.raw["sessions"].count_documents({"_id": seeded.target}) == 0
     [event] = await world.raw["audit_events"].find({"action": "session.deleted"}).to_list(None)
     assert event["meta"]["objects"] == 0
+
+
+# --- a session still recording ---------------------------------------------------------------------
+
+
+async def test_a_live_session_stops_recording_first_and_its_late_chunks_are_purged_after_the_url_lifetime(
+    client: httpx.AsyncClient, seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.tenancy import deletion
+
+    world, storage = seeded.world, seeded.storage
+    active = world.a.session_ids[0]
+    prefix = f"{world.a.org_id}/{world.a.project_id}/{active}"
+    storage.objects[f"{prefix}/media/000000.webm"] = (b"bytes", "video/webm")
+    seen_status: list[str] = []
+    real_delete_many = storage.delete_many
+
+    async def delete_many(keys: list[str]) -> None:
+        row = await world.raw["sessions"].find_one({"_id": active})
+        seen_status.append(row["status"] if row else "gone")
+        await real_delete_many(keys)
+
+    monkeypatch.setattr(storage, "delete_many", delete_many)
+    waits: list[float] = []
+    the_window_passes = asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        await the_window_passes.wait()
+
+    monkeypatch.setattr(deletion, "_sleep", sleep)
+
+    answer = await client.delete(url(world.a.org_id, active), headers=bearer(world.a.token))
+    assert answer.status_code == 204
+    # It no longer took uploads or events while its objects were removed.
+    assert seen_status[0] == "cancelled"
+    assert not [k for k in storage.objects if k.startswith(f"{prefix}/")]
+
+    # A chunk PUT through a URL signed before the delete lands now: the late purge finds it.
+    storage.objects[f"{prefix}/media/000001.webm"] = (b"late", "video/webm")
+    await asyncio.sleep(0)
+    assert waits == [deletion.LATE_PURGE_SECONDS] and deletion.LATE_PURGE_SECONDS >= 300
+    the_window_passes.set()
+    await asyncio.gather(*list(deletion._late))
+    assert not [k for k in storage.objects if k.startswith(f"{prefix}/")]
+    assert {k for k in seeded.kept if not k.startswith(f"{prefix}/")} <= set(storage.objects)
+
+
+async def test_an_ended_session_is_purged_once(
+    client: httpx.AsyncClient, seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.tenancy import deletion
+
+    async def sleep(_seconds: float) -> None:
+        pytest.fail("nothing can upload to an ended session")
+
+    monkeypatch.setattr(deletion, "_sleep", sleep)
+    world = seeded.world
+    before = set(deletion._late)
+    answer = await client.delete(url(world.a.org_id, seeded.target), headers=bearer(world.a.token))
+    assert answer.status_code == 204 and deletion._late <= before

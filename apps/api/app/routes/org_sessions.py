@@ -20,7 +20,7 @@ from ..db import Contains, Unavailable
 from ..http import parse_json
 from ..integrations import summary
 from ..integrations.manage import retry_session, tickets_of, tickets_on_the_way
-from ..sessions import Session
+from ..sessions import DRAFT_FIELDS, Session
 from ..state import ServicesDep
 from ..storage import StorageProvider, storage_for
 from ..tenancy import deletion
@@ -162,8 +162,37 @@ def _parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["in
 COUNT_CAP = 1000
 # A count that takes longer (a rare search over a huge range scans all of it) is left out: the rows matter more.
 COUNT_SECONDS = 3
-# What a search looks at in each session: its page, its summary, who reported it and its own id.
+# What a search looks at in each session: its page, its summary, who reported it and its own id. It is a
+# case-insensitive "contains", which no index can answer: MongoDB walks the org's sessions in started_at order
+# (the 0006 indexes, narrowed by project, status and dates) and tests each until it has a page. A rare term over
+# a long history can take the whole 5 s query limit and answer an error; narrowing the dates keeps it short.
 SEARCH_FIELDS = ("url", "summary", "end_user.userId", "_id")
+# What a row of the list reads (session_of): everything it emits, and of the stored draft only the report
+# fields. The rest of the draft (the rendered ticket body), the upload counters and the deadline stay behind.
+LIST_FIELDS = {
+    name: 1
+    for name in (
+        "project_id",
+        "status",
+        "url",
+        "user_agent",
+        "end_user",
+        "realtime_provider",
+        "started_at",
+        "ended_at",
+        "prefix",
+        "transcript",
+        "context",
+        "usage",
+        "ticket_status",
+        "ticket_url",
+        "ticket_external_id",
+        "ticket_error",
+        "summary",
+        "repro_steps",
+        *(f"ticket_draft.{field}" for field in DRAFT_FIELDS),
+    )
+}
 
 
 def _utc(value: datetime) -> datetime:
@@ -256,6 +285,7 @@ async def list_sessions(
         limit=page.limit + 1,
         sort=[("started_at", way), ("_id", way)],
         contains=contains,
+        projection=LIST_FIELDS,
     )
     total = await counting if counting is not None else None
     rows, cursor = pagination.window(rows, page, "started_at")
@@ -360,7 +390,11 @@ async def retry_ticket(
         "delivery log. Tickets already created in Linear or GitHub, and webhooks already sent, are not "
         "touched. For signed-in admins and owners; an API token cannot do this. If the recordings cannot "
         "be reached the answer is 502 `storage_unavailable`, nothing is deleted, and the same request "
-        "can be sent again.",
+        "can be sent again. A session still recording is stopped first (it reads as `abandoned` if the "
+        "delete then fails), and its storage is swept once more about six minutes later for a chunk that "
+        "was already uploading; if the API restarts inside those minutes such a chunk can stay in storage, "
+        "with nothing pointing to it, until its project or organisation is deleted or storage retention "
+        "expires it.",
     ),
 )
 async def delete_session(

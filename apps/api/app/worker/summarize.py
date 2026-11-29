@@ -3,7 +3,9 @@ Turns an ended session into a Summary (title, summary, expected vs actual, repro
 severity, area, confidence, missing info).
 
 Two paths: an OpenAI chat-completions call with strict JSON output, and a deterministic fallback used
-when there is no key or the call/validation fails. Session text is untrusted: facts are sanitised
+when there is no key or the call can never work (a 4xx, output that does not validate). A failure that may
+pass (timeout, network, 429, 5xx) raises SummaryUnavailable instead, so the caller tries again later rather
+than keep the fallback for good. Session text is untrusted: facts are sanitised
 first, handed to the model as a JSON data blob (never spliced into instructions), and the model's
 output is validated and sanitised again before it reaches a tracker.
 """
@@ -17,7 +19,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..sessions import Session
-from ..tickets.base import CONFIDENCES, FREQUENCIES, SEVERITIES
+from ..tickets.base import CONFIDENCES, FREQUENCIES, SEVERITIES, TicketError
 from ..tickets.sanitize import clean_block, clean_line, clean_url
 from .settings import TicketSettings
 
@@ -30,6 +32,14 @@ MAX_STEPS = 12
 MAX_BEHAVIOUR = 500
 MAX_MISSING = 4
 MAX_MISSING_ITEM = 200
+
+
+class SummaryUnavailable(TicketError):
+    """The model failed in a way that may pass (timeout, network, 429, 5xx): summarise again later."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message, retryable=True, retry_after=retry_after)
+
 
 _NUMBERING = re.compile(r"^\s*\d{1,3}[.)]\s+")
 
@@ -344,9 +354,19 @@ async def llm_summary(facts: Facts, settings: TicketSettings, client: httpx.Asyn
 
 
 async def summarize(facts: Facts, settings: TicketSettings, client: httpx.AsyncClient) -> Summary:
+    """The model's summary; the fallback with no key or a permanent failure; SummaryUnavailable otherwise."""
     if settings.openai_api_key:
         try:
             return await llm_summary(facts, settings, client)
-        except Exception as exc:  # noqa: BLE001 - any LLM/parse failure degrades to the deterministic summary
+        except httpx.TransportError as exc:  # timeouts included
+            raise SummaryUnavailable(
+                f"the summary model did not answer ({type(exc).__name__})"
+            ) from None
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (408, 429) or code >= 500:
+                raise SummaryUnavailable(f"the summary model answered HTTP {code}") from None
+            log.warning("LLM summary refused (HTTP %s); using fallback", code)
+        except Exception as exc:  # noqa: BLE001 - output that does not validate degrades to the deterministic summary
             log.warning("LLM summary failed (%s); using fallback", type(exc).__name__)
     return fallback_summary(facts)

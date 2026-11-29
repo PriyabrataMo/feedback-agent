@@ -22,6 +22,7 @@ from ..ratelimit import address_key, hash_ip
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
+from ..tenancy.deletion import UPLOAD_URL_SECONDS
 from ..tenancy.limits import (
     MEDIA_CHUNK_MAX_BYTES,
     SESSION_MAX_EVENT_BYTES,
@@ -258,7 +259,7 @@ async def upload_url(session_id: str, request: Request):
     state = request.app.state
     storage = storage_for(state.local_storage, project.id, settings=state.settings)
     url = await storage.presign_put(
-        key, content_type=content_type, content_length=size, expires_in_sec=300
+        key, content_type=content_type, content_length=size, expires_in_sec=UPLOAD_URL_SECONDS
     )
     return jsend({"url": url, "key": key}, 200, origin)
 

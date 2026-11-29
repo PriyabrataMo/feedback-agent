@@ -81,16 +81,30 @@ class Queue:
     """The claim, lease and release logic for deliveries; the mail worker reuses it for `email_jobs`."""
 
     def __init__(
-        self, mongo: Mongo, purpose: str = "delivery_queue", collection: str = "deliveries"
+        self,
+        mongo: Mongo,
+        purpose: str = "delivery_queue",
+        collection: str = "deliveries",
+        *,
+        max_attempts: int | None = MAX_ATTEMPTS,
     ):
+        """`max_attempts`: a lease that ran out on the last attempt is not taken again (None: no limit)."""
         self._rows = mongo.system(purpose).coll(collection)
+        self._max = max_attempts
+
+    def _expired(self, now: datetime, *, exhausted: bool) -> dict[str, Any]:
+        """Running rows whose lease ran out: the job timed out or its worker died before it settled the row."""
+        rows: dict[str, Any] = {"status": "running", "lease_until": {"$lt": now}}
+        if self._max is not None:
+            rows["attempts"] = {"$gte": self._max} if exhausted else {"$lt": self._max}
+        return rows
 
     async def claim(self, owner: str, now: datetime) -> dict[str, Any] | None:
         return await self._rows.find_one_and_update(
             {
                 "$or": [
                     {"status": "pending", "next_attempt_at": {"$lte": now}},
-                    {"status": "running", "lease_until": {"$lt": now}},
+                    self._expired(now, exhausted=False),
                 ]
             },
             {
@@ -104,6 +118,32 @@ class Queue:
             },
             sort=[("next_attempt_at", 1)],
         )
+
+    async def sweep_exhausted(
+        self, now: datetime, message: str, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """Rows whose last attempt never settled become `dead`, as a failed last attempt would. Returns them."""
+        if self._max is None:
+            return []
+        swept: list[dict[str, Any]] = []
+        for _ in range(limit):
+            row = await self._rows.find_one_and_update(
+                self._expired(now, exhausted=True),
+                {
+                    "$set": {
+                        "status": "dead",
+                        "done_at": now,
+                        "last_error": message,
+                        "lease_until": None,
+                        "lease_owner": None,
+                        "updated_at": now,
+                    }
+                },
+            )
+            if row is None:
+                break
+            swept.append(row)
+        return swept
 
     async def release(self, owner: str, ids: list[str], now: datetime) -> int:
         """Shutdown: hand unfinished jobs back at once instead of waiting for their leases."""
@@ -131,5 +171,6 @@ class Queue:
             sort=[("next_attempt_at", 1)],
         )
         lag = (now - oldest["next_attempt_at"]).total_seconds() if oldest else 0.0
-        dead = await self._rows.count({"status": "dead"})
+        # A failed "Test connection" is logged as a dead row too; it is not a delivery anyone is missing.
+        dead = await self._rows.count({"status": "dead", "test": {"$ne": True}})
         return {"due": due, "oldestDueSeconds": round(lag, 1), "dead": dead}

@@ -2,6 +2,7 @@
 Operator commands:
   python -m app.cli migrate                                    bring the database schema up to date
   python -m app.cli import-env-destination <org_id> <project>  turn LINEAR_*/TICKET_WEBHOOK_* into a destination
+  python -m app.cli adopt-connections                          run migration 0007's backfill again (idempotent)
 """
 
 import asyncio
@@ -21,6 +22,21 @@ async def migrate() -> None:
         print(f"{settings.mongodb_db}: migrations applied: {await mongo.migrate()}")
 
 
+async def adopt_connections(settings: Settings) -> None:
+    """
+    Gives a connection to each Linear and GitHub destination that has none: one the previous build made after
+    0007 ran, or one whose secret did not open then. Run it with the API's env file (its SECRETS_KEY).
+    """
+    from .db.migrations.m0007_connections import adopt
+
+    if not settings.mongodb_uri:
+        sys.exit("MONGODB_URI is not set")
+    async with await Mongo.connect(settings.mongodb_uri, settings.mongodb_db) as mongo:
+        if dict(await mongo.migration_status()).get("0007") != "applied":
+            sys.exit("migration 0007 is not applied: run `python -m app.cli migrate`")
+        print(f"{settings.mongodb_db}: {await mongo.rerun_backfill(adopt)}")
+
+
 async def import_env_destination(org_id: str, project_id: str) -> None:
     from .integrations.manage import import_env
 
@@ -32,6 +48,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["migrate"]:
         asyncio.run(migrate())
+    elif args == ["adopt-connections"]:
+        asyncio.run(adopt_connections(Settings.from_env()))
     elif len(args) == 3 and args[0] == "import-env-destination":
         asyncio.run(import_env_destination(args[1], args[2]))
     else:

@@ -19,7 +19,7 @@ from ..tickets import SinkRuntime, TicketDraft, TicketError, build_sink
 from ..tickets.sanitize import clean_line
 from .render import build_draft
 from .settings import TicketSettings
-from .summarize import build_facts, summarize
+from .summarize import SummaryUnavailable, build_facts, fallback_summary, summarize
 
 log = logging.getLogger("showbug_api.worker")
 
@@ -122,7 +122,10 @@ class TicketWorker:
                 # An organisation's prefix is org/project/session; the dev project's has no org.
                 parts = session.prefix.split("/")
                 org_id = parts[0] if len(parts) == 3 else None
-                summary = await summarize(facts, self._settings, self._client)
+                try:
+                    summary = await summarize(facts, self._settings, self._client)
+                except SummaryUnavailable:  # the dev project is retried by hand: send what there is
+                    summary = fallback_summary(facts)
                 draft = build_draft(
                     project_id=session.project_id,
                     org_id=org_id,

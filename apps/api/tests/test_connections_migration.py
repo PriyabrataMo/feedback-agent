@@ -283,3 +283,123 @@ async def test_the_new_collection_judges_its_rows_like_every_other(
         await destinations.insert_one(
             legacy("prj_1", "dst_bad", "linear", "api_key", connection_id="a b")
         )
+
+
+# --- a key that opens nothing stops the migration; one credential is one connection ------------------
+
+
+async def _two_keys(database: Any, box: SecretBox) -> None:
+    for i in range(2):
+        row = legacy(f"prj_{i}", f"dst_{i}", "linear", "api_key", config={"team_id": "t"})
+        row["secret_enc"] = sealed(box, row, "token", f"lin_api_{i}")
+        await database["destinations"].insert_one(row)
+
+
+async def test_a_wrong_key_stops_the_migration_and_it_runs_once_the_key_is_right(
+    fresh_mongo: Callable[[], Awaitable[Mongo]],
+    raw_client: AsyncMongoClient[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.db import MigrationError
+
+    mongo = await fresh_mongo()
+    database = raw_client[mongo.db_name]
+    await apply_pending(database, BEFORE)
+    right = SecretBox.generate_key()
+    await _two_keys(database, SecretBox([right]))
+    monkeypatch.setenv(
+        "SECRETS_KEY", SecretBox.generate_key()
+    )  # not the key the rows were sealed with
+
+    with pytest.raises(MigrationError, match="none of the 2"):
+        await apply_pending(database, MIGRATIONS, lease_seconds=0)
+    record = await database["schema_migrations"].find_one({"_id": "0007"})
+    assert record["status"] != "applied"
+    assert await database["connections"].count_documents({}) == 0
+
+    monkeypatch.setenv("SECRETS_KEY", right)
+    assert await apply_pending(database, MIGRATIONS) == ["0007"]
+    assert await database["destinations"].count_documents({"connection_id": {"$exists": True}}) == 2
+
+
+async def test_no_key_in_production_stops_the_migration(
+    fresh_mongo: Callable[[], Awaitable[Mongo]],
+    raw_client: AsyncMongoClient[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.tenancy.secretbox import SecretError
+
+    mongo = await fresh_mongo()
+    database = raw_client[mongo.db_name]
+    await apply_pending(database, BEFORE)
+    await _two_keys(database, SecretBox([SecretBox.generate_key()]))
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("SECRETS_KEY", raising=False)
+    with pytest.raises(SecretError) as caught:
+        await apply_pending(database, MIGRATIONS)
+    assert caught.value.reason == "secrets_key_required"
+    record = await database["schema_migrations"].find_one({"_id": "0007"})
+    assert record["status"] != "applied"
+
+
+async def test_the_backfill_says_what_it_did_and_the_cli_runs_it_again(
+    fresh_mongo: Callable[[], Awaitable[Mongo]],
+    raw_client: AsyncMongoClient[Any],
+    box: SecretBox,
+    mongo_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import asyncio
+
+    from app import cli
+    from app.config import Settings
+
+    database, _ = await seeded(fresh_mongo, raw_client, box)
+    with caplog.at_level("WARNING", logger="app.db.migrations"):
+        await apply_pending(database, MIGRATIONS)
+    assert "adopted 4 destinations into 4 connections; skipped 1" in caplog.text
+
+    later = legacy("prj_3", "dst_later", "linear", "api_key", config={"team_id": "t3"})
+    later["secret_enc"] = sealed(box, later, "token", "lin_api_later")
+    await database["destinations"].insert_one(later)
+    monkeypatch.setenv("MONGODB_URI", mongo_server.uri)
+    monkeypatch.setenv("MONGODB_DB", database.name)
+    await cli.adopt_connections(await asyncio.to_thread(Settings.from_env))
+    assert "'adopted': 1, 'connections': 1, 'skipped': 1" in capsys.readouterr().out
+    assert (await database["destinations"].find_one({"_id": "dst_later"}))["connection_id"]
+
+
+async def test_one_organisations_destinations_with_the_same_credential_share_a_connection(
+    fresh_mongo: Callable[[], Awaitable[Mongo]], raw_client: AsyncMongoClient[Any], box: SecretBox
+) -> None:
+    mongo = await fresh_mongo()
+    database = raw_client[mongo.db_name]
+    await apply_pending(database, BEFORE)
+    rows = [
+        legacy(f"prj_{i}", f"dst_key_{i}", "linear", "api_key", config={"team_id": "t"})
+        for i in range(25)
+    ]
+    other_org = {**legacy("prj_x", "dst_key_x", "linear", "api_key"), "org_id": "org_other"}
+    other_key = legacy("prj_y", "dst_key_y", "linear", "api_key")
+    apps = [
+        legacy(f"prj_{i}", f"dst_app_{i}", "github", "app", config={"installation_id": "42"})
+        for i in range(3)
+    ]
+    for row in [*rows, other_org]:
+        row["secret_enc"] = sealed(box, row, "token", "lin_api_same")
+    other_key["secret_enc"] = sealed(box, other_key, "token", "lin_api_other")
+    await database["destinations"].insert_many([*rows, other_org, other_key, *apps])
+
+    await apply_pending(database, MIGRATIONS)
+    conns = {c["_id"]: c async for c in database["connections"].find({})}
+    dests = {d["_id"]: d async for d in database["destinations"].find({})}
+    shared = {dests[r["_id"]]["connection_id"] for r in rows}
+    assert len(shared) == 1 and len({dests[r["_id"]]["connection_id"] for r in apps}) == 1
+    [key] = shared
+    assert open_(box, conns[key], "secret_enc", "token") == "lin_api_same"
+    # Another organisation's copy of the key, and another key, are connections of their own.
+    assert dests["dst_key_x"]["connection_id"] not in shared
+    assert dests["dst_key_y"]["connection_id"] not in shared
+    assert len(conns) == 4

@@ -5,6 +5,7 @@ text and never a pattern, and every way of narrowing reads its rows in index ord
 """
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -462,6 +463,96 @@ async def test_every_way_of_narrowing_the_list_reads_rows_in_index_order(
         assert "COLLSCAN" not in stages, (label, stages)
         examined = plan["executionStats"]["totalDocsExamined"]
         assert examined <= 3 * (page + 1), (label, examined)  # not the whole range up to the page
+
+
+async def _seed_full_rows(world: World) -> None:
+    """Sessions with everything a row can hold: a whole draft, counters, a reporter, a ticket, a cancellation."""
+    a = world.a
+    draft = {
+        "project_id": a.project_id,
+        "session_id": "ses_full_1",
+        "idempotency_key": "k",
+        "title": "Pay does nothing",
+        "summary": "S",
+        "repro_steps": ["Open the cart"],
+        "severity": "high",
+        "area": "checkout",
+        "frequency": "always",
+        "confidence": "medium",
+        "expected": "A receipt",
+        "actual": "Nothing",
+        "missing_info": ["Which card?"],
+        "body_markdown": "the whole rendered ticket " * 400,
+        "labels": ["bug"],
+    }
+    await world.raw["sessions"].insert_many(
+        [
+            session_doc(
+                a.org_id,
+                a.project_id,
+                "ses_full_1",
+                status="ended",
+                started_at=at(1),
+                ended_at=at(0),
+                url="https://shop.test/cart",
+                user_agent="UA",
+                end_user={"userId": "ann", "email": "ann@example.com"},
+                realtime_provider="openai",
+                transcript=[{"role": "user", "text": "Pay does nothing", "at": 1}],
+                context={"console": [{"level": "error", "message": "boom"}]},
+                usage={"audio": 10},
+                ticket_status="created",
+                ticket_url="https://linear.app/acme/issue/ENG-1",
+                ticket_external_id="ENG-1",
+                ticket_error=None,
+                summary="S",
+                repro_steps=["Open the cart"],
+                ticket_draft=draft,
+                event_segments=3,
+                media_urls=4,
+                realtime_calls=1,
+                media_bytes=1000,
+                event_bytes=200,
+            ),
+            session_doc(a.org_id, a.project_id, "ses_full_2", status="ended", started_at=at(2)),
+            session_doc(
+                a.org_id,
+                a.project_id,
+                "ses_full_3",
+                status="cancelled",
+                started_at=at(3),
+                cancelled_at=at(2),
+            ),  # fmt: skip
+            session_doc(a.org_id, a.project_id, "ses_full_4", started_at=at(4)),
+        ]
+    )
+
+
+async def test_a_list_row_is_exactly_what_the_whole_session_would_give(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    from app.tenancy.recordings import session_of
+
+    await _seed_full_rows(world)
+    body = await listing(client, world)
+    rows = await world.raw["sessions"].find({"org_id": world.a.org_id}).to_list(None)
+    whole = {r["_id"]: session_of(r).to_api() for r in rows}
+    expected = [whole[s["id"]] for s in body["sessions"]]
+    assert {f"ses_full_{i}" for i in range(1, 5)} <= {s["id"] for s in body["sessions"]}
+    assert json.dumps(body["sessions"]) == json.dumps(json.loads(json.dumps(expected)))
+
+
+async def test_the_list_reads_only_what_it_shows(
+    client: httpx.AsyncClient, world: World, spy: CommandSpy
+) -> None:
+    await _seed_full_rows(world)
+    spy.reset()
+    await listing(client, world)
+    [sent] = [e for e in spy.events if e.command == "find" and e.collection == "sessions"]
+    projection = sent.projection or {}
+    assert projection.get("ticket_draft.title") == 1 and "ticket_draft" not in projection
+    assert "event_segments" not in projection and "deadline_at" not in projection
+    assert all(value == 1 for value in projection.values())  # an inclusion: nothing else comes back
 
 
 async def test_the_migration_adds_the_list_indexes_and_keeps_the_one_the_old_build_uses(

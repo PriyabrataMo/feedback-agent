@@ -65,21 +65,89 @@ async def test_asking_twice_drafts_once(services: Services, world: World, state:
     assert (await _row(services, world, session_id))["ticket_draft"] == first
 
 
-async def test_a_session_the_worker_will_draft_is_left_to_it_until_it_is_overdue(
-    services: Services, world: World, state: Any, clock: ManualClock
+def _grace_passes(clock: ManualClock, waits: list[float], meanwhile: Any = None) -> Any:
+    """Stands in for the wait: the clock moves on by what was asked, and `meanwhile` runs in that time."""
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        clock.advance(seconds=seconds)
+        if meanwhile is not None:
+            await meanwhile()
+
+    return sleep
+
+
+async def test_a_session_the_worker_will_draft_is_left_to_it_for_the_grace_and_then_drafted_here(
+    services: Services,
+    world: World,
+    state: Any,
+    clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delivery that is paused, deferred or failing never drafts it: the grace is waited once, not forever."""
+    await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    session_id = await _ended_session(services, world)  # queues a delivery, which would draft it
+    waits: list[float] = []
+    monkeypatch.setattr(summary, "_sleep", _grace_passes(clock, waits))
+    summary.start(state, _scope(world), session_id)
+    await _settled()
+    assert waits == [summary.WORKER_GRACE.total_seconds()]
+    assert (await _row(services, world, session_id)).get("ticket_draft") is not None
+
+    # Overdue already: drafted at once.
+    late = await _ended_session(services, world)
+    clock.advance(seconds=summary.WORKER_GRACE.total_seconds() + 1)
+    summary.start(state, _scope(world), late)
+    await _settled()
+    assert len(waits) == 1 and (await _row(services, world, late)).get("ticket_draft")
+
+
+async def test_what_the_worker_drafted_during_the_grace_is_kept(
+    services: Services,
+    world: World,
+    state: Any,
+    clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _destination(
         services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
     )
-    session_id = await _ended_session(services, world)  # queues a delivery, which drafts it
-    summary.start(state, _scope(world), session_id)
-    await _settled()
-    assert (await _row(services, world, session_id)).get("ticket_draft") is None
+    session_id = await _ended_session(services, world)
+    theirs = {"title": "The worker's", "summary": "S", "repro_steps": []}
 
-    clock.advance(seconds=summary.WORKER_GRACE.total_seconds() + 1)  # the worker is not coming
+    async def the_worker_drafts() -> None:
+        await world.raw["sessions"].update_one(
+            {"_id": session_id}, {"$set": {"ticket_draft": theirs}}
+        )
+
+    monkeypatch.setattr(summary, "_sleep", _grace_passes(clock, [], the_worker_drafts))
     summary.start(state, _scope(world), session_id)
     await _settled()
-    assert (await _row(services, world, session_id)).get("ticket_draft") is not None
+    assert (await _row(services, world, session_id))["ticket_draft"] == theirs
+
+
+async def test_a_model_outage_leaves_the_session_pending_for_the_next_read(
+    services: Services, world: World
+) -> None:
+    from dataclasses import replace
+
+    services = replace(services, settings=replace(services.settings, openai_api_key="sk-x"))
+    calls: list[int] = []
+
+    def busy(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(busy)) as client:
+        state = SimpleNamespace(services=services, ticket_http=client)
+        session_id = await _ended_session(services, world)
+        summary.start(state, _scope(world), session_id)
+        await _settled()
+    row = await _row(services, world, session_id)
+    assert calls and row.get("ticket_draft") is None
+    assert session_of(row).summary_status == "pending"
 
 
 async def test_a_session_still_recording_is_not_drafted(

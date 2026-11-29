@@ -13,7 +13,7 @@ import hmac
 import json
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Final
 
@@ -32,7 +32,11 @@ from . import github, linear, webhook
 from .destinations import open_, seal
 
 STATE_TTL: Final = timedelta(minutes=10)
-MAX_PER_ORG: Final = 20
+# A Linear OAuth access token this close to its expiry is refreshed before it is used.
+REFRESH_EARLY: Final = timedelta(minutes=2)
+MAX_PER_ORG: Final = 20  # what an org may connect
+# What a list reads: migration 0007 can leave an org with more than the cap, and every one must show.
+MAX_LISTED: Final = 200
 KINDS: Final = ("linear", "github")
 # A connection's secrets (not a destination's webhook secret).
 CONNECTION_SECRETS: Final = ("secret_enc", "refresh_enc")
@@ -110,7 +114,7 @@ async def _row(
 async def overview(services: Services, access: OrgAccess) -> dict[str, Any]:
     """The org's connections, each with the projects whose destinations send through it."""
     org = services.mongo.org(access.scope)
-    rows = await org.coll("connections").find({}, limit=MAX_PER_ORG, sort=[("created_at", 1)])
+    rows = await org.coll("connections").find({}, limit=MAX_LISTED, sort=[("created_at", 1)])
     used: dict[str, list[dict[str, str]]] = {r["_id"]: [] for r in rows}
     if rows:
         dests = await org.coll("destinations").find(
@@ -149,7 +153,7 @@ async def summaries(
     rows = (
         await services.mongo.org(scope)
         .coll("connections")
-        .find({"_id": {"$in": sorted(set(ids))}}, limit=MAX_PER_ORG)
+        .find({"_id": {"$in": sorted(set(ids))}}, limit=MAX_LISTED)
     )
     return {r["_id"]: view(r) for r in rows}
 
@@ -418,6 +422,72 @@ async def complete_oauth(
 # --- using a connection ----------------------------------------------------------------------------
 
 
+async def linear_token(
+    services: Services, conn: dict[str, Any], http: httpx.AsyncClient, *, refresh: bool = False
+) -> str:
+    """
+    The connection's Linear access token. An OAuth token within REFRESH_EARLY of its expiry (or any OAuth
+    token, with `refresh`) is refreshed first and the new pair stored on the connection and in `conn`.
+    A refresh Linear refuses raises TicketError(auth=True); an outage raises a retryable one.
+    """
+    expires: datetime | None = conn.get("token_expires_at")
+    soon = expires is not None and expires - REFRESH_EARLY < services.clock.now()
+    if conn["auth"] == "oauth" and (refresh or soon):
+        return await _refresh_linear(services, conn, http)
+    return open_(services.secrets, conn, "secret_enc", "token") or ""
+
+
+async def with_linear_token[T](
+    services: Services,
+    conn: dict[str, Any],
+    http: httpx.AsyncClient,
+    call: Callable[[str], Awaitable[T]],
+) -> T:
+    """`call(token)`; when Linear refuses an OAuth token, it is refreshed once and `call` runs again."""
+    token = await linear_token(services, conn, http)
+    try:
+        return await call(token)
+    except TicketError as exc:
+        if not (exc.auth and conn["auth"] == "oauth" and conn.get("refresh_enc")):
+            raise
+    return await call(await linear_token(services, conn, http, refresh=True))
+
+
+async def _refresh_linear(services: Services, conn: dict[str, Any], http: httpx.AsyncClient) -> str:
+    settings = services.settings
+    refresh_token = open_(services.secrets, conn, "refresh_enc", "refresh")
+    if not refresh_token or not settings.linear_client_id or not settings.linear_client_secret:
+        raise TicketError("Linear access expired; reconnect Linear", auth=True)
+    now = services.clock.now()
+    rows = services.mongo.org(OrgScope(conn["org_id"])).coll("connections")
+    try:
+        tokens = await linear.refresh(
+            http,
+            refresh_token=refresh_token,
+            client_id=settings.linear_client_id,
+            client_secret=settings.linear_client_secret,
+            now=now,
+        )
+    except TicketError:
+        # Linear rotates the refresh token: when another delivery of this connection refreshed first, use its.
+        fresh = await rows.find_one({"_id": conn["_id"]}, reveal=CONNECTION_SECRETS)
+        if fresh is not None and fresh.get("secret_enc") != conn.get("secret_enc"):
+            conn.update(fresh)
+            return open_(services.secrets, fresh, "secret_enc", "token") or ""
+        raise
+    update = {
+        "secret_enc": seal(services.secrets, conn, "token", tokens.access),
+        "refresh_enc": seal(services.secrets, conn, "refresh", tokens.refresh)
+        if tokens.refresh
+        else None,
+        "token_expires_at": tokens.expires_at,
+        "updated_at": now,
+    }
+    await rows.update_one({"_id": conn["_id"]}, {"$set": update})
+    conn.update(update)
+    return tokens.access
+
+
 async def github_token(
     services: Services, conn: Mapping[str, Any], http: httpx.AsyncClient
 ) -> tuple[str, bool]:
@@ -442,9 +512,15 @@ async def options(
     conn = await _row(services, access.scope, connection_id, reveal=True)
     try:
         if conn["kind"] == "linear":
-            token = open_(services.secrets, conn, "secret_enc", "token") or ""
-            api = linear.api(http, token, oauth=conn["auth"] == "oauth")
-            return await linear.options(api, query.get("team"))
+            oauth = conn["auth"] == "oauth"
+            return await with_linear_token(
+                services,
+                conn,
+                http,
+                lambda token: linear.options(
+                    linear.api(http, token, oauth=oauth), query.get("team")
+                ),
+            )
         token, app = await github_token(services, conn, http)
         out: dict[str, Any] = {"repos": await github.list_repos(http, token, app=app), "labels": []}
         repo = query.get("repo")
@@ -456,17 +532,25 @@ async def options(
 
 
 async def probe(
-    services: Services, conn: Mapping[str, Any], http: httpx.AsyncClient, repo: str | None = None
+    services: Services, conn: dict[str, Any], http: httpx.AsyncClient, repo: str | None = None
 ) -> dict[str, Any]:
-    """Whether the stored credentials reach the provider (and `repo`). A failure is the answer, not an error."""
+    """
+    Whether the stored credentials reach the provider (and `repo`). A failure is the answer, not an error.
+    An expired Linear OAuth token is refreshed first, so `auth` means the provider refused the refresh too.
+    """
     started = time.monotonic()
     code: int | None = None
     error: str | None = None
     auth = False
     try:
         if conn["kind"] == "linear":
-            token = open_(services.secrets, conn, "secret_enc", "token") or ""
-            await linear.whoami(linear.api(http, token, oauth=conn["auth"] == "oauth"))
+            oauth = conn["auth"] == "oauth"
+            await with_linear_token(
+                services,
+                conn,
+                http,
+                lambda token: linear.whoami(linear.api(http, token, oauth=oauth)),
+            )
         else:
             token, app = await github_token(services, conn, http)
             if repo:
@@ -503,7 +587,10 @@ async def test(
     connection_id: object,
     http: httpx.AsyncClient,
 ) -> dict[str, Any]:
-    """Checks the credentials and remembers the answer. Credentials the provider refuses make it `error`."""
+    """
+    Checks the credentials and remembers the answer. Credentials the provider refuses make it `error`; for
+    Linear OAuth that is only after a refresh was refused too, so an expired access token is not an error.
+    """
     conn = await _row(services, access.scope, connection_id, reveal=True)
     result = await probe(services, conn, http)
     now = services.clock.now()

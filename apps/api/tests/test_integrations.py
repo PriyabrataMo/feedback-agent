@@ -107,6 +107,11 @@ def _worker(services: Services, handler: Any, owner: str = "w1") -> DeliveryWork
     return DeliveryWorker(services, client=client, owner=owner, resolve=public)
 
 
+async def org_access_for(services: Services, world: World) -> tuple[Actor, Any]:
+    actor = Actor(world.a.user_id, world.a.email, None, None, "")
+    return actor, await org_access(services, actor, world.a.org_id, "admin")
+
+
 async def _deliveries(world: World, **filter_: Any) -> list[dict]:
     return await world.raw["deliveries"].find(filter_).to_list(None)
 
@@ -207,6 +212,41 @@ async def test_shutdown_hands_leases_back(
     assert await q.release("w1", [taken["_id"]], clock.now()) == 1
     [row] = await _deliveries(world, session_id=session_id)
     assert row["status"] == "pending" and row["lease_owner"] is None
+
+
+async def test_a_job_that_never_settles_is_dead_after_its_last_attempt_not_reclaimed_for_ever(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    """A job that times out (or whose worker dies) leaves its row running; the lease runs out every 5 minutes."""
+    await _destination(services, world, "linear", team_id="team-1")
+    session_id = await _ended_session(services, world)
+    q = Queue(services.mongo)
+    for attempt in range(1, queue.MAX_ATTEMPTS + 1):
+        taken = await q.claim("stuck", clock.now())
+        assert taken is not None and taken["attempts"] == attempt
+        clock.advance(minutes=6)  # it never settles
+    assert await q.claim("stuck", clock.now()) is None  # the last attempt was the last
+
+    assert not await _worker(services, lambda r: pytest.fail("not sent")).run_once()
+    [row] = await _deliveries(world, session_id=session_id)
+    assert row["status"] == "dead" and row["lease_owner"] is None and row["done_at"]
+    assert "never finished" in row["last_error"]
+    session = await world.raw["sessions"].find_one({"_id": session_id})
+    assert session["ticket_status"] == "failed"
+
+
+async def test_a_failed_connection_test_is_not_counted_as_a_dead_delivery(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    dest = await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    views = services.mongo.project(_scope(world))
+    for test in (True, False):
+        row = new_delivery(dest, new_id("ses"), "session.completed", clock.now())
+        row |= {"status": "dead", "done_at": clock.now(), **({"test": True} if test else {})}
+        await views.coll("deliveries").insert_one(row)
+    assert (await Queue(services.mongo).stats(clock.now()))["dead"] == 1
 
 
 # --- retries --------------------------------------------------------------------------------------
@@ -344,6 +384,59 @@ async def test_a_lost_github_response_is_found_by_its_marker_not_created_twice(
     # Success queued a ticket.created event for the webhook, in the same transaction.
     [event] = await _deliveries(world, session_id=session_id, destination_id=hook["_id"])
     assert event["event"] == "ticket.created" and event["data"]["external_id"] == "acme/shop#1"
+
+
+async def test_the_github_lookup_reads_past_the_first_page_and_stops_after_ten() -> None:
+    from datetime import UTC, datetime
+
+    from app.integrations import github
+
+    pages: list[int] = []
+    ours = {"number": 150, "body": f"report\n\n{github.marker('dlv_mine')}", "html_url": "u"}
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        pages.append(page)
+        others = [{"number": i, "body": "someone else's"} for i in range(100)]
+        return httpx.Response(200, json=[*others[:50], ours, *others[51:]] if page == 2 else others)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(busy)) as client:
+        sink = github.GitHubSink(client, "token", "acme/shop", [])
+        since = datetime(2040, 1, 1, tzinfo=UTC)
+        found = await sink.find("dlv_mine", since)
+        assert found is not None and found.external_id == "acme/shop#150" and pages == [1, 2]
+        pages.clear()
+        assert await sink.find("dlv_never_made", since) is None
+        assert pages == list(range(1, github.LOOKUP_PAGES + 1))
+
+
+async def test_a_github_delivery_retried_by_hand_looks_for_its_issue_before_making_another(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    from app.integrations import github
+
+    await _destination(services, world, "github", repo="acme/shop", labels=[])
+    session_id = await _ended_session(services, world)
+    [row] = await _deliveries(world, session_id=session_id)
+    # It made its issue, the answer was lost, and the row ended dead; then someone pressed retry.
+    issue = {"number": 9, "body": f"report\n\n{github.marker(row['_id'])}", "html_url": "u"}
+    await world.raw["deliveries"].update_one(
+        {"_id": row["_id"]},
+        {"$set": {"status": "dead", "last_error": "GitHub HTTP 502", "attempts": 12}},
+    )
+    actor, access = await org_access_for(services, world)
+    await manage.retry_delivery(services, actor, access, world.a.project_id, row["_id"])
+    made: list[httpx.Request] = []
+
+    def gh(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            made.append(request)
+            return httpx.Response(201, json={"number": 10, "html_url": "u2"})
+        return httpx.Response(200, json=[issue])
+
+    assert await _worker(services, gh).run_once()
+    [row] = await _deliveries(world, session_id=session_id)
+    assert row["status"] == "succeeded" and row["external_id"] == "acme/shop#9" and not made
 
 
 # --- webhooks -------------------------------------------------------------------------------------
@@ -642,3 +735,45 @@ async def test_the_github_webhook_reads_a_capped_body_before_it_checks_the_signa
         assert_error(await client.post(hook, content=chunked()), 413, "too_large")
         # At the cap the body is read and judged by its signature, as before.
         assert_error(await client.post(hook, content=b"x" * cap), 401, "unauthenticated")
+
+
+# --- the summary model is down ---------------------------------------------------------------------
+
+
+async def test_a_model_outage_is_retried_with_the_delivery_and_the_last_try_sends_the_fallback(
+    services: Services, world: World
+) -> None:
+    from dataclasses import replace
+
+    services = replace(services, settings=replace(services.settings, openai_api_key="sk-x"))
+    hook = await _destination(
+        services, world, "webhook", url="https://hooks.example/in", events=["session.completed"]
+    )
+    session_id = await _ended_session(services, world)
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(503)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    worker = _worker(services, handler)
+    assert await worker.run_once()
+    [row] = await _deliveries(world)
+    session = await world.raw["sessions"].find_one({"_id": session_id})
+    assert row["status"] == "pending" and "HTTP 503" in row["last_error"] and not sent
+    assert session.get("ticket_draft") is None  # nothing stored for good
+    dest = await world.raw["destinations"].find_one({"_id": hook["_id"]})
+    assert dest["health"]["failures"] == 0 and not dest["health"].get("last_error")
+
+    # The last try sends the deterministic report rather than nothing.
+    await world.raw["deliveries"].update_one(
+        {"_id": row["_id"]},
+        {"$set": {"attempts": row["max_attempts"] - 1, "next_attempt_at": services.clock.now()}},
+    )
+    assert await worker.run_once()
+    [row] = await _deliveries(world)
+    session = await world.raw["sessions"].find_one({"_id": session_id})
+    assert row["status"] == "succeeded" and len(sent) == 1
+    assert session["ticket_draft"]["title"]
