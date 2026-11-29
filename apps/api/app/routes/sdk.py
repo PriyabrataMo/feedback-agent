@@ -427,7 +427,10 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
 
 
 def _clean_navigations(value: object) -> list[dict]:
-    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape, mask and clip."""
+    """
+    SPA route changes from the SDK (already URL-masked and card-redacted client-side); the client is untrusted,
+    so re-shape, mask, redact and clip.
+    """
     out = []
     for n in _clip(value, 30):
         if isinstance(n, dict):
@@ -435,7 +438,7 @@ def _clean_navigations(value: object) -> list[dict]:
                 {
                     "url": mask_url(n.get("url")),
                     "from": mask_url(n.get("from")),
-                    "title": str(n.get("title") or "")[:300],
+                    "title": redact_then_cut(str(n.get("title") or ""), 300),
                     "at": _number(n.get("at")),
                 }
             )
