@@ -108,7 +108,7 @@ export function MembersTable({
           <TableRow>
             {head("person", "Person", "pl-5")}
             {head("role", "Role")}
-            {head("joined", "Joined")}
+            {head("joined", "Joined", "max-xl:hidden")}
             <TableHead className="pr-5">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -184,7 +184,7 @@ export function MembersTable({
                     <Badge variant="secondary">{ROLE_LABEL[member.role]}</Badge>
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-xl:hidden">
                   <LocalTime iso={member.joinedAt} dateOnly />
                 </TableCell>
                 <TableCell className="pr-5 text-right">

@@ -223,7 +223,7 @@ test.describe("triage in the list", () => {
     await page.keyboard.press("x");
     await expect(bar).toContainText("1 selected");
     await page.keyboard.press("i");
-    await expect(page.getByText(/^Assigned to /)).toBeVisible();
+    await expect(page.getByText(/^Assigned to (?!me$)/)).toBeVisible();
     const first = (await column(page, "Reporter")())[0]!;
     await expect
       .poll(async () => (await session(user, org, ids[first]!)).assigneeId)
