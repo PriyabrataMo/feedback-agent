@@ -80,7 +80,9 @@ export function useConnectionOptions(
     options: Options | null;
     error: string | null;
   }>({ key: "", options: null, error: null });
-  const key = `${connectionId}|${query.team ?? ""}|${query.repo ?? ""}`;
+  // Each "Try again" is a read of its own: what it answers is shown, not what the one before it did.
+  const [tries, setTries] = useState(0);
+  const key = `${connectionId}|${query.team ?? ""}|${query.repo ?? ""}|${tries}`;
   useEffect(() => {
     if (skip) return;
     let live = true;
@@ -104,6 +106,7 @@ export function useConnectionOptions(
     options: current ? state.options : null,
     error: current ? state.error : null,
     loading: !skip && !current,
+    retry: () => setTries((n) => n + 1),
   };
 }
 
@@ -145,6 +148,17 @@ function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // A single choice opens on what is chosen, scrolled to, so a long list does not start from the top.
+  useEffect(() => {
+    if (!open || multiple) return;
+    const frame = requestAnimationFrame(() =>
+      list.current
+        ?.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open, multiple]);
   return (
     <div className="min-w-0 space-y-1.5">
       <Label id={`${id}-label`} htmlFor={id}>
@@ -157,7 +171,9 @@ function Picker({
               id={id}
               type="button"
               variant="outline"
-              aria-labelledby={`${id}-label ${id}`}
+              // A select-only combobox: named by its label, and its text is the value it holds.
+              role="combobox"
+              aria-labelledby={`${id}-label`}
               className="w-full justify-between font-normal max-sm:h-11"
             />
           }
@@ -170,9 +186,17 @@ function Picker({
           />
         </PopoverTrigger>
         <PopoverContent initialFocus={input}>
-          <Command label={search} filter={contains} loop>
+          <Command
+            label={search}
+            filter={contains}
+            loop
+            defaultValue={multiple ? undefined : chosen[0]}
+          >
             <CommandInput ref={input} placeholder={`${search}…`} />
-            <CommandList aria-multiselectable={multiple || undefined}>
+            <CommandList
+              ref={list}
+              aria-multiselectable={multiple || undefined}
+            >
               <CommandEmpty>{loading ? "Loading…" : empty}</CommandEmpty>
               {items.map((item) => {
                 const on = chosen.includes(item.id);
@@ -271,7 +295,10 @@ export function TargetPicker({
   const projects = detail.options?.projects ?? [];
   const none = base.options !== null && targets.length === 0;
   const error = base.error ?? detail.error;
+  const things = linear ? "teams" : "repositories";
   const labelName = (id: string) => labels.find((l) => l.id === id)?.name ?? id;
+  // A Linear label is stored by id: its chip waits for the name rather than show the id first.
+  const named = !linear || !detail.loading;
   const projectName = value.project
     ? (projects.find((p) => p.id === value.project)?.name ??
       (detail.loading ? "Loading…" : value.project))
@@ -279,9 +306,22 @@ export function TargetPicker({
   return (
     <div className="space-y-3">
       {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+        >
+          <span>
+            Could not load the {base.error ? things : "labels"}: {error}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => (base.error ? base.retry() : detail.retry())}
+          >
+            Try again
+          </Button>
+        </div>
       )}
       {none && (
         <p className="text-sm text-muted-foreground">
@@ -309,10 +349,12 @@ export function TargetPicker({
                   chosen
                 : chosen
               : base.loading
-                ? "Loading…"
-                : linear
-                  ? "Choose a team"
-                  : "Choose a repository"
+                ? `Loading ${things}…`
+                : base.error
+                  ? `Could not load ${things}`
+                  : linear
+                    ? "Choose a team"
+                    : "Choose a repository"
           }
           onPick={(item) => {
             if (item.id === chosen) return;
@@ -334,7 +376,13 @@ export function TargetPicker({
             );
           }}
           loading={base.loading}
-          empty={linear ? "No team matches." : "No repository matches."}
+          empty={
+            base.error
+              ? `Could not load ${things}.`
+              : linear
+                ? "No team matches."
+                : "No repository matches."
+          }
           disabled={disabled || none}
         />
         <div className="min-w-0 space-y-2">
@@ -345,9 +393,13 @@ export function TargetPicker({
             items={labels}
             chosen={value.labels}
             shown={
-              value.labels.length === 0
-                ? "No labels"
-                : `${value.labels.length} chosen`
+              value.labels.length > 0
+                ? `${value.labels.length} chosen`
+                : detail.loading
+                  ? "Loading labels…"
+                  : labels.length === 0 && chosen && !detail.error
+                    ? `None in this ${linear ? "team" : "repository"}`
+                    : "No labels"
             }
             multiple
             onPick={(item) =>
@@ -359,11 +411,21 @@ export function TargetPicker({
               })
             }
             loading={detail.loading}
-            empty={labels.length ? "No label matches." : "No labels here."}
+            empty={
+              detail.error
+                ? "Could not load labels."
+                : labels.length
+                  ? "No label matches."
+                  : `This ${linear ? "team" : "repository"} has no labels.`
+            }
             disabled={disabled || !chosen}
           />
           <Chips
-            names={value.labels.map((id) => ({ id, name: labelName(id) }))}
+            names={
+              named
+                ? value.labels.map((id) => ({ id, name: labelName(id) }))
+                : []
+            }
             onRemove={(id) =>
               onChange({
                 ...value,
