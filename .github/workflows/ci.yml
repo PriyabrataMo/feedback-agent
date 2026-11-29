@@ -180,7 +180,7 @@ jobs:
           bun run --filter @showbug/mcp test
 
       - name: Release plugin tests
-        run: node --test .github/release/
+        run: node --test .github/release/notes-file.test.cjs
 
       - name: Build
         run: |
