@@ -265,9 +265,14 @@ def test_a_masked_url_has_no_query_credentials_whitespace_or_card_number(value: 
 
 @PROPERTY
 @given(value=url_texts)
+@example(value="HTTP://@")
+@example(value="https://user:pw@/account")
+@example(value="http:////evil.example/x")
 def test_masking_twice_is_masking_once(value: str):
     once = mask_url(value)
     assert mask_url(once) == once
+    # What is kept is a URL with a host, or a path that cannot be read as one ("//host/x").
+    assert not once.startswith("//") and not re.match(r"^https?://(/|$)", once), once
 
 
 @PROPERTY
