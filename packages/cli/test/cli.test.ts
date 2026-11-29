@@ -693,13 +693,12 @@ describe("configuration", () => {
     expect(line(fake.seen[0])).toBe("GET /orgs/org_1/projects");
   });
 
-  test("add-github's --github-token is the GitHub token and the global --token stays the Showbug credential", async () => {
+  test("connect-github's --github-token is the GitHub token and the global --token stays the Showbug credential", async () => {
     fake.echo = true;
     const r = await sb(
       [
-        "integrations",
-        "add-github",
-        "prj_1",
+        "connections",
+        "connect-github",
         "--token",
         TOKEN,
         "--github-token",
@@ -711,6 +710,85 @@ describe("configuration", () => {
     expect(fake.seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(fake.seen[0].body).toEqual({ token: "ghp_secret" });
     expect(r.out + r.err).not.toContain("ghp_secret");
+  });
+});
+
+describe("integrations through connections", () => {
+  test("Linear: connect the organisation once, then send a project's reports through it", async () => {
+    const con = await sb([
+      "connections",
+      "connect-linear",
+      "--api-key",
+      "lin_x",
+      "--json",
+    ]);
+    expect(con.code).toBe(0);
+    const { id } = JSON.parse(con.out);
+    const dst = await sb([
+      "integrations",
+      "add-linear",
+      "prj_1",
+      "--connection",
+      id,
+      "--team-id",
+      "t1",
+      "--json",
+    ]);
+    expect(dst.err).toBe("");
+    expect(dst.code).toBe(0);
+    expect(JSON.parse(dst.out)).toMatchObject({
+      kind: "linear",
+      status: "active",
+      connection: { id },
+    });
+    expect(fake.seen.map(line)).toEqual([
+      "POST /orgs/org_1/connections/linear/api-key",
+      "POST /orgs/org_1/projects/prj_1/integrations",
+    ]);
+    expect(fake.seen[1].body).toEqual({
+      kind: "linear",
+      connectionId: id,
+      teamId: "t1",
+    });
+  });
+
+  test("GitHub: without a repository the integration waits in setup; the connection is listed", async () => {
+    const con = await sb([
+      "connections",
+      "connect-github",
+      "--github-token",
+      "ghp_x",
+      "--json",
+    ]);
+    const { id } = JSON.parse(con.out);
+    const dst = await sb([
+      "integrations",
+      "add-github",
+      "prj_1",
+      "--connection",
+      id,
+      "--json",
+    ]);
+    expect(dst.code).toBe(0);
+    expect(JSON.parse(dst.out)).toMatchObject({
+      kind: "github",
+      status: "setup",
+    });
+    const listed = await sb(["connections", "list"]);
+    expect(listed.out).toContain(id);
+    expect(listed.out).toContain("github");
+  });
+
+  test("add-linear needs a connection, not a provider key", async () => {
+    const r = await sb([
+      "integrations",
+      "add-linear",
+      "prj_1",
+      "--api-key",
+      "lin_x",
+    ]);
+    expect(r.code).toBe(2);
+    expect(fake.seen).toHaveLength(0);
   });
 });
 
@@ -745,6 +823,7 @@ describe("help and version", () => {
 describe("command table against the contract", () => {
   const P = "/orgs/org_1/projects/prj_1";
   const I = `${P}/integrations`;
+  const C = "/orgs/org_1/connections";
   type Row = { args: string[]; req: string; query?: object; body?: object };
   const MAP: Row[] = [
     { args: ["whoami"], req: "GET /me" },
@@ -799,14 +878,74 @@ describe("command table against the contract", () => {
       },
     },
     {
-      args: ["integrations", "add-linear", "prj_1", "--api-key", "lin_x"],
-      req: `POST ${I}/linear/api-key`,
+      args: [
+        "integrations",
+        "add-linear",
+        "prj_1",
+        "--connection",
+        "con_1",
+        "--team-id",
+        "t1",
+        "--team-name",
+        "Web",
+        "--label-ids",
+        "l1,l2",
+        "--linear-project-id",
+        "lp1",
+      ],
+      req: `POST ${I}`,
+      body: {
+        kind: "linear",
+        connectionId: "con_1",
+        teamId: "t1",
+        teamName: "Web",
+        labelIds: ["l1", "l2"],
+        linearProjectId: "lp1",
+      },
+    },
+    {
+      args: [
+        "integrations",
+        "add-github",
+        "prj_1",
+        "--connection",
+        "con_2",
+        "--repo",
+        "acme/app",
+        "--labels",
+        "bug",
+      ],
+      req: `POST ${I}`,
+      body: {
+        kind: "github",
+        connectionId: "con_2",
+        repo: "acme/app",
+        labels: ["bug"],
+      },
+    },
+    { args: ["connections", "list"], req: `GET ${C}` },
+    {
+      args: ["connections", "connect-linear", "--api-key", "lin_x"],
+      req: `POST ${C}/linear/api-key`,
       body: { apiKey: "lin_x" },
     },
     {
-      args: ["integrations", "add-github", "prj_1", "--github-token", "ghp_x"],
-      req: `POST ${I}/github/pat`,
+      args: ["connections", "connect-github", "--github-token", "ghp_x"],
+      req: `POST ${C}/github/pat`,
       body: { token: "ghp_x" },
+    },
+    {
+      args: ["connections", "options", "con_1", "--team", "t1"],
+      req: `GET ${C}/con_1/options`,
+      query: { team: "t1" },
+    },
+    {
+      args: ["connections", "test", "con_1"],
+      req: `POST ${C}/con_1/test`,
+    },
+    {
+      args: ["connections", "remove", "con_1", "--yes"],
+      req: `DELETE ${C}/con_1`,
     },
     {
       args: [
@@ -943,6 +1082,8 @@ describe("command table against the contract", () => {
     "integrations add-webhook",
     "integrations add-linear",
     "integrations add-github",
+    "connections connect-linear",
+    "connections connect-github",
   ];
   const nameOf = (args: string[]) =>
     commands
@@ -969,7 +1110,7 @@ describe("command table against the contract", () => {
       expect(line(call)).toBe(m.req);
       expect(call.query).toEqual(m.query ?? {});
       expect(call.body).toEqual(m.body);
-      // Only the six creates send an Idempotency-Key on their own.
+      // Only the creates send an Idempotency-Key on their own.
       expect(!!call.headers["idempotency-key"]).toBe(
         CREATES.includes(nameOf(m.args)),
       );

@@ -1,6 +1,7 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, H3, RefTable, Section, Ul } from "../_components/prose";
+import { API_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/rest-api");
@@ -169,7 +170,7 @@ Content-Type: application/json
 {"error":{"code":"rate_limited","message":"Too many requests. Wait for the time in Retry-After, then retry."}}`;
 
 const SETUP = `export SHOWBUG_TOKEN="sbp_..."   # from Settings → API tokens
-export API="https://api.showbugai.com/api/v1"`;
+export API="${API_ORIGIN}/api/v1"`;
 
 const WHOAMI = `curl -sS "$API/me" -H "Authorization: Bearer $SHOWBUG_TOKEN"`;
 
@@ -761,9 +762,9 @@ export default function RestApiPage() {
         />
         <p>
           Every path on this page starts with <C>/api/v1</C>. The project list
-          in production, for example, is{" "}
-          <C>{"https://api.showbugai.com/api/v1/orgs/{org_id}/projects"}</C>.
-          Use HTTPS only.
+          in this environment, for example, is{" "}
+          <C>{`${API_ORIGIN}/api/v1/orgs/{org_id}/projects`}</C>. The examples
+          on this page use this environment’s API. Use HTTPS only.
         </p>
         <p>
           Each environment has its own organisations, tokens and data. A token
@@ -950,7 +951,7 @@ export default function RestApiPage() {
       </Section>
 
       <Section id="openapi" title="OpenAPI">
-        <CodeBlock code="curl https://api.showbugai.com/api/v1/openapi.json" />
+        <CodeBlock code={`curl ${API_ORIGIN}/api/v1/openapi.json`} />
         <Ul>
           <li>
             The document is OpenAPI 3.1. It is public, so it needs no token, and

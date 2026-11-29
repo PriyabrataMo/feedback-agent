@@ -147,7 +147,7 @@ export default function TroubleshootingPage() {
             that case, as in <A href="#cors">CORS errors</A>.
           </p>
         </Problem>
-        <Problem title="“Something went wrong. Please try again.”">
+        <Problem title="“Something went wrong.”">
           <p>
             Usually an origin, CSP or network problem: check the console as in{" "}
             <A href="#cors">CORS errors</A>. It also appears if the voice
@@ -157,19 +157,43 @@ export default function TroubleshootingPage() {
       </Section>
 
       <Section id="mic" title="Microphone and tab sharing">
-        <Problem title="“We need this tab and your microphone to record the report.”">
-          <p>The user declined the tab-sharing or the microphone prompt.</p>
+        <Problem title="“You didn't share the tab. Click Start recording and choose “This tab”.”">
+          <p>
+            The user cancelled the share dialog or did not pick a tab. Click
+            Start recording again and choose <strong>This tab</strong>.
+          </p>
+        </Problem>
+        <Problem title="“We couldn't start the screen share. Reload the page and try again.”">
+          <p>
+            The browser could not start sharing for another reason. Reload the
+            page and try again.
+          </p>
+        </Problem>
+        <Problem title="“Microphone is blocked. Click the icon at the left of the address bar, allow the microphone, then try again.”">
+          <p>The user declined the microphone prompt, or blocked it earlier.</p>
           <Ul>
             <li>
-              Click Start again and allow both. If the microphone was blocked
-              earlier, Chrome will not ask again: click the icon to the left of
-              the address, set <strong>Microphone</strong> to Allow, and reload.
+              Chrome does not ask again once the microphone is blocked: click
+              the icon to the left of the address, set{" "}
+              <strong>Microphone</strong> to Allow, and try again.
             </li>
             <li>
               On macOS, also allow the browser under System Settings → Privacy
               &amp; Security → Microphone.
             </li>
           </Ul>
+        </Problem>
+        <Problem title="“No microphone was found. Connect one, then try again.”">
+          <p>The computer has no microphone the browser can use.</p>
+        </Problem>
+        <Problem title="“The microphone is busy in another app. Close it there, then try again.”">
+          <p>
+            Another app holds the microphone, such as a video call. Close it
+            there, then try again.
+          </p>
+        </Problem>
+        <Problem title="“We couldn't use the microphone. Try again.”">
+          <p>The browser refused the microphone for another reason.</p>
         </Problem>
         <Problem title="“Share this browser tab, not a window or your whole screen.”">
           <p>

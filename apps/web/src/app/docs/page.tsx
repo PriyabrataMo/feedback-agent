@@ -16,7 +16,7 @@ const TOC = [
 const FLOW = [
   [
     "Your page",
-    "loader.js (about 5 KB compressed) adds a “Report a problem” button and keeps recent console and network activity in memory. Nothing is sent yet.",
+    "loader.js (about 7 KB compressed) adds a “Report a problem” button and keeps recent console and network activity in memory. Nothing is sent yet.",
   ],
   [
     "The user reports",

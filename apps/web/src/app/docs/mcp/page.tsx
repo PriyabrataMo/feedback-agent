@@ -1,7 +1,10 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, H3, RefTable, Section, Ul } from "../_components/prose";
+import { API_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
+// Generated from the server's tool list by apps/api/tests/test_mcp_docs.py, which fails when they differ.
+import TOOLS from "./tools.json";
 
 export const metadata = docMetadata("/docs/mcp");
 
@@ -15,15 +18,17 @@ const TOC = [
   ["prompts", "Example prompts"],
 ] as const;
 
-const CLAUDE_REMOTE = `claude mcp add --transport http showbug https://api.showbugai.com/mcp --header "Authorization: Bearer sbp_..."`;
+const MCP_URL = `${API_ORIGIN}/mcp`;
 
-const CLAUDE_LOCAL = `claude mcp add showbug --env SHOWBUG_TOKEN=sbp_... -- bunx @showbug/mcp`;
+const CLAUDE_REMOTE = `claude mcp add --transport http showbug ${MCP_URL} --header "Authorization: Bearer sbp_..."`;
+
+const CLAUDE_LOCAL = `claude mcp add showbug --env SHOWBUG_TOKEN=sbp_... --env SHOWBUG_API_URL=${API_ORIGIN} -- bunx @showbug/mcp`;
 
 const CLAUDE_PROJECT_FILE = `{
   "mcpServers": {
     "showbug": {
       "type": "http",
-      "url": "https://api.showbugai.com/mcp",
+      "url": "${MCP_URL}",
       "headers": { "Authorization": "Bearer \${SHOWBUG_TOKEN}" }
     }
   }
@@ -32,7 +37,7 @@ const CLAUDE_PROJECT_FILE = `{
 const CURSOR_REMOTE = `{
   "mcpServers": {
     "showbug": {
-      "url": "https://api.showbugai.com/mcp",
+      "url": "${MCP_URL}",
       "headers": { "Authorization": "Bearer \${env:SHOWBUG_TOKEN}" }
     }
   }
@@ -43,7 +48,10 @@ const CURSOR_LOCAL = `{
     "showbug": {
       "command": "bunx",
       "args": ["@showbug/mcp"],
-      "env": { "SHOWBUG_TOKEN": "\${env:SHOWBUG_TOKEN}" }
+      "env": {
+        "SHOWBUG_TOKEN": "\${env:SHOWBUG_TOKEN}",
+        "SHOWBUG_API_URL": "${API_ORIGIN}"
+      }
     }
   }
 }`;
@@ -53,194 +61,10 @@ const GENERIC_LOCAL = `{
     "showbug": {
       "command": "bunx",
       "args": ["@showbug/mcp"],
-      "env": { "SHOWBUG_TOKEN": "sbp_..." }
+      "env": { "SHOWBUG_TOKEN": "sbp_...", "SHOWBUG_API_URL": "${API_ORIGIN}" }
     }
   }
 }`;
-
-type Tool = readonly [
-  name: string,
-  does: string,
-  scope: string,
-  destructive?: true,
-];
-
-const TOOL_GROUPS: readonly { title: string; tools: readonly Tool[] }[] = [
-  {
-    title: "Account and organisation",
-    tools: [
-      [
-        "get_me",
-        "Show the user, the organisation, and the token’s name, scopes and expiry.",
-        "any",
-      ],
-      ["get_org", "Show the organisation.", "org:read"],
-      ["rename_org", "Rename the organisation.", "org:write"],
-    ],
-  },
-  {
-    title: "Members and invites",
-    tools: [
-      ["list_members", "List members and their roles.", "members:read"],
-      [
-        "change_member_role",
-        "Change a member’s role. It cannot make or change an owner.",
-        "members:write",
-      ],
-      [
-        "remove_member",
-        "Remove a member, and revoke the tokens that person made.",
-        "members:write",
-        true,
-      ],
-      ["list_invites", "List pending invites.", "members:read"],
-      [
-        "create_invite",
-        "Invite someone by email. The invite link is also returned, once.",
-        "members:write",
-      ],
-      [
-        "resend_invite",
-        "Email an invite again, with a new link. The old link stops working.",
-        "members:write",
-      ],
-      ["revoke_invite", "Revoke a pending invite.", "members:write", true],
-    ],
-  },
-  {
-    title: "Audit log",
-    tools: [
-      [
-        "list_audit_events",
-        "Read the audit log, newest first, a page at a time.",
-        "audit:read",
-      ],
-    ],
-  },
-  {
-    title: "Projects and allowed origins",
-    tools: [
-      ["list_projects", "List projects.", "projects:read"],
-      ["get_project", "Show a project with its keys.", "projects:read"],
-      [
-        "create_project",
-        "Create a project. It comes with a key labelled Default.",
-        "projects:write",
-      ],
-      [
-        "update_project",
-        "Change a project’s name, status, limits or review setting. Use the origin tools for origins.",
-        "projects:write",
-      ],
-      [
-        "list_allowed_origins",
-        "List the origins allowed to use a project’s keys.",
-        "projects:read",
-      ],
-      [
-        "add_allowed_origin",
-        "Allow one more origin. Adding one that is there changes nothing.",
-        "projects:write",
-      ],
-      [
-        "remove_allowed_origin",
-        "Stop allowing an origin.",
-        "projects:write",
-        true,
-      ],
-    ],
-  },
-  {
-    title: "SDK keys",
-    tools: [
-      ["list_project_keys", "List a project’s SDK keys.", "keys:read"],
-      ["create_project_key", "Create an SDK key.", "keys:write"],
-      ["revoke_project_key", "Revoke an SDK key.", "keys:write", true],
-    ],
-  },
-  {
-    title: "Integrations",
-    tools: [
-      [
-        "list_integrations",
-        "List a project’s integrations. Secrets are never returned.",
-        "integrations:read",
-      ],
-      [
-        "list_integration_options",
-        "List what an integration can target: Linear teams and labels, or GitHub repositories and labels.",
-        "integrations:read",
-      ],
-      [
-        "connect_linear_api_key",
-        "Connect Linear with an API key.",
-        "integrations:write",
-      ],
-      [
-        "connect_github_token",
-        "Connect GitHub with a personal access token.",
-        "integrations:write",
-      ],
-      [
-        "create_webhook",
-        "Create a webhook. The signing secret is returned once.",
-        "integrations:write",
-      ],
-      [
-        "update_integration",
-        "Change an integration: its team, repository, URL, events or status.",
-        "integrations:write",
-      ],
-      [
-        "test_integration",
-        "Send a test delivery, or check the stored credentials.",
-        "integrations:write",
-      ],
-      [
-        "rotate_webhook_secret",
-        "Make a new signing secret. The old one keeps working for 24 hours.",
-        "integrations:write",
-        true,
-      ],
-      [
-        "remove_integration",
-        "Remove an integration and cancel its pending deliveries.",
-        "integrations:write",
-        true,
-      ],
-    ],
-  },
-  {
-    title: "Deliveries and sessions",
-    tools: [
-      [
-        "list_deliveries",
-        "List what was sent to integrations, newest first, a page at a time.",
-        "integrations:read",
-      ],
-      [
-        "retry_delivery",
-        "Queue a failed delivery again.",
-        "integrations:write",
-      ],
-      [
-        "list_sessions",
-        "List recorded sessions, newest first, a page at a time.",
-        "sessions:read",
-      ],
-      [
-        "get_session",
-        "Show one session with its transcript, summary and ticket state.",
-        "sessions:read",
-      ],
-      [
-        "retry_session_tickets",
-        "Queue a session’s failed ticket deliveries again.",
-        "integrations:write",
-      ],
-    ],
-  },
-];
 
 const PROMPTS = [
   [
@@ -268,6 +92,10 @@ const PROMPTS = [
     "audit:read",
   ],
   [
+    "Connect our Linear workspace with this API key, then send the Checkout project’s reports to the Web team.",
+    "integrations:write",
+  ],
+  [
     "Revoke the SDK key labelled old-prod on the Checkout project.",
     "keys:write",
   ],
@@ -288,8 +116,8 @@ export default function McpPage() {
           <li>
             Most operations a token can call are tools: listing and creating
             projects, adding origins, creating and revoking SDK keys, connecting
-            webhooks, reading sessions and failed deliveries, and so on. The{" "}
-            <A href="#tools">list below</A> has them all.
+            Linear, GitHub and webhooks, reading sessions and failed deliveries,
+            and so on. The <A href="#tools">list below</A> has them all.
           </li>
           <li>
             Tools act in the token’s organisation, so none of them takes an
@@ -309,8 +137,8 @@ export default function McpPage() {
             [
               "How",
               <>
-                The client sends requests to{" "}
-                <C>POST https://api.showbugai.com/mcp</C>. Nothing to install.
+                The client sends requests to <C>POST {MCP_URL}</C>. Nothing to
+                install.
               </>,
               <>
                 The client starts <C>bunx @showbug/mcp</C>, a small bridge that
@@ -328,9 +156,16 @@ export default function McpPage() {
             ],
             [
               "Another environment",
-              "Use that environment’s address, such as https://preprod-api.showbugai.com/mcp.",
               <>
-                Set <C>SHOWBUG_API_URL</C> to its address.
+                The examples on this page use this environment’s address. For
+                another, use its API address from{" "}
+                <A href="/docs/rest-api#base">Base URLs</A>, followed by{" "}
+                <C>/mcp</C>.
+              </>,
+              <>
+                Set <C>SHOWBUG_API_URL</C> to its API address. The examples on
+                this page set this environment’s; without it the bridge uses
+                production.
               </>,
             ],
             [
@@ -403,7 +238,7 @@ export default function McpPage() {
         </p>
         <Ul>
           <li>
-            The address <C>https://api.showbugai.com/mcp</C>.
+            The address <C>{MCP_URL}</C>.
           </li>
           <li>
             The header <C>Authorization: Bearer sbp_...</C>.
@@ -437,15 +272,22 @@ export default function McpPage() {
           <strong>Destructive</strong> tools delete or revoke something, or
           replace a secret.
         </p>
-        {TOOL_GROUPS.map(({ title, tools }) => (
+        <p>
+          Linear and GitHub are connected once for the organisation (
+          <C>connect_linear_api_key</C>, <C>connect_github_token</C>), then{" "}
+          <C>create_integration</C> sends a project’s reports through that
+          connection to a Linear team or a GitHub repository. Pick the team or
+          repository with <C>list_connection_options</C>.
+        </p>
+        {TOOLS.groups.map(({ title, tools }) => (
           <div key={title} className="space-y-3">
             <H3>{title}</H3>
             <RefTable
               head={["Tool", "What it does", "Scope", "Destructive"]}
-              rows={tools.map(([name, does, scope, destructive]) => [
+              rows={tools.map(({ name, does, scope, destructive }) => [
                 <C key="n">{name}</C>,
-                does,
-                scope === "any" ? "Any token" : <C key="s">{scope}</C>,
+                `${does}.`,
+                scope === null ? "Any token" : <C key="s">{scope}</C>,
                 destructive ? <strong key="d">Yes</strong> : "No",
               ])}
             />
@@ -462,6 +304,10 @@ export default function McpPage() {
             Connecting Linear or GitHub in a browser, which needs a person to
             approve. Use <C>connect_linear_api_key</C> or{" "}
             <C>connect_github_token</C> instead.
+          </li>
+          <li>
+            Deleting a session. Only an admin or owner signed in to the
+            dashboard can, so no API token can, through MCP or REST.
           </li>
           <li>
             Downloading a session’s page replay events and screen recording.
@@ -516,9 +362,9 @@ export default function McpPage() {
             <C>create_webhook</C>, <C>rotate_webhook_secret</C> and{" "}
             <C>create_invite</C> return a secret once, and{" "}
             <C>connect_linear_api_key</C> and <C>connect_github_token</C> take a
-            provider credential as an argument. Your client may keep what is
-            said in a conversation. For these, the dashboard may be the better
-            place.
+            provider credential as an argument, and connect it for the whole
+            organisation. Your client may keep what is said in a conversation.
+            For these, the dashboard may be the better place.
           </li>
           <li>
             <strong>Everything is recorded and limited.</strong> Changes an

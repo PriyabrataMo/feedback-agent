@@ -59,6 +59,7 @@ export function fakeApi() {
   const faults: Fault[] = [];
   const projects = new Map<string, Row>();
   const replays = new Map<string, Row>();
+  const connections = new Map<string, Row>();
 
   const api = {
     url: "",
@@ -71,6 +72,7 @@ export function fakeApi() {
       seen.length = 0;
       faults.length = 0;
       replays.clear();
+      connections.clear();
       api.echo = false;
       projects.clear();
       projects.set("prj_1", {
@@ -129,6 +131,24 @@ export function fakeApi() {
         nextCursor: end < SESSIONS.length ? `c${end}` : null,
       });
     }
+    // An organisation connects Linear or GitHub once; a project's integration then sends through it.
+    if (path === "/orgs/org_1/connections" && c.method === "GET")
+      return json({ connections: [...connections.values()] });
+    const connect = path.match(
+      /^\/orgs\/org_1\/connections\/(linear\/api-key|github\/pat)$/,
+    );
+    if (connect && c.method === "POST") {
+      const kind = connect[1].startsWith("linear") ? "linear" : "github";
+      const connection = {
+        id: `con_${connections.size + 1}`,
+        kind,
+        auth: kind === "linear" ? "api_key" : "pat",
+        status: "active",
+        account: { name: kind === "linear" ? "Acme" : "acme" },
+      };
+      connections.set(connection.id, connection);
+      return json(connection, 201);
+    }
     if (c.method === "DELETE" && path === "/orgs/org_1/members/usr_2")
       return new Response(null, { status: 204 });
     const m = path.match(/^\/orgs\/org_1\/projects\/(\w+)(\/.*)?$/);
@@ -158,6 +178,25 @@ export function fakeApi() {
       case "DELETE /keys/key_1":
         Object.assign(keys[0], { status: "revoked" });
         return json(keys[0]);
+      case "POST /integrations": {
+        const connection = connections.get(String(body.connectionId));
+        if (!connection || connection.kind !== body.kind)
+          return fail(
+            422,
+            "invalid",
+            "connectionId is not a connection of this kind.",
+          );
+        const target = body.kind === "linear" ? body.teamId : body.repo;
+        return json(
+          {
+            id: "dst_1",
+            kind: body.kind,
+            status: target ? "active" : "setup",
+            connection,
+          },
+          201,
+        );
+      }
       case "GET /origins":
         return json({ origins });
       case "POST /origins":

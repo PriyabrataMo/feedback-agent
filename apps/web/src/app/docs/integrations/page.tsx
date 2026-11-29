@@ -1,6 +1,7 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
+import { WEB_ORIGIN } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/integrations");
@@ -26,7 +27,7 @@ const PAYLOAD = `{
       "url": "https://app.example.com/settings/billing",
       "started_at": "2026-11-28T09:58:00.000Z",
       "ended_at": "2026-11-28T10:00:00.000Z",
-      "recording_url": "https://showbugai.com/dashboard/org_…/sessions/ses_…"
+      "recording_url": "${WEB_ORIGIN}/dashboard/org_…/sessions/ses_…"
     },
     "report": {
       "title": "Save button does nothing on the billing page",
