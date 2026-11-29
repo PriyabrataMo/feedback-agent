@@ -344,6 +344,7 @@ CUTS = [
         lambda text: _clean_console_entries([{"message": text}], 1)[0]["message"],
         1000,
     ),
+    ("navigation title", lambda text: _clean_navigations([{"title": text}])[0]["title"], 300),
 ]
 
 
