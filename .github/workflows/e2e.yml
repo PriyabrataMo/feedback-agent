@@ -1,9 +1,9 @@
 name: E2E
 
 # The golden flows (sign-in, projects, members, sessions and their filters, replay, integrations, settings,
-# docs, the widget) in a real browser, against the API and the web app built from this branch. The waitlist
-# specs are skipped. What each spec covers, what is not exercised end to end, and how to run it locally:
-# e2e/README.md. A pull request should be green here to merge.
+# docs, the widget, the waitlist, Linear OAuth and the GitHub App against fakes) in a real browser, against the API and
+# the web app built from this branch. What each spec covers, what is not exercised end to end, and how to run it
+# locally: e2e/README.md. A pull request should be green here to merge.
 on:
   pull_request:
 

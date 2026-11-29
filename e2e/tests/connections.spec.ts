@@ -29,9 +29,8 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
   await test.step("a key the provider refuses is reported and makes nothing", async () => {
     await page.goto(`${owner.dash}/settings/integrations`);
     await expect(page.getByText("Nothing connected yet.")).toBeVisible();
-    await act.click(
-      page.getByRole("button", { name: "Connect with an API key" }),
-    );
+    // The stack has a Linear OAuth app (playwright.config.ts), so the key is the second way in: "Use an API key".
+    await act.click(page.getByRole("button", { name: "Use an API key" }));
     const dialog = page.getByRole("dialog", {
       name: "Connect Linear with an API key",
     });

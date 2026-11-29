@@ -107,6 +107,13 @@ export class TestDb {
       .countDocuments({ email: email.toLowerCase() });
   }
 
+  /** The sign-up as stored (null when there is none), to check what the form sent and not only that a row exists. */
+  waitlistEntry(email: string) {
+    return this.db(`${DB_NAME}_waitlist`)
+      .collection("waitlist")
+      .findOne({ email: email.toLowerCase() });
+  }
+
   async close() {
     await this.client?.close();
   }
