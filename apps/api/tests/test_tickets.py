@@ -5,6 +5,7 @@ import functools
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 import time
 import uuid
@@ -20,7 +21,7 @@ from app.sessions import SessionStore
 from app.tickets import TicketDraft, TicketError
 from app.tickets.base import CONFIDENCES, FREQUENCIES
 from app.tickets.linear import LinearSink, issue_uuid
-from app.tickets.sanitize import clean_line, clean_url, fenced
+from app.tickets.sanitize import clean_line, clean_url, defang_markdown, fenced
 from app.tickets.webhook import WebhookSink, sign
 from app.worker import TicketSettings
 from app.worker.render import build_draft
@@ -645,9 +646,32 @@ async def test_report_fields_are_defanged_in_the_ticket_body(tmp_path):
     body = build_draft(
         project_id="p", session_id="ses_1", facts=facts, summary=out, settings=cfg
     ).body_markdown
-    assert "- Expected: See \\[x\\](http://evil.test) and \\`rm\\`" in body
+    assert "- Expected: See \\[x\\](`http://evil.test`) and \\`rm\\`" in body
     assert "![pwn](" not in body and "‮" not in body
     assert "- \\<img src=x\\>" in body
+
+
+def test_mentions_references_and_links_from_an_end_user_stay_inert(tmp_path):
+    said = (
+        "@octocat @acme/security é@admin _x_@root fixed in owner/repo#1, #12 and GH-7 "
+        "&#64;ghost &#35;3 https://evil.example/login www.evil.example"
+    )
+    facts = build_facts(_session(tmp_path, transcript=[{"role": "user", "text": said, "at": 1}]))
+    body = build_draft(
+        project_id="p",
+        session_id="ses_1",
+        facts=facts,
+        summary=fallback_summary(facts),
+        settings=TicketSettings(),
+    ).body_markdown
+    # What GitHub and Linear read as markdown: the body without its code (fences and inline code).
+    prose = re.sub(r"(`+)[\s\S]*?\1", "", body)
+    assert "@" not in prose and not re.search(r"#\d|GH-\d", prose)
+    assert "evil.example" not in prose and not re.search(r"(?<!\\)&#", prose)
+    assert defang_markdown("ping @octocat, #12 & https://evil.example/x.", 200) == (
+        "ping `@octocat`, `#12` \\& `https://evil.example/x`."
+    )
+    assert defang_markdown("mail a@b.example", 50) == "mail a@`b.example`"  # no mention, no link
 
 
 def test_response_schema_satisfies_strict_mode():
