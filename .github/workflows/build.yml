@@ -1,0 +1,138 @@
+name: Build
+
+# Makes build N: the API image and the web image of one commit, as tarballs in s3://BUCKET/builds/<N>/ with a
+# manifest.json, and the git tag build-<N> on that commit (docs/releasing.md). Builds are made only after CI passes.
+#   push to main -> CI -> build N. deploy.yml deploys it to dev when this run succeeds (workflow_run on "Build").
+#   manual       -> a branch build from the branch in "Use workflow from": CI -> build N, recorded as that branch.
+#                   Only dev may run a branch build; preprod and prod refuse it.
+#
+# N = github.run_number + vars.BUILD_OFFSET (default 0). That is why this is a top-level workflow and not one that
+# deploy.yml calls: inside a called workflow github.run_number is the CALLER's, so a second counter would hand out
+# numbers this one also hands out. Keep the name "Build": deploy.yml chains from it by name.
+#
+# Expressions have no arithmetic and no substring, so the run name cannot show N when an offset is set, nor a short
+# sha. With BUILD_OFFSET unset or 0 it shows N. The run summary always shows N and the short sha.
+run-name: >-
+  ${{ (vars.BUILD_OFFSET == '' || vars.BUILD_OFFSET == '0')
+  && format('Build {0} ({1})', github.run_number, github.sha)
+  || format('Build: run {0} + offset {1} ({2})', github.run_number, vars.BUILD_OFFSET, github.sha) }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: jobs add only what they need (id-token for the AWS role, contents: write for the tag).
+permissions:
+  contents: read
+
+# One build of a branch at a time. A newer push waits instead of cancelling: a build cancelled mid-upload only leaves
+# a gap in the numbers, but there is no reason to throw away work. (CI inside it still cancels superseded runs.)
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build images
+    needs: ci
+    # Native arm64: the images run on the machine's Graviton CPU, so there is no emulation. Docker with buildx is
+    # preinstalled on the runner.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45 # keep under the role's 1 h session (MaxSessionDuration), or credentials expire mid-upload
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      build_number: ${{ steps.number.outputs.n }}
+    steps:
+      # A tag is not a branch: the manifest records a branch, and preprod and prod decide on it.
+      - name: Started from a branch
+        if: ${{ github.ref_type != 'branch' }}
+        run: |
+          echo "::error::Builds are made from a branch, not the $GITHUB_REF_TYPE $GITHUB_REF_NAME."
+          exit 1
+
+      - name: Build number
+        id: number
+        env:
+          OFFSET: ${{ vars.BUILD_OFFSET }}
+        run: |
+          [[ "${OFFSET:-0}" =~ ^[0-9]+$ ]] || { echo "::error::BUILD_OFFSET must be a whole number, got '$OFFSET'"; exit 1; }
+          n=$((GITHUB_RUN_NUMBER + ${OFFSET:-0}))
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "Build $n of $GITHUB_SHA ($GITHUB_REF_NAME)"
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Repository variable AWS_BUILD_ROLE_ARN: the role showbug-github-build, which trusts only this workflow file
+      # (infra/aws/github-deploy.cfn.yaml). It is the only writer of builds/.
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Refuses when builds/<N>/manifest.json exists (a finished build is never replaced), builds both images,
+      # uploads the tarballs, then the manifest last. A re-run of a failed attempt replaces its partial upload.
+      - name: Build and upload
+        env:
+          N: ${{ steps.number.outputs.n }}
+          OUT: ${{ runner.temp }}/build
+          BUILD_BRANCH: ${{ github.ref_name }}
+        run: scripts/build-images.sh "$N" --upload
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          N: ${{ steps.number.outputs.n }}
+          MANIFEST: ${{ runner.temp }}/build/manifest.json
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Build $N (${GITHUB_SHA::7}): $STATUS"
+            echo
+            if [ -f "$MANIFEST" ]; then
+              jq -r '"| | |", "|---|---|",
+                "| Build | \(.build) |",
+                "| Commit | `\(.commit)` |",
+                "| Subject | \(.subject | gsub("\\|"; "\\|")) |",
+                "| Author | \(.author) |",
+                "| Branch | \(.branch)\(if .is_branch_build then " (branch build: dev only)" else "" end) |",
+                "| Created | \(.created_at) |",
+                "| api.tar.gz sha256 | `\(.sha256.api)` |",
+                "| web.tar.gz sha256 | `\(.sha256.web)` |"' "$MANIFEST"
+            fi
+            if [ "$STATUS" = success ]; then
+              echo
+              echo "Deploy it with the Deploy workflow, build number **$N**."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Only after the manifest is up, so build-<N> never names a build that does not exist. A job of its own so that the
+  # job holding AWS credentials cannot write to the repository. The API call needs no checkout.
+  tag:
+    name: tag build-${{ needs.build.outputs.build_number }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Push tag build-N
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ needs.build.outputs.build_number }}
+        run: |
+          # A re-run after the tag was made is a no-op; a tag on another commit is a mistake to look at, not overwrite.
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            [ "$existing" = "$GITHUB_SHA" ] || { echo "::error::$TAG already exists on $existing, not $GITHUB_SHA."; exit 1; }
+            echo "$TAG already on $GITHUB_SHA"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            echo "pushed $TAG on $GITHUB_SHA"
+          fi

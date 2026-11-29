@@ -59,6 +59,13 @@ WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app app ./app
 
+# The build this image belongs to (docs/releasing.md). Last, so a new number does not invalidate any layer above. The
+# build workflow (scripts/build-images.sh) passes both; a plain `docker build` leaves them empty and /healthz says null.
+ARG BUILD_NUMBER=""
+ARG BUILD_COMMIT=""
+ENV BUILD_NUMBER=$BUILD_NUMBER \
+    BUILD_COMMIT=$BUILD_COMMIT
+
 USER app
 
 EXPOSE 8000
