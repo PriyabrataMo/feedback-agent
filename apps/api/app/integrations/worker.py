@@ -95,6 +95,8 @@ class DeliveryWorker:
             else None
         )
         self._heartbeat = heartbeat
+        # The last heartbeat was written: a failure is logged when this turns False, not on every turn.
+        self._beating = True
         self._wake = asyncio.Event()
         self._stopping = False
         self._parked = False  # the loop waits for a free slot, holding no claimed job
@@ -200,9 +202,20 @@ class DeliveryWorker:
         self._wake.clear()
 
     async def _beat(self) -> None:
-        if self._heartbeat:
-            path = self._heartbeat
+        """The heartbeat only tells the host the loop is alive: a file it cannot write is logged, never fatal."""
+        if not self._heartbeat:
+            return
+        path = self._heartbeat
+        try:
             await asyncio.to_thread(lambda: open(path, "w").close())
+        except OSError as exc:
+            if self._beating:
+                log.warning(
+                    json.dumps({"msg": "heartbeat not written", "path": path, "error": str(exc)})
+                )
+            self._beating = False
+        else:
+            self._beating = True
 
     async def _job(self, doc: dict[str, Any], handler: Handler) -> None:
         try:
