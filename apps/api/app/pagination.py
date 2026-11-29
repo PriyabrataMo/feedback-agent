@@ -39,11 +39,12 @@ def _decode(cursor: object) -> tuple[datetime, str]:
         raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
         stamp, row_id = raw
         at = datetime.fromisoformat(stamp)
-    except (binascii.Error, ValueError, TypeError, UnicodeDecodeError):
+        if at.tzinfo is None or not is_id(row_id):
+            raise ValueError("not a position")
+        # A real date can still leave the years Python holds once its offset is applied.
+        return at.astimezone(UTC), row_id
+    except (binascii.Error, ValueError, TypeError, UnicodeDecodeError, OverflowError):
         raise Invalid("invalid_cursor") from None
-    if at.tzinfo is None or not is_id(row_id):
-        raise Invalid("invalid_cursor")
-    return at.astimezone(UTC), row_id
 
 
 def encode(at: datetime, row_id: str) -> str:

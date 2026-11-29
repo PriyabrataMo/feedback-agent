@@ -383,6 +383,9 @@ def test_any_cursor_is_a_position_or_invalid_cursor_and_nothing_else(cursor: str
     except Invalid as refused:
         assert refused.code == "invalid_cursor"
         return
+    if cursor == "":
+        assert page.after is None  # "" is the first page
+        return
     assert page.after is not None
     at, row_id = page.after
     assert at.tzinfo is not None and at.utcoffset() == timedelta(0)
