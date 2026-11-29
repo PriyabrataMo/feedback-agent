@@ -588,25 +588,14 @@ async def retry_delivery(
     now = services.clock.now()
 
     async def body(tx: Tx) -> dict[str, Any] | None:
-        row = (
-            await tx.project(scope)
-            .coll("deliveries")
-            .find_one_and_update(
-                {
-                    "_id": delivery_id,
-                    "status": {"$in": ["dead", "pending"]},
-                    "test": {"$ne": True},
-                },
-                {
-                    "$set": {
-                        "status": "pending",
-                        "attempts": 0,
-                        "next_attempt_at": now,
-                        "done_at": None,
-                        "updated_at": now,
-                    }
-                },
-            )
+        coll = tx.project(scope).coll("deliveries")
+        due = {"status": "pending", "next_attempt_at": now, "done_at": None, "updated_at": now}
+        # A failed delivery gets its tries again; a waiting one only goes sooner.
+        row = await coll.find_one_and_update(
+            {"_id": delivery_id, "status": "dead", "test": {"$ne": True}},
+            {"$set": {**due, "attempts": 0}},
+        ) or await coll.find_one_and_update(
+            {"_id": delivery_id, "status": "pending", "test": {"$ne": True}}, {"$set": due}
         )
         if row is not None:
             await audit.record(
@@ -687,6 +676,26 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
             {"_id": {"$in": [r["_id"] for r in dead]}, "status": "dead"},
             {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now, "done_at": None}},
         )
+    # Waiting for a later try: due now, unless its destination is paused (that holds it on purpose).
+    paused = {
+        d["_id"]
+        for d in await views.coll("destinations").find(
+            {"status": "paused"}, limit=MAX_PER_PROJECT, projection={"_id": 1}
+        )
+    }
+    waiting = [
+        r
+        for r in rows
+        if r["status"] == "pending"
+        and r["destination_id"] not in paused
+        and r.get("next_attempt_at")
+        and r["next_attempt_at"] > now
+    ]
+    if waiting:
+        await views.coll("deliveries").update_many(
+            {"_id": {"$in": [r["_id"] for r in waiting]}, "status": "pending"},
+            {"$set": {"next_attempt_at": now, "updated_at": now}},
+        )
     # A succeeded delivery row expires after 30 days, so "never sent" is checked against the session too. It keeps
     # only its newest issue's id; GitHub's is `owner/repo#n`, so a GitHub destination for that repository already
     # has its issue. (Linear needs no check: its issue id is derived from the session, so it cannot repeat.) An
@@ -706,7 +715,7 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
             d["kind"] == "github" and newest.startswith(f"{(d.get('config') or {}).get('repo')}#")
         )
     ]
-    queued = len(dead)
+    queued = len(dead) + len(waiting)
     for dest in first:
         try:
             await views.coll("deliveries").insert_one(

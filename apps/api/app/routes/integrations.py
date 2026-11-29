@@ -118,7 +118,8 @@ async def deliveries(
         "Retry a delivery",
         tag=docs.DELIVERIES,
         ok=Delivery,
-        description="Queues a `dead` or `pending` delivery again, due now.",
+        description="Makes a `dead` or `pending` delivery due now. A dead one gets its tries again; a "
+        "pending one keeps the tries it has used.",
     ),
 )
 async def retry_delivery(
