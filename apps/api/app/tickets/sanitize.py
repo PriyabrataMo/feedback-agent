@@ -14,6 +14,13 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Zero-width, bidi override/isolate ("Trojan source") and BOM characters.
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
 _BACKTICKS = re.compile(r"`+")
+# What a tracker makes live in prose: @mentions (people, teams), issue references, links, and bare domains (Linear
+# links those). The tail keeps a token that follows one of these in the same code span, where it cannot start a new one.
+_LIVE = re.compile(
+    r"(?<![A-Za-z0-9])(?:@[\w-]+|(?:[\w.-]+/[\w.-]+)?#\d+|(?i:gh)-\d+)[\w@#/.-]*"
+    r"|(?i:(?:https?|ftp)://|www\.|(?<![A-Za-z0-9/])//)(?:[^\s`<>]*[^\s`<>.,;:!?)\]'\"])?"
+    r"|(?<![^\W_])(?:[\w-]+\.)+[A-Za-z]{2,}[\w@#/.-]*"
+)
 
 
 def clean_block(value: object, max_len: int) -> str:
@@ -45,10 +52,19 @@ def clean_url(value: object, max_len: int = 500) -> str:
 def defang_markdown(value: object, max_len: int) -> str:
     """
     Single-line free text (e.g. LLM output derived from untrusted input) rendered as plain prose:
-    brackets, angle brackets and backticks are escaped so it can't form links, images, HTML or code.
+    brackets, angle brackets, backticks and `&` are escaped so it can't form links, images, HTML, entities or
+    code, and mentions, issue references and bare links are put in code so they notify and link nobody.
     """
     text = clean_line(value, max_len)
-    for ch in ("\\", "`", "[", "]", "<", ">"):
+    out, last = [], 0
+    for found in _LIVE.finditer(text):
+        out += [_escape(text[last : found.start()]), f"`{found.group()}`"]
+        last = found.end()
+    return "".join(out) + _escape(text[last:])
+
+
+def _escape(text: str) -> str:
+    for ch in ("\\", "`", "[", "]", "<", ">", "&"):
         text = text.replace(ch, "\\" + ch)
     return text
 
