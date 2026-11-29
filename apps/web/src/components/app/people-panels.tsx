@@ -422,7 +422,7 @@ export function InvitePanel({
                 <TableHead>Invited</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Expires</TableHead>
+                <TableHead className="max-xl:hidden">Expires</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -448,7 +448,7 @@ export function InvitePanel({
                     <TableCell>
                       <Badge variant={state.variant}>{state.label}</Badge>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-xl:hidden">
                       {open ? (
                         <LocalTime iso={invite.expiresAt} dateOnly />
                       ) : (
