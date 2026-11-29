@@ -20,9 +20,9 @@ from ..tenancy.errors import Conflict, Invalid, NotFound
 from ..tenancy.ids import is_id, new_id
 from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope, narrow
-from ..tickets import TicketError
+from ..tickets import TicketError, TicketResult
 from ..tickets.sanitize import clean_line
-from . import connections, github, slack, webhook
+from . import connections, github, linear, slack, webhook
 from .connections import required_text
 from .destinations import MAX_PER_PROJECT, SECRETS, delivery_view, open_, seal, storable, view
 from .queue import TRACKERS, new_delivery, wants
@@ -505,9 +505,36 @@ async def test(
         "latencyMs": int((time.monotonic() - started) * 1000),
         "error": error,
     }
-    now = services.clock.now()
+    config = dest.get("config") or {}
+    target = config.get("repo") if dest["kind"] == "github" else config.get("team_name")
     # In the delivery log, marked as a test, so "Send test event" can be seen to have happened; and on the
     # destination, so its card keeps saying how the last test went.
+    now = await _log_test(services, actor, scope, dest, result)
+    await (
+        services.mongo.project(scope)
+        .coll("destinations")
+        .update_one(
+            {"_id": dest["_id"]},
+            {"$set": {"health.last_test": connections.last_test(result, now, target)}},
+        )
+    )
+    return result
+
+
+async def _log_test(
+    services: Services,
+    actor: Actor,
+    scope: ProjectScope,
+    dest: dict[str, Any],
+    result: Mapping[str, Any],
+    issue: bool = False,
+) -> datetime:
+    """
+    A test in the delivery log (never retried, never a session's ticket), and in the audit log. `issue`: a
+    "Send test issue", marked `test_kind` so the log can say so (the event names stay the validator's two).
+    """
+    now = services.clock.now()
+    error = result["error"]
     logged = new_delivery(dest, "test", "session.completed", now)
     logged |= {
         "key": f"{dest['_id']}:test:{logged['_id']}",  # the real key is one per session and event
@@ -515,26 +542,82 @@ async def test(
         "attempts": 1,
         "max_attempts": 1,
         "done_at": now,
-        "last_code": code,
+        "last_code": result["code"],
         "last_latency_ms": result["latencyMs"],
         "last_error": clean_line(error, 300) if error else None,
+        "external_id": result.get("externalId"),
+        "external_url": result.get("url"),
         "test": True,
     }
-    views = services.mongo.project(scope)
-    await views.coll("deliveries").insert_one(logged)
-    await views.coll("destinations").update_one(
-        {"_id": dest["_id"]}, {"$set": {"health.last_test": connections.last_test(result, now)}}
-    )
+    if issue:
+        logged["test_kind"] = "issue"
+    await services.mongo.project(scope).coll("deliveries").insert_one(logged)
     await audit.record(
         services.mongo,
         scope,
         actor_id=actor.user_id,
         via=actor.via,
-        action="integration.tested",
+        action="integration.test_issue" if issue else "integration.tested",
         at=now,
         target={"destination_id": dest["_id"], "kind": dest["kind"]},
-        meta={"ok": error is None, "code": code},
+        meta={"ok": error is None, "code": result["code"]},
     )
+    return now
+
+
+async def test_issue(
+    services: Services,
+    actor: Actor,
+    access: OrgAccess,
+    project_id: object,
+    destination_id: object,
+    http: httpx.AsyncClient,
+) -> dict[str, Any]:
+    """
+    "Send test issue": a real issue, titled "Showbug test issue", in the destination's repository or team with its
+    labels, closed (GitHub) or archived (Linear) straight away. In the delivery log as a test, with its link.
+    """
+    scope = await _scope(services, access, project_id)
+    dest = await _dest(services, scope, destination_id)
+    if dest["kind"] not in TRACKERS:
+        raise Invalid("not_a_tracker")
+    if not dest.get("connection_id") or dest["status"] == "setup":
+        raise Invalid("setup_incomplete")
+    conn = await connections._row(services, access.scope, dest["connection_id"], reveal=True)
+    config = dest.get("config") or {}
+    started = time.monotonic()
+    found: TicketResult | None = None
+    close_error: str | None = None
+    code: int | None = None
+    error: str | None = None
+    try:
+        if dest["kind"] == "github":
+            token, _app = await connections.github_token(services, conn, http)
+            found, close_error = await github.test_issue(
+                http, token, config["repo"], list(config.get("labels") or [])
+            )
+        else:
+            oauth = conn["auth"] == "oauth"
+            found, close_error = await connections.with_linear_token(
+                services,
+                conn,
+                http,
+                lambda token: linear.test_issue(http, token, oauth=oauth, config=config),
+            )
+    except TicketError as exc:
+        code, error = exc.status, exc.message
+    url = found.url if found and found.url and found.url.startswith("https://") else None
+    result: dict[str, Any] = {
+        "ok": error is None,
+        "code": code,
+        "latencyMs": int((time.monotonic() - started) * 1000),
+        "error": error,
+        "externalId": found.external_id if found else None,
+        "url": url,
+        "closed": found is not None and close_error is None,
+        "closeError": clean_line(close_error, 300) if close_error else None,
+    }
+    await _log_test(services, actor, scope, dest, result, issue=True)
     return result
 
 

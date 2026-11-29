@@ -251,6 +251,10 @@ class Origins(Model):
 class TestOutcome(Model):
     """How the last test of an integration or a connection went."""
 
+    target: str | None = Field(
+        default=None,
+        description="What an integration's test reached: its repository or Linear team.",
+    )
     at: datetime
     ok: bool
     code: int | None
@@ -380,6 +384,10 @@ class Delivery(Model):
     test: bool = Field(
         default=False, description="A test event made from the dashboard, not a report."
     )
+    testIssue: bool = Field(
+        default=False,
+        description='A test made by "Send test issue": the issue it opened, closed again.',
+    )
     sessionTitle: str | None = Field(
         default=None,
         description="What the session is called: its title, else the start of its summary.",
@@ -396,6 +404,15 @@ class TestResult(Model):
     code: int | None
     latencyMs: int
     error: str | None
+
+
+class TestIssueResult(TestResult):
+    externalId: str | None = Field(examples=["acme/shop#12", "ENG-123"])
+    url: str | None
+    closed: bool = Field(description="GitHub: closed again. Linear: archived.")
+    closeError: str | None = Field(
+        description="Why the issue could not be closed, when it could not."
+    )
 
 
 class OAuthStart(Model):

@@ -13,8 +13,9 @@ from urllib.parse import urlencode
 
 import httpx
 
-from ..tickets import TicketError
-from ..tickets.linear import LinearSink
+from ..tenancy.ids import new_id
+from ..tickets import TicketDraft, TicketError, TicketResult
+from ..tickets.linear import LinearSink, issue_uuid
 
 AUTHORIZE_URL = "https://linear.app/oauth/authorize"
 TOKEN_URL = "https://api.linear.app/oauth/token"
@@ -31,6 +32,14 @@ query TeamOptions($team: String!) {
   }
 }
 """
+
+
+_ARCHIVE = "mutation ArchiveIssue($id: String!) { issueArchive(id: $id) { success } }"
+TEST_TITLE = "Showbug test issue"
+TEST_BODY = (
+    "Opened by **Send test issue** in Showbug, to check that reports can become issues here, "
+    "and archived straight away. Safe to delete."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,3 +183,42 @@ async def options(sink: LinearSink, team_id: str | None) -> dict[str, Any]:
         out["labels"] = _nodes(team.get("labels"))
         out["projects"] = _nodes(team.get("projects"))
     return out
+
+
+async def test_issue(
+    client: httpx.AsyncClient, token: str, *, oauth: bool, config: dict[str, Any]
+) -> tuple[TicketResult, str | None]:
+    """
+    Opens a test issue in the destination's team, with its labels and project, and archives it. The issue, and
+    why it could not be archived, if it could not (an OAuth grant may create issues but not change them).
+    """
+    key = new_id("dlv")
+    sink = LinearSink(
+        api_key=token,
+        team_id=str(config["team_id"]),
+        label_ids=[str(x) for x in config.get("label_ids") or []],
+        project_id=config.get("linear_project_id") or None,
+        client=client,
+        attempts=1,
+        bearer=oauth,
+    )
+    draft = TicketDraft(
+        project_id="",
+        session_id="test",
+        idempotency_key=key,
+        title=TEST_TITLE,
+        body_markdown=TEST_BODY,
+        summary="",
+        repro_steps=[],
+        severity="low",
+        area="",
+        page_url="",
+        recording_url="",
+        source="fallback",
+    )
+    result = await sink.create(draft)
+    try:
+        done = (await sink.query(_ARCHIVE, {"id": issue_uuid(key)})).get("issueArchive") or {}
+    except TicketError as exc:
+        return result, exc.message
+    return result, None if done.get("success") else "Linear did not archive it"

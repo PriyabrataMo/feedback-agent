@@ -508,7 +508,7 @@ async def options(
     query: Mapping[str, str],
     http: httpx.AsyncClient,
 ) -> dict[str, Any]:
-    """Live pickers: Linear teams, labels and projects; GitHub repositories and labels."""
+    """Live pickers: Linear teams (and a team's labels and projects); GitHub repositories, or one's labels."""
     conn = await _row(services, access.scope, connection_id, reveal=True)
     try:
         if conn["kind"] == "linear":
@@ -522,11 +522,11 @@ async def options(
                 ),
             )
         token, app = await github_token(services, conn, http)
-        out: dict[str, Any] = {"repos": await github.list_repos(http, token, app=app), "labels": []}
         repo = query.get("repo")
         if isinstance(repo, str) and github.REPO.fullmatch(repo):
-            out["labels"] = await github.list_labels(http, token, repo)
-        return out
+            # The picker has the repositories already: listing up to 500 again for each choice is slow.
+            return {"labels": await github.list_labels(http, token, repo)}
+        return {"repos": await github.list_repos(http, token, app=app), "labels": []}
     except TicketError as exc:
         raise Invalid("provider_refused" if exc.auth else "provider_unavailable") from None
 
@@ -570,8 +570,12 @@ async def probe(
     }
 
 
-def last_test(result: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+def last_test(
+    result: Mapping[str, Any], now: datetime, target: str | None = None
+) -> dict[str, Any]:
+    """`target` is what a destination's test reached: its repository, or its Linear team."""
     return {
+        "target": target,
         "at": now,
         "ok": result["ok"],
         "code": result["code"],

@@ -95,6 +95,7 @@ CONTRACT = {
     ("PATCH", f"{INTEGRATIONS}/{{destination_id}}", "updateIntegration"),
     ("DELETE", f"{INTEGRATIONS}/{{destination_id}}", "removeIntegration"),
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/test", "testIntegration"),
+    ("POST", f"{INTEGRATIONS}/{{destination_id}}/test-issue", "sendTestIssue"),
     ("POST", f"{INTEGRATIONS}/{{destination_id}}/rotate-secret", "rotateWebhookSecret"),
     ("GET", f"{ORG}/sessions", "listSessions"),
     ("GET", f"{ORG}/sessions/{{session_id}}", "getSession"),

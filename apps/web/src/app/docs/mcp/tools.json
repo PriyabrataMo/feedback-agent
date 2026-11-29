@@ -219,6 +219,12 @@
           "destructive": false
         },
         {
+          "name": "send_test_issue",
+          "does": "Send a test issue",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
           "name": "rotate_webhook_secret",
           "does": "Rotate a webhook's signing secret",
           "scope": "integrations:write",

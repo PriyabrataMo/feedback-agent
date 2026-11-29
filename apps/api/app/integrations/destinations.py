@@ -94,4 +94,5 @@ def delivery_view(row: dict[str, Any]) -> dict[str, Any]:
         "updatedAt": row.get("updated_at"),
         # A "Send test event" or "Test connection": in the log so it can be seen, never retried.
         "test": bool(row.get("test")),
+        "testIssue": row.get("test_kind") == "issue",
     }

@@ -25,6 +25,7 @@ from ..api_models import (
     OAuthStart,
     SlackCreated,
     StartConnectionBody,
+    TestIssueResult,
     TestResult,
     UpdateIntegrationBody,
     WebhookSecret,
@@ -263,6 +264,30 @@ async def test(
 
 
 @router.post(
+    "/{destination_id}/test-issue",
+    **docs.op(
+        "sendTestIssue",
+        "Send a test issue",
+        tag=docs.INTEGRATIONS,
+        ok=TestIssueResult,
+        description='Linear and GitHub only: opens a real issue titled "Showbug test issue" in the '
+        "integration's team or repository, with its labels (and Linear project), then closes it (GitHub) or "
+        "archives it (Linear). It is in the delivery log as a test, with its link. A failure is reported in "
+        "the answer, not as an HTTP error.",
+    ),
+)
+async def test_issue(
+    services: ServicesDep,
+    actor: ActorDep,
+    access: IntegrationsWrite,
+    project_id: str,
+    destination_id: str,
+    http: Http,
+) -> dict[str, Any]:
+    return await manage.test_issue(services, actor, access, project_id, destination_id, http)
+
+
+@router.post(
     "/{destination_id}/rotate-secret",
     **docs.op(
         "rotateWebhookSecret",
@@ -408,8 +433,9 @@ async def start_oauth(
         "List what a connection can target",
         tag=docs.INTEGRATIONS,
         ok=IntegrationOptions,
-        description="Live from the provider: Linear teams, labels and projects (`?team=`), or GitHub "
-        "repositories and labels (`?repo=owner/name`).",
+        description="Live from the provider: Linear teams, and with `?team=` that team's labels and "
+        "projects; GitHub repositories the credentials can open issues in (up to 500, by name), or with "
+        "`?repo=owner/name` only that repository's labels.",
     ),
 )
 async def connection_options(
