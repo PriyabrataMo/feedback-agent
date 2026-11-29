@@ -27,7 +27,7 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from app import pagination
-from app.privacy import _CARD_RUN, _is_card, luhn, redact_card_numbers
+from app.privacy import _CARD_RUN, _is_card, luhn, redact_card_numbers, redact_then_cut
 from app.routes.sdk import (
     _clean_clicks,
     _clean_console_entries,
@@ -366,6 +366,54 @@ def test_a_cut_never_leaves_the_start_of_a_card_number_behind(
     name, clean, limit = cut
     kept = clean("x" * (limit - lead) + spaced(card, sep) + " was declined")
     assert not re.search(r"\d", kept), (name, kept[-40:])
+
+
+def every_digit(card: str, sep: str) -> str:
+    """The longest way to write a card number, a separator between each two digits: 37 characters for 19."""
+    return sep.join(card)
+
+
+# Card numbers, written every way redaction accepts, between filler with no digit in it.
+card_texts = st.lists(
+    st.one_of(
+        st.builds(spaced, cards, st.sampled_from(["", " ", "-"])),
+        st.builds(every_digit, cards, st.sampled_from([" ", "-"])),
+        st.text(alphabet=string.ascii_letters + " :,.", min_size=1, max_size=40),
+    ),
+    max_size=60,
+).map(" ".join)
+
+
+@PROPERTY
+@given(text=card_texts, max_len=st.integers(min_value=0, max_value=400))
+@example(text="4242 4242 4242 4242 " * 6 + "5555 5555 5555 4444 paid", max_len=100)
+def test_a_cut_keeps_what_redacting_the_whole_text_would(text: str, max_len: int):
+    """
+    redact_then_cut reads only as much of the text as can reach the cut, and redacting shortens what it read (a
+    card number of up to 37 characters becomes [REDACTED]). However many card numbers come before the cut, what
+    it keeps is what redacting the whole text and then cutting would keep.
+    """
+    assert redact_then_cut(text, max_len) == redact_card_numbers(text)[:max_len]
+
+
+@pytest.mark.parametrize(("name", "clean", "limit"), CUTS)
+@pytest.mark.parametrize("written", [spaced, every_digit])
+def test_card_numbers_before_the_cut_do_not_pull_a_cut_one_into_what_is_kept(
+    name: str, clean: Any, limit: int, written: Any
+):
+    """
+    Seven card numbers in a row, at every offset from the start of the text to past the cut. Redaction shortens
+    each, so the end of what is read can fall inside what is kept, and cut through one of them there: no digit
+    of any of them may be kept.
+    """
+    # A comma between them: written a digit at a time and joined by a space, they would be one run of digits.
+    run = ", ".join(written(card, " ") for card in ["4242424242424242"] * 6 + ["5555555555554444"])
+    leaks = []
+    for pad in range(limit + 40):
+        kept = clean("x" * pad + run + " paid")
+        if re.search(r"\d", kept):
+            leaks.append((pad, kept[-30:]))
+    assert leaks == [], name
 
 
 # --- pagination cursors ------------------------------------------------------------------------------
