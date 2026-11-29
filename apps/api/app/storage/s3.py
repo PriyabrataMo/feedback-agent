@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import IO, Any
 
-import boto3
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from .. import aws
 from .base import READ_PIECE, StorageProvider
 
 # Refresh assumed-role credentials this long before they expire, so every presigned URL we mint
@@ -50,7 +50,7 @@ class _AssumedRoleClient:
     def __init__(self, byob: ByobConfig, *, sts_client_factory: Callable[[], Any] | None = None):
         self._byob = byob
         self._sts_factory = sts_client_factory or (
-            lambda: boto3.client("sts", region_name=byob.region)
+            lambda: aws.client("sts", region_name=byob.region)
         )
         self._lock = threading.Lock()
         self._client: Any = None
@@ -107,7 +107,7 @@ def _make_s3_client(
             aws_secret_access_key=secret_key,
             aws_session_token=session_token,
         )
-    return boto3.client("s3", **kwargs)
+    return aws.client("s3", **kwargs)
 
 
 def _friendly_error(e: Exception) -> str:

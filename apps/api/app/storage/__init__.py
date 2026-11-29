@@ -11,6 +11,7 @@ __all__ = [
     "S3Storage",
     "StorageConfigError",
     "StorageProvider",
+    "managed_storage",
     "storage_for",
 ]
 
@@ -71,15 +72,25 @@ def storage_for(
                 f"unknown STORAGE_BACKEND {settings.storage_backend!r} (use 'local' or 's3')"
             )
 
-        cfg = settings.s3
-        if not cfg.bucket:
-            raise StorageConfigError("STORAGE_BACKEND=s3 requires S3_BUCKET")
-        cache_key = (cfg.bucket, cfg.region, cfg.endpoint_url, cfg.key_prefix)
-        if cache_key not in _managed:
-            _managed[cache_key] = S3Storage.managed(
-                cfg.bucket,
-                region=cfg.region,
-                endpoint_url=cfg.endpoint_url,
-                key_prefix=cfg.key_prefix,
-            )
-        return _managed[cache_key]
+        return _managed_store(settings)
+
+
+def managed_storage(settings: Settings) -> S3Storage:
+    """
+    Our bucket's adapter, the one `storage_for` hands out. Building it blocks (boto3 reads its service models
+    from disk), so start-up builds it in a thread (app/state.py) and requests find it built.
+    """
+    with _lock:
+        return _managed_store(settings)
+
+
+def _managed_store(settings: Settings) -> S3Storage:
+    cfg = settings.s3
+    if not cfg.bucket:
+        raise StorageConfigError("STORAGE_BACKEND=s3 requires S3_BUCKET")
+    cache_key = (cfg.bucket, cfg.region, cfg.endpoint_url, cfg.key_prefix)
+    if cache_key not in _managed:
+        _managed[cache_key] = S3Storage.managed(
+            cfg.bucket, region=cfg.region, endpoint_url=cfg.endpoint_url, key_prefix=cfg.key_prefix
+        )
+    return _managed[cache_key]

@@ -29,7 +29,7 @@ from .ratelimit import RateLimiter
 from .realtime import RealtimeProvider
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .storage import LocalStorage, S3Storage, StorageProvider
+from .storage import LocalStorage, StorageProvider, managed_storage
 from .tenancy.google import GoogleVerifier, JwksGoogleVerifier
 from .tenancy.passwords import PasswordHasher
 from .tenancy.secretbox import SecretBox
@@ -191,9 +191,7 @@ def build_storage(settings: Settings) -> StorageProvider:
     """
     s3 = settings.s3
     if settings.storage_backend == "s3" and s3.bucket:
-        return S3Storage.managed(
-            s3.bucket, region=s3.region, endpoint_url=s3.endpoint_url, key_prefix=s3.key_prefix
-        )
+        return managed_storage(settings)
     if settings.storage_backend == "local":
         return LocalStorage(settings.data_dir / "objects", settings.dev_storage_secret)
     raise ConfigError(["STORAGE_BACKEND and S3_BUCKET do not describe a usable store"])

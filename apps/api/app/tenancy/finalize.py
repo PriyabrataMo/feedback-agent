@@ -26,7 +26,7 @@ from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 from typing import IO, Any, Final
 
-from ..http import parse_json
+from ..cpu import json_objects, off_loop
 from ..state import Services
 from .jobs import JobError
 from .media import MEDIA_TYPES
@@ -45,14 +45,6 @@ async def _spool() -> AsyncIterator[IO[bytes]]:
         yield tmp
     finally:
         await asyncio.to_thread(tmp.close)
-
-
-def _is_event(line: bytes) -> bool:
-    """One stored line that is a JSON object. A torn or stray line is skipped, so it cannot break the replay."""
-    try:
-        return isinstance(parse_json(line), dict)
-    except ValueError:
-        return False
 
 
 async def _stitch_media(
@@ -88,9 +80,10 @@ async def _compact_events(
         sep, count = b"", 0
         for key in segments:
             body = await storage.get_object(key) or b""
-            if lines := [line for line in body.split(b"\n") if _is_event(line)]:
-                await put(sep + b",".join(lines))
-                sep, count = b",", count + len(lines)
+            joined, n = await off_loop(json_objects, body)
+            if n:
+                await put(sep + joined)
+                sep, count = b",", count + n
         await put(b"]")
 
         def finish() -> int:

@@ -11,10 +11,12 @@ import asyncio
 import dataclasses
 import secrets
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import boto3
 import httpx
 import pytest
 from app_kit import (
@@ -46,7 +48,7 @@ from app.state import (
     open_services,
     settings_problems,
 )
-from app.storage import LocalStorage, S3Storage
+from app.storage import LocalStorage, S3Storage, reset_storage_cache, storage_for
 from app.tenancy.passwords import PasswordHasher
 from app.tenancy.secretbox import SecretBox, SecretError
 
@@ -72,7 +74,7 @@ def production(data_dir: Path, **over: Any) -> Settings:
 
 
 @pytest.fixture
-def aws_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def aws_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Fake credentials, so building an S3 client resolves nothing from the machine it runs on."""
     for name in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_ENDPOINT_URL", "AWS_CONFIG_FILE"):
         monkeypatch.delenv(name, raising=False)
@@ -80,6 +82,9 @@ def aws_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    reset_storage_cache()
+    yield
+    reset_storage_cache()
 
 
 @pytest.fixture
@@ -300,6 +305,17 @@ async def test_the_managed_store_is_our_bucket_with_the_configured_prefix(
     assert isinstance(built, S3Storage)
     assert built.bucket == "showbug-test"
     assert built._full("org/prj/ses/media/000001.webm") == "pilots/org/prj/ses/media/000001.webm"
+
+
+def test_requests_are_handed_the_managed_store_start_up_built(
+    tmp_path: Path, aws_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Building an S3 client reads boto3's models from disk: on a request that would block the event loop."""
+    settings = make_settings(tmp_path, storage_backend="s3", s3=S3Config(bucket="showbug-test"))
+    built = build_storage(settings)
+    monkeypatch.setattr(boto3, "client", lambda *_, **__: pytest.fail("built another S3 client"))
+    local = LocalStorage(tmp_path / "objects", "secret")
+    assert storage_for(local, "prj_1", settings=settings) is built
 
 
 @pytest.mark.parametrize(

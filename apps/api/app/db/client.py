@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from types import TracebackType
 from typing import Any, Final, Self
 
+import pymongo
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.client_session import AsyncClientSession
 from pymongo.errors import AutoReconnect, PyMongoError
@@ -64,6 +65,11 @@ class _Views:
 
     def system(self, purpose: str) -> SystemDb:
         return SystemDb(self._db, purpose_named(purpose), self._session)
+
+
+# A transaction's whole budget, its retries included. PyMongo alone retries a transient failure for two
+# minutes, so with MongoDB unreachable a request would wait that long; it gets a 503 well within this.
+TRANSACTION_TIMEOUT: Final = 30.0
 
 
 class Tx(_Views):
@@ -156,16 +162,18 @@ class Mongo(_Views):
             return await fn(Tx(self._db, session))
 
         try:
-            async with self._client.start_session() as session:
-                return await session.with_transaction(
-                    body,
-                    read_concern=ReadConcern("snapshot"),
-                    write_concern=WriteConcern("majority"),
-                )
+            with pymongo.timeout(TRANSACTION_TIMEOUT):
+                async with self._client.start_session() as session:
+                    return await session.with_transaction(
+                        body,
+                        read_concern=ReadConcern("snapshot"),
+                        write_concern=WriteConcern("majority"),
+                    )
         except PyMongoError as exc:
             # Failures that survived MongoDB's own retries: report "try again later", not a driver error.
             if (
-                isinstance(exc, AutoReconnect)
+                exc.timeout
+                or isinstance(exc, AutoReconnect)
                 or exc.has_error_label(TRANSIENT)
                 or exc.has_error_label(_UNKNOWN_COMMIT)
             ):
