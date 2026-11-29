@@ -195,7 +195,7 @@ export function SettingsView({ orgId }: { orgId: string }) {
           description="How long sessions are kept. Older sessions are deleted automatically, with their recording, replay, transcript, summary and delivery log. Tickets already created in Linear or GitHub stay where they are."
         >
           <Suspense fallback={<ListSkeleton rows={2} />}>
-            <RetentionSetting orgId={org.id} />
+            <RetentionSetting orgId={org.id} canChange={owner} />
           </Suspense>
         </Section>
       )}

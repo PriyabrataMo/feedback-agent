@@ -5,7 +5,8 @@ deletion"):
   abandon  a session that never ended is marked `abandoned` once its deadline plus a grace has passed, and its
            recording is finalised like any other (app/tenancy/finalize.py)
   expire   an organisation's sessions older than its retention are deleted, objects first. The retention is the
-           organisation's own (`orgs.retention_days`, 7 to 365) or the platform's `RETENTION_DAYS` (90)
+           organisation's own (`orgs.retention_days`: 10, 15, 30, 45, 60 or 90, or up to 365 set by
+           an operator), 90 when it has none
   purge    an organisation its owner deleted is purged once its grace period is over: every object under its
            prefix, then every row it owns. Until then an operator can bring it back (`restore-org`)
 
@@ -17,11 +18,16 @@ leases, retries and dead letters then apply. The handlers below are those jobs.
 import json
 import logging
 import time
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Container, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, Final
 
-from ..config import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, Settings
+from ..config import (
+    DEFAULT_RETENTION_DAYS,
+    MAX_RETENTION_DAYS,
+    MIN_RETENTION_DAYS,
+    RETENTION_CHOICES,
+)
 from ..db import DuplicateKey, TenancyViolation, Tx
 from ..state import Services
 from . import audit
@@ -45,55 +51,86 @@ PAGE: Final = 200  # rows the scheduler reads at a time
 # --- retention ---------------------------------------------------------------------------------------
 
 
-def retention_days(settings: Settings, org: Mapping[str, Any]) -> int:
+def retention_days(org: Mapping[str, Any]) -> int:
     chosen = org.get("retention_days")
-    return chosen if isinstance(chosen, int) else settings.retention_days
+    if isinstance(chosen, bool) or not isinstance(chosen, int):
+        return DEFAULT_RETENTION_DAYS
+    return min(max(chosen, MIN_RETENTION_DAYS), MAX_RETENTION_DAYS)
 
 
-def retention_view(settings: Settings, org: Mapping[str, Any]) -> dict[str, Any]:
-    """What the dashboard's settings page needs: the value, whether it is the org's own, its range, and the
-    grace period of a deletion (so the screen never states a number of its own)."""
+def retention_view(org: Mapping[str, Any]) -> dict[str, Any]:
+    """What the dashboard's settings page needs: the value, the choices an owner has, whether an operator set one
+    outside them (`custom`), and the grace period of a deletion (so the screen never states a number of its own)."""
+    days = retention_days(org)
     return {
-        "retentionDays": retention_days(settings, org),
-        "custom": isinstance(org.get("retention_days"), int),
-        "default": settings.retention_days,
-        "min": MIN_RETENTION_DAYS,
-        "max": MAX_RETENTION_DAYS,
+        "retentionDays": days,
+        "choices": list(RETENTION_CHOICES),
+        "custom": days not in RETENTION_CHOICES,
+        "default": DEFAULT_RETENTION_DAYS,
         "deletionGraceDays": DELETION_GRACE.days,
     }
+
+
+def _valid_days(days: object, allowed: Container[int]) -> int:
+    if isinstance(days, bool) or not isinstance(days, int) or days not in allowed:
+        raise Invalid("invalid_retention")
+    return days
+
+
+async def _store_retention(
+    services: Services, scope: OrgScope, days: int, **who: Any
+) -> dict[str, Any] | None:
+    """Sets the org's retention and audits it in one transaction. None: there is no such organisation."""
+    now = services.clock.now()
+
+    async def body(tx: Tx) -> dict[str, Any] | None:
+        orgs = tx.org(scope).coll("orgs")
+        org = await orgs.find_one({})
+        if org is None:
+            return None
+        await orgs.update_one({}, {"$set": {"retention_days": days, "updated_at": now}})
+        await audit.record(
+            tx,
+            scope,
+            action="org.retention_changed",
+            at=now,
+            meta={"days": days, "previous": retention_days(org)},
+            **who,
+        )
+        return {**org, "retention_days": days}
+
+    org = await services.mongo.transaction(body)
+    return None if org is None else retention_view(org)
 
 
 async def set_retention(
     services: Services, actor: Actor, access: OrgAccess, days: object
 ) -> dict[str, Any]:
-    """`days` null goes back to the platform's default. Shortening it deletes sooner: the next run expires what is older."""
-    if days is not None and (
-        isinstance(days, bool)
-        or not isinstance(days, int)
-        or not MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS
-    ):
-        raise Invalid("invalid_retention")
-    now = services.clock.now()
-    update: dict[str, Any] = {"$set": {"updated_at": now}}
-    if days is None:
-        update["$unset"] = {"retention_days": ""}
-    else:
-        update["$set"]["retention_days"] = days
+    """The owner's choice: one of `RETENTION_CHOICES`, nothing else. Shortening it deletes sooner: the next run
+    expires what is older."""
+    chosen = _valid_days(days, RETENTION_CHOICES)
+    view = await _store_retention(
+        services, access.scope, chosen, actor_id=actor.user_id, via=actor.via
+    )
+    if view is None:
+        raise NotFound()
+    return view
 
-    async def body(tx: Tx) -> None:
-        await tx.org(access.scope).coll("orgs").update_one({}, update)
-        await audit.record(
-            tx,
-            access.scope,
-            actor_id=actor.user_id,
-            via=actor.via,
-            action="org.retention_changed",
-            at=now,
-            meta={"days": days},
-        )
 
-    await services.mongo.transaction(body)
-    return retention_view(services.settings, {"retention_days": days})
+async def operator_set_retention(
+    services: Services, org_id: str, days: object
+) -> dict[str, Any] | None:
+    """Operator (`set-retention`): any whole number of days up to `MAX_RETENTION_DAYS`, for an organisation that asked
+    for longer. The owner then sees it as custom and can only go back to one of the choices. None: no such org."""
+    chosen = _valid_days(days, range(MIN_RETENTION_DAYS, MAX_RETENTION_DAYS + 1))
+    return await _store_retention(
+        services,
+        OrgScope(org_id),
+        chosen,
+        actor_id="cli",
+        actor_type="operator",
+        via={"type": "operator", "id": "cli"},
+    )
 
 
 # --- deleting an organisation --------------------------------------------------------------------------
@@ -211,7 +248,7 @@ async def expire(services: Services, doc: Mapping[str, Any]) -> bool:
     org = await services.mongo.org(scope).coll("orgs").find_one({})
     if org is None or org["status"] != "active":
         return True
-    days = retention_days(services.settings, org)
+    days = retention_days(org)
     cutoff = services.clock.now() - timedelta(days=days)
     sessions = services.mongo.org(scope).coll("sessions")
     stop = time.monotonic() + EXPIRE_BUDGET

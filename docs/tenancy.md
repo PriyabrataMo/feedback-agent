@@ -331,7 +331,7 @@ role gets `403`.
 | `DELETE …/sessions/{id}` | admin, signed in (no API token) | erases one session, see "Tenant lifecycle and deletion"; `204`, a second call is `404` |
 
 Dashboard-only routes, outside the machine API's document (signed-in people, never an API token):
-`GET` and `PUT …/retention` (admin; the org's retention in days, `{"days": null}` for the platform's default) and
+`GET …/retention` (admin) and `PUT …/retention` (owner; `{"days": 10 | 15 | 30 | 45 | 60 | 90}`, anything else `422`) and
 `DELETE /api/v1/orgs/{org}` (owner; the body `{"confirm": "<the org's slug>"}`; `202`), see "Tenant lifecycle and
 deletion". `GET …/sessions/{id}/media` and `…/events` take `?redirect=true` (see "Recordings after the session").
 
@@ -472,8 +472,13 @@ are switched off" and is tried again when the switch is back on. Finalising a re
 - **Abandoned sessions.** An `active` session whose deadline plus one hour has passed (the hour `/end` is still
   accepted, `routes/sdk.py` `END_GRACE`) is marked `abandoned`, its `ended_at` set to its deadline, and its
   `finalize` job queued, in one transaction.
-- **Retention.** An organisation keeps its sessions for `orgs.retention_days` (7 to 365; unset means the platform's
-  `RETENTION_DAYS`, 90). A daily `expire` job per active org deletes the sessions that started longer ago than that
+- **Retention.** Up to 90 days on every plan, longer on request. An organisation keeps its sessions for
+  `orgs.retention_days`, 90 days for every organisation until its owner picks another. The owner picks 10, 15, 30,
+  45, 60 or 90 days in Settings → Data retention (the API refuses anything else with `422 invalid_retention`), and
+  every change is an `org.retention_changed` audit event with the new and previous days. Longer, up to 365 days, is
+  only for an operator: `python -m app.cli set-retention <org_id> <days>`, audited with the actor and `via`
+  `operator`. The settings page then shows "Custom: N days, set by Showbug", read-only, and the owner can only go
+  back to one of the six. A daily `expire` job per active org deletes the sessions that started longer ago than that
   and are not `active`: their objects first, then in one transaction their rows and delivery logs, 50 at a time
   within a minute, handing the rest back to the queue. One audit event per run, `sessions.expired`, actor
   `system`/`retention`, with the counts. Shortening the retention deletes sooner, on the next run. The storage

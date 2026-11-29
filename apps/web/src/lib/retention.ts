@@ -3,36 +3,37 @@
  * deleting the organisation does (apps/api, `GET /api/v1/orgs/{org}/retention`).
  */
 export type Retention = {
-  /** Days a session is kept: the organisation's own setting, or the platform's default. */
+  /** Days a session is kept: the organisation's own setting, 90 until its owner picks another. */
   retentionDays: number;
-  /** Whether `retentionDays` is the organisation's own setting rather than the default. */
+  /** What an owner may pick: 10, 15, 30, 45, 60 and 90 days. The API refuses anything else. */
+  choices: number[];
+  /** A longer retention an operator set on request (outside `choices`). The owner can only go back to a choice. */
   custom: boolean;
   default: number;
-  min: number;
-  max: number;
   /** Days between a deletion being asked for and the data being erased. The API decides it, so no screen says its own. */
   deletionGraceDays: number;
 };
 
+export const SUPPORT_EMAIL = "support@showbugai.com";
+
 export const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** What the retention field holds, as a number of days within the range the API allows, or why it is not one. */
-export function parseDays(
-  text: string,
-  { min, max }: Pick<Retention, "min" | "max">,
-): { ok: true; days: number } | { ok: false; error: string } {
-  const trimmed = text.trim();
-  // Digits only: a number input also hands over "7.5", "1e2", "-3" and "", none of which is a number of days.
-  const days = /^\d{1,4}$/.test(trimmed) ? Number(trimmed) : NaN;
-  if (!Number.isInteger(days) || days < min || days > max) {
-    return {
-      ok: false,
-      error: `Enter a whole number of days from ${min} to ${max}.`,
-    };
-  }
-  return { ok: true, days };
+/** How the settings page states the retention: a longer one an operator set says so. */
+export function describeRetention({
+  retentionDays,
+  custom,
+}: Pick<Retention, "retentionDays" | "custom">): string {
+  const days = plural(retentionDays, "day");
+  return custom ? `Custom: ${days}, set by Showbug` : days;
 }
+
+/** What the owner is asked before a shorter retention: it deletes reports, and that cannot be taken back. */
+export const loweringWarning = (days: number) =>
+  `Reports older than ${plural(days, "day")} will be deleted within a day. This can't be undone.`;
+
+/** Whether picking `next` deletes anything sooner, so the change has to be confirmed first. */
+export const lowers = (current: number, next: number) => next < current;
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const WHEN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;

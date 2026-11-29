@@ -153,8 +153,8 @@ export async function renameOrg(orgId: string, name: string) {
   );
 }
 
-/** `null` goes back to the platform's default. Admins and owners; the API decides. */
-export async function setRetention(orgId: string, days: number | null) {
+/** One of the retention's choices. Owners only; the API decides. */
+export async function setRetention(orgId: string, days: number) {
   return attempt(() =>
     authed<Retention>(`/orgs/${seg(orgId)}/retention`, {
       method: "PUT",

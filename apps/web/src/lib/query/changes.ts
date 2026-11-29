@@ -122,8 +122,8 @@ export const changes = {
       invalidate: [Q.me().key, audit(o)],
     }),
 
-  /** `null` goes back to the default. The page shows the answer once the read refreshes: the API may refuse it. */
-  setRetention: (o: string, days: number | null) =>
+  /** The page shows the answer once the read refreshes: the API may refuse it. */
+  setRetention: (o: string, days: number) =>
     change({
       name: "setRetention",
       work: () => setRetention(o, days),

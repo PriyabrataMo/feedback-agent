@@ -182,7 +182,7 @@ const MESSAGES: Record<string, string> = {
     "The sign-in attempt expired or was opened in another browser. Try again.",
   oauth_denied: "Sign-in was cancelled.",
   invalid_retention:
-    "Retention must be a whole number of days within the allowed range.",
+    "Retention must be 10, 15, 30, 45, 60 or 90 days. For longer, contact support.",
   confirmation_mismatch:
     "That is not the organisation's slug. Type it exactly as shown.",
   oauth_exchange: "Google did not complete the sign-in. Try again.",

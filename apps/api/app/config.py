@@ -6,8 +6,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 API_ROOT = Path(__file__).resolve().parent.parent  # apps/api
-# The range an organisation may keep its recordings for (docs/tenancy.md, "Retention").
-MIN_RETENTION_DAYS = 7
+# How long an organisation may keep its recordings (docs/tenancy.md, "Retention"): an owner picks one of the choices,
+# and only an operator (`python -m app.cli set-retention`) sets a longer one, up to the maximum. The storage bucket's
+# lifecycle rule (infra/aws/storage.cfn.yaml, RetentionDays, 400) is the backstop and must stay longer than the maximum.
+RETENTION_CHOICES = (10, 15, 30, 45, 60, 90)
+DEFAULT_RETENTION_DAYS = 90
+MIN_RETENTION_DAYS = 10
 MAX_RETENTION_DAYS = 365
 
 
@@ -93,10 +97,6 @@ class Settings:
     # Salt of the hash that stands in for a client address in the per-address session limit. It is the waitlist's
     # salt (WAITLIST_IP_SALT) when one is set, so one secret salts both; without it DEV_STORAGE_SECRET does.
     ip_hash_salt: str | None = field(default=None, repr=False)
-    # Days a recorded session is kept before the worker deletes it, for an organisation that has not chosen its
-    # own. The storage bucket's lifecycle rule (infra/aws/storage.cfn.yaml, RetentionDays) is the backstop and
-    # must be longer than the longest retention an organisation may pick, or it deletes recordings first.
-    retention_days: int = 90
     # Whether finalising a recording deletes the chunks and segments it was made from. Off, the originals stay until
     # retention removes the session, so the previous build (which reads them) still plays every recording after a
     # rollback: the expand half of expand and contract. Turn it on once that build can no longer be rolled back to.
@@ -177,10 +177,6 @@ class Settings:
             org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
             platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
             ip_hash_salt=_opt("WAITLIST_IP_SALT"),
-            retention_days=min(
-                max(int(os.environ.get("RETENTION_DAYS") or 90), MIN_RETENTION_DAYS),
-                MAX_RETENTION_DAYS,
-            ),
             finalize_drops_sources=(os.environ.get("FINALIZE_DROP_SOURCES") or "").strip().lower()
             in ("1", "on", "true", "yes"),
             lifecycle=(os.environ.get("LIFECYCLE") or "").strip().lower()

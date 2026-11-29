@@ -174,14 +174,15 @@ async def rename_org(
 
 
 @router.get("/orgs/{org_id}/retention", include_in_schema=False)
-async def get_retention(access: OrgAdmin, services: ServicesDep) -> dict[str, Any]:
-    return lifecycle.retention_view(services.settings, access.org)
+async def get_retention(access: OrgAdmin) -> dict[str, Any]:
+    return lifecycle.retention_view(access.org)
 
 
 @router.put("/orgs/{org_id}/retention", include_in_schema=False)
 async def set_retention(
-    body: Body, access: OrgAdmin, actor: ActorDep, services: ServicesDep
+    body: Body, access: OrgOwner, actor: ActorDep, services: ServicesDep
 ) -> dict[str, Any]:
+    """Owner only, and only one of the choices (a longer retention is the operator's: app/cli.py set-retention)."""
     return await lifecycle.set_retention(services, actor, access, body.get("days"))
 
 

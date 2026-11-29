@@ -33,10 +33,16 @@ export default function FaqPage() {
 
       <Section id="retention" title="How long is it kept?">
         <p>
-          Recordings and replays are deleted automatically{" "}
-          <strong>30 days</strong> after upload. After that the session’s page
-          still shows its summary, transcript and diagnostics, without video or
-          replay.
+          Up to <strong>90 days</strong> on every plan, and 90 days unless you
+          choose less. An owner picks 10, 15, 30, 45, 60 or 90 days in{" "}
+          <strong>Settings → Data retention</strong>. Older sessions are deleted
+          automatically within a day, with their recording, replay, transcript,
+          summary and ticket log. Tickets already created in Linear or GitHub
+          stay where they are.
+        </p>
+        <p>
+          Need longer? Longer retention is available on request:{" "}
+          <A href="mailto:support@showbugai.com">contact us</A>.
         </p>
       </Section>
 

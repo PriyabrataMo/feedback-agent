@@ -1,45 +1,46 @@
 import { expect, test } from "bun:test";
 import { actorLabel } from "../src/lib/audit-text";
 import {
+  SUPPORT_EMAIL,
   deletedPath,
-  parseDays,
+  describeRetention,
+  lowers,
+  loweringWarning,
   plural,
   readDeleted,
 } from "../src/lib/retention";
 
-const RANGE = { min: 7, max: 365 };
-
-test("the retention field holds a whole number of days inside the range", () => {
-  for (const text of ["7", "30", " 90 ", "365", "0090"]) {
-    expect(parseDays(text, RANGE)).toEqual({ ok: true, days: Number(text) });
-  }
-  const refused = {
-    ok: false,
-    error: "Enter a whole number of days from 7 to 365.",
-  };
-  // Below, above, not whole, not plain digits, empty: a number input hands over every one of these.
-  for (const text of [
-    "6",
-    "366",
-    "7.5",
-    "1e2",
-    "-30",
-    "+30",
-    "",
-    "   ",
-    "abc",
-    "３０",
-    "99999",
-  ]) {
-    expect(parseDays(text, RANGE)).toEqual(refused);
-  }
+test("the retention reads as its days, and a longer one an operator set says so", () => {
+  expect(describeRetention({ retentionDays: 90, custom: false })).toBe(
+    "90 days",
+  );
+  expect(describeRetention({ retentionDays: 10, custom: false })).toBe(
+    "10 days",
+  );
+  expect(describeRetention({ retentionDays: 180, custom: true })).toBe(
+    "Custom: 180 days, set by Showbug",
+  );
+  expect(describeRetention({ retentionDays: 365, custom: true })).toBe(
+    "Custom: 365 days, set by Showbug",
+  );
 });
 
-test("the range in the message is the one the API gave", () => {
-  expect(parseDays("1", { min: 14, max: 180 })).toEqual({
-    ok: false,
-    error: "Enter a whole number of days from 14 to 180.",
-  });
+test("lowering the retention is confirmed with what it deletes, raising it or keeping it is not", () => {
+  expect(lowers(90, 30)).toBe(true);
+  expect(lowers(15, 10)).toBe(true);
+  expect(lowers(180, 90)).toBe(true); // from an operator's custom value back to a choice
+  expect(lowers(30, 90)).toBe(false);
+  expect(lowers(45, 45)).toBe(false);
+  expect(loweringWarning(30)).toBe(
+    "Reports older than 30 days will be deleted within a day. This can't be undone.",
+  );
+  expect(loweringWarning(10)).toBe(
+    "Reports older than 10 days will be deleted within a day. This can't be undone.",
+  );
+});
+
+test("longer retention is asked for at the support address", () => {
+  expect(SUPPORT_EMAIL).toBe("support@showbugai.com");
 });
 
 test("a count of days is worded for one and for many", () => {

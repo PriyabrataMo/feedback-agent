@@ -34,8 +34,8 @@ Parameters:
     Description: >-
       The backstop, not the policy. Objects are deleted this many days after they were written, for the
       whole bucket, whatever the API does. The API's worker deletes a session, objects and rows, when it is
-      older than its organisation's retention (7 to 365 days, default 90: RETENTION_DAYS), so this must be
-      LONGER than the longest retention an organisation may pick, or the bucket deletes recordings that the
+      older than its organisation's retention (up to 90 days, or up to 365 set by an operator), so this must
+      be LONGER than the longest retention an organisation may have, or the bucket deletes recordings that the
       dashboard still lists. 400 covers the 365-day maximum. It does not touch MongoDB.
 
   EnableVersioning:

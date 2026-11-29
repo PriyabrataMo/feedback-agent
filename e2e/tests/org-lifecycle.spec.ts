@@ -20,89 +20,139 @@ const toast = (page: Page, text: string) =>
 const retention = (token: string, org: Org) =>
   call(`/orgs/${org.id}/retention`, { token });
 
+const CHOICES = [
+  "10 days",
+  "15 days",
+  "30 days",
+  "45 days",
+  "60 days",
+  "90 days",
+];
+
 test.describe("data retention", () => {
-  test("an owner sets how long sessions are kept, and can go back to the default @local", async ({
+  test("an owner picks one of six periods, confirms before lowering it, and every change is audited @local", async ({
     owner,
   }) => {
     const { page, org, user } = owner;
     await page.goto(`${owner.dash}/settings`);
     const card = section(page, "Data retention");
     const days = card.getByLabel("Keep sessions for");
+    const update = card.getByRole("button", { name: "Update retention" });
     await expect(days).toHaveValue("90");
-    await expect(card).toContainText("The default for every organisation.");
+    await expect(days.locator("option")).toHaveText(CHOICES);
+    await expect(update).toBeDisabled(); // nothing to change yet
     await expect(
-      card.getByRole("button", { name: "Use the default" }),
-    ).toHaveCount(0);
+      card.getByRole("link", { name: "Contact us" }),
+    ).toHaveAttribute("href", "mailto:support@showbugai.com");
+    await expect(card).toContainText("Need longer? Contact us");
 
-    await act.fill(days, "30");
-    await act.click(card.getByRole("button", { name: "Update retention" }));
-    await expect(toast(page, "Retention updated")).toBeVisible();
-    await expect(card).toContainText(
-      "This organisation's own setting. The default is 90 days.",
+    // Lowering it deletes reports: it asks first, and Cancel changes nothing.
+    await act.select(days, "30");
+    await act.click(update);
+    const dialog = page.getByRole("dialog", {
+      name: "Keep sessions for 30 days?",
+    });
+    await expect(dialog).toContainText(
+      "Reports older than 30 days will be deleted within a day. This can't be undone.",
     );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await retention(user.token, org)).toMatchObject({
+      retentionDays: 90,
+    });
+
+    await act.click(update);
+    await dialog.getByRole("button", { name: "Lower retention" }).click();
+    await expect(toast(page, "Retention updated")).toBeVisible();
+    await expect(dialog).toBeHidden();
     expect(await retention(user.token, org)).toMatchObject({
       retentionDays: 30,
-      custom: true,
-      default: 90,
+      custom: false,
     });
 
-    // It is kept, and the audit log says who changed it.
-    await page.reload();
-    await expect(days).toHaveValue("30");
-    const log = section(page, "Audit log");
-    await expect(
-      log.getByRole("row", { name: /org\.retention_changed/ }),
-    ).toContainText("QA owner");
+    // Raising it deletes nothing, so it does not ask.
+    await act.select(days, "60");
+    await act.click(update);
+    await expect(toast(page, "Retention updated").last()).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect
+      .poll(async () => (await retention(user.token, org)).retentionDays)
+      .toBe(60);
 
-    await act.click(
-      card.getByRole("button", { name: "Use the default (90 days)" }),
-    );
-    await expect(toast(page, "Using the default retention")).toBeVisible();
-    await expect(days).toHaveValue("90");
-    await expect(
-      card.getByRole("button", { name: "Use the default" }),
-    ).toHaveCount(0);
+    // It is kept, and the audit log says who changed it, once per change.
+    await page.reload();
+    await expect(days).toHaveValue("60");
+    const log = section(page, "Audit log");
+    const rows = log.getByRole("row", { name: /org\.retention_changed/ });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("QA owner");
+  });
+
+  test("the API takes only the six periods, from an owner, and nothing changes otherwise @local", async ({
+    owner,
+  }) => {
+    const { org, user } = owner;
+    const put = (token: string, days: unknown) =>
+      call(`/orgs/${org.id}/retention`, {
+        token,
+        method: "PUT",
+        body: { days },
+      });
+    for (const days of [7, 20, 120, 365, null, "30"]) {
+      await expect(put(user.token, days)).rejects.toMatchObject({
+        status: 422,
+        body: { error: { code: "invalid_retention" } },
+      });
+    }
+    const admin = await addMember(user, org.id, "admin");
+    await expect(put(admin.token, 30)).rejects.toMatchObject({ status: 403 });
     expect(await retention(user.token, org)).toMatchObject({
       retentionDays: 90,
       custom: false,
     });
   });
 
-  test("a retention outside 7 to 365 days is refused with the reason, and nothing changes @local", async ({
+  test("a longer retention an operator set shows as custom, and the owner can only go back to one of the six @local", async ({
     owner,
+    db,
   }) => {
     const { page, org, user } = owner;
+    await db.setRetention(org.id, 180);
     await page.goto(`${owner.dash}/settings`);
     const card = section(page, "Data retention");
     const days = card.getByLabel("Keep sessions for");
-    await act.fill(days, "3");
-    for (const bad of ["3", "400", "7.5", ""]) {
-      await days.fill(bad);
-      await card.getByRole("button", { name: "Update retention" }).click();
-      await expect(card.getByRole("alert")).toHaveText(
-        "Enter a whole number of days from 7 to 365.",
-      );
-    }
+    const update = card.getByRole("button", { name: "Update retention" });
+    await expect(card.getByTestId("retention-current")).toHaveText(
+      "Custom: 180 days, set by Showbug",
+    );
+    // Nothing is chosen, and 180 is not one of the options: the owner cannot set it again.
+    await expect(days).toHaveValue("");
+    await expect(days.locator("option:not([disabled])")).toHaveText(CHOICES);
+    await expect(update).toBeDisabled();
+
+    // Every choice is shorter than 180 days, so going back asks first.
+    await act.select(days, "90");
+    await act.click(update);
+    const dialog = page.getByRole("dialog", {
+      name: "Keep sessions for 90 days?",
+    });
+    await expect(dialog).toContainText(
+      "Reports older than 90 days will be deleted within a day. This can't be undone.",
+    );
+    await dialog.getByRole("button", { name: "Lower retention" }).click();
+    await expect(toast(page, "Retention updated")).toBeVisible();
+    await expect(card.getByTestId("retention-current")).toHaveCount(0);
+    await expect(days).toHaveValue("90");
     expect(await retention(user.token, org)).toMatchObject({
       retentionDays: 90,
       custom: false,
     });
-    // The page is not the only gate: the API refuses the same values.
-    await expect(
-      call(`/orgs/${org.id}/retention`, {
-        token: user.token,
-        method: "PUT",
-        body: { days: 400 },
-      }),
-    ).rejects.toMatchObject({
-      status: 422,
-      body: { error: { code: "invalid_retention" } },
-    });
   });
 
-  test("only admins and owners see the setting @local", async ({
+  test("admins see the retention read-only, viewers and members not at all @local", async ({
     owner,
     as,
+    db,
   }) => {
     for (const role of ["viewer", "member"] as const) {
       const theirs = await as(await addMember(owner.user, owner.org.id, role));
@@ -118,12 +168,18 @@ test.describe("data retention", () => {
     const admin = await as(await addMember(owner.user, owner.org.id, "admin"));
     await admin.goto(`${owner.dash}/settings`);
     const card = section(admin, "Data retention");
-    await act.fill(card.getByLabel("Keep sessions for"), "45");
-    await act.click(card.getByRole("button", { name: "Update retention" }));
-    await expect(toast(admin, "Retention updated")).toBeVisible();
-    expect(await retention(owner.user.token, owner.org)).toMatchObject({
-      retentionDays: 45,
-    });
+    await expect(card.getByTestId("retention-current")).toHaveText("90 days");
+    await expect(card).toContainText("Only an owner can change it.");
+    await expect(card.getByLabel("Keep sessions for")).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: "Update retention" }),
+    ).toHaveCount(0);
+
+    await db.setRetention(owner.org.id, 365);
+    await admin.reload();
+    await expect(card.getByTestId("retention-current")).toHaveText(
+      "Custom: 365 days, set by Showbug",
+    );
   });
 });
 
@@ -160,7 +216,7 @@ test.describe("deleting an organisation", () => {
     await expect(
       admin.getByRole("heading", { level: 1, name: "Settings" }),
     ).toBeVisible();
-    // An admin may change the retention, not delete the organisation.
+    // An admin may see the retention, not delete the organisation.
     await expect(
       admin.getByRole("heading", { name: "Data retention" }),
     ).toBeVisible();

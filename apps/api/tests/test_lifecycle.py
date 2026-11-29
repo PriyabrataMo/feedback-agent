@@ -4,8 +4,10 @@ outcomes, retention and the job that expires old sessions, abandoned sessions, d
 grace period, and the scheduler that asks for all of it. The database is real and so is the worker.
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -16,13 +18,14 @@ import pytest_asyncio
 from app_kit import MemoryStorage, api_client, assert_error, bearer, make_platform_app
 from tenancy_kit import NOW, ManualClock, World, add_member
 
-from app import config
+from app import cli, config
 from app.config import Settings
 from app.integrations.queue import LEASE, Queue, new_delivery
 from app.integrations.worker import DeliveryWorker
 from app.routes import sdk
 from app.state import Services
 from app.tenancy import lifecycle
+from app.tenancy.errors import Invalid
 from app.tenancy.jobs import MAX_ATTEMPTS, JobError, expire_job, finalize_job, process
 from app.tenancy.scope import ProjectScope
 
@@ -202,46 +205,92 @@ def org_url(world: World, tail: str = "") -> str:
     return f"/api/v1/orgs/{world.a.org_id}{tail}"
 
 
-async def test_the_platform_default_applies_until_an_org_chooses_its_own(
-    services: Services, world: World
+CHOICES = [10, 15, 30, 45, 60, 90]
+
+
+def view(days: int, *, custom: bool = False) -> dict[str, Any]:
+    return {
+        "retentionDays": days,
+        "choices": CHOICES,
+        "custom": custom,
+        "default": 90,
+        "deletionGraceDays": 7,
+    }
+
+
+async def retention_events(world: World) -> list[dict[str, Any]]:
+    return (
+        await world.raw["audit_events"]
+        .find({"action": "org.retention_changed"})
+        .sort("at", 1)
+        .to_list()
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (None, 90),
+        (30, 30),
+        (90, 90),
+        (200, 200),
+        (365, 365),
+        (7, 10),
+        (9999, 365),
+        (True, 90),
+        ("30", 90),
+    ],
+)
+def test_an_org_keeps_its_sessions_90_days_until_its_own_retention_says_otherwise(
+    stored: Any, expected: int
 ) -> None:
-    org = await world.raw["orgs"].find_one({"_id": world.a.org_id})
-    assert lifecycle.retention_days(services.settings, org) == 90
-    assert lifecycle.retention_days(services.settings, {**org, "retention_days": 30}) == 30
+    org = {} if stored is None else {"retention_days": stored}
+    assert lifecycle.retention_days(org) == expected
 
 
-async def test_an_admin_reads_and_sets_the_retention_and_it_is_audited(
+async def test_a_new_org_and_an_existing_org_without_a_setting_both_get_90_days(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
+    got = await client.get(org_url(world, "/retention"), headers=bearer(world.a.token))
+    assert got.status_code == 200 and got.json() == view(90)
+
+
+@pytest.mark.parametrize("days", CHOICES)
+async def test_the_owner_may_pick_each_of_the_six_and_every_change_is_audited(
+    client: httpx.AsyncClient, world: World, days: int
+) -> None:
+    auth = bearer(world.a.token)
+    put = await client.put(org_url(world, "/retention"), json={"days": days}, headers=auth)
+    assert put.status_code == 200 and put.json() == view(days)
+    assert (await client.get(org_url(world, "/retention"), headers=auth)).json() == view(days)
+    assert (await world.raw["orgs"].find_one({"_id": world.a.org_id}))["retention_days"] == days
+    [event] = await retention_events(world)
+    assert event["actor"] == {"type": "user", "id": world.a.user_id}
+    assert event["meta"] == {"days": days, "previous": 90}
+    assert "via" not in event
+
+
+async def test_each_change_is_its_own_audit_event_with_what_it_was_before(
     client: httpx.AsyncClient, world: World
 ) -> None:
     auth = bearer(world.a.token)
-    got = await client.get(org_url(world, "/retention"), headers=auth)
-    assert got.json() == {
-        "retentionDays": 90,
-        "custom": False,
-        "default": 90,
-        "min": 7,
-        "max": 365,
-        "deletionGraceDays": 7,
-    }
-    put = await client.put(org_url(world, "/retention"), json={"days": 30}, headers=auth)
-    assert put.status_code == 200 and put.json()["retentionDays"] == 30
-    assert put.json()["custom"] is True
-    assert (await client.get(org_url(world, "/retention"), headers=auth)).json()[
-        "retentionDays"
-    ] == 30
-    row = await world.raw["orgs"].find_one({"_id": world.a.org_id})
-    assert row["retention_days"] == 30
-    event = await world.raw["audit_events"].find_one({"action": "org.retention_changed"})
-    assert event["actor"] == {"type": "user", "id": world.a.user_id} and event["meta"] == {
-        "days": 30
-    }
-    reset = await client.put(org_url(world, "/retention"), json={"days": None}, headers=auth)
-    assert (reset.json()["retentionDays"], reset.json()["custom"]) == (90, False)
-    assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
+    for days in (30, 10, 90):
+        assert (
+            await client.put(org_url(world, "/retention"), json={"days": days}, headers=auth)
+        ).status_code == 200
+    metas = [e["meta"] for e in await retention_events(world)]
+    assert metas == [
+        {"days": 30, "previous": 90},
+        {"days": 10, "previous": 30},
+        {"days": 90, "previous": 10},
+    ]
 
 
-@pytest.mark.parametrize("days", [0, 6, 366, -5, "30", True, 1.5, [], {}])
-async def test_a_retention_outside_the_range_is_refused(
+@pytest.mark.parametrize(
+    "days", [None, 0, 7, 14, 20, 31, 91, 120, 365, 366, -5, "30", True, 30.0, 1.5, [], {}]
+)
+async def test_anything_but_the_six_is_refused_with_422_and_nothing_changes(
     client: httpx.AsyncClient, world: World, days: Any
 ) -> None:
     put = await client.put(
@@ -249,23 +298,30 @@ async def test_a_retention_outside_the_range_is_refused(
     )
     assert_error(put, 422, "invalid_retention")
     assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
+    assert await retention_events(world) == []
 
 
-async def test_only_signed_in_admins_and_owners_may_change_the_retention(
+async def test_a_body_without_days_is_refused(client: httpx.AsyncClient, world: World) -> None:
+    put = await client.put(org_url(world, "/retention"), json={}, headers=bearer(world.a.token))
+    assert_error(put, 422, "invalid_retention")
+
+
+async def test_only_a_signed_in_owner_may_change_the_retention_and_an_admin_may_read_it(
     client: httpx.AsyncClient, world: World
 ) -> None:
     admin = await add_member(world.raw, world.a, "admin")
     member = await add_member(world.raw, world.a, "member")
     url = org_url(world, "/retention")
-    assert (
-        await client.put(url, json={"days": 14}, headers=bearer(admin.token))
-    ).status_code == 200
+    assert (await client.get(url, headers=bearer(admin.token))).json() == view(90)
     assert_error(
-        await client.put(url, json={"days": 14}, headers=bearer(member.token)), 403, "forbidden"
+        await client.put(url, json={"days": 15}, headers=bearer(admin.token)), 403, "forbidden"
+    )
+    assert_error(
+        await client.put(url, json={"days": 15}, headers=bearer(member.token)), 403, "forbidden"
     )
     assert_error(await client.get(url, headers=bearer(member.token)), 403, "forbidden")
-    assert_error(await client.put(url, json={"days": 14}), 401, "unauthenticated")
-    other = await client.put(url, json={"days": 14}, headers=bearer(world.b.token))
+    assert_error(await client.put(url, json={"days": 15}), 401, "unauthenticated")
+    other = await client.put(url, json={"days": 15}, headers=bearer(world.b.token))
     assert_error(other, 404, "not_found")  # another org's owner
     made = await client.post(
         org_url(world, "/tokens"),
@@ -275,8 +331,94 @@ async def test_only_signed_in_admins_and_owners_may_change_the_retention(
     token = made.json()["token"]
     # an API token may hold org:write, but this is the dashboard's own setting
     assert_error(
-        await client.put(url, json={"days": 14}, headers=bearer(token)), 403, "session_required"
+        await client.put(url, json={"days": 15}, headers=bearer(token)), 403, "session_required"
     )
+    assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
+
+
+@pytest.mark.parametrize("days", [91, 120, 180, 365])
+async def test_an_operator_sets_a_longer_retention_that_the_page_shows_as_custom(
+    client: httpx.AsyncClient, services: Services, world: World, days: int
+) -> None:
+    got = await lifecycle.operator_set_retention(services, world.a.org_id, days)
+    assert got == view(days, custom=True)
+    read = await client.get(org_url(world, "/retention"), headers=bearer(world.a.token))
+    assert read.json() == view(days, custom=True)
+    [event] = await retention_events(world)
+    assert event["actor"] == {"type": "operator", "id": "cli"}
+    assert event["via"] == {"type": "operator", "id": "cli"}
+    assert event["meta"] == {"days": days, "previous": 90}
+
+
+async def test_after_an_override_the_owner_can_only_go_back_to_one_of_the_six(
+    client: httpx.AsyncClient, services: Services, world: World
+) -> None:
+    await lifecycle.operator_set_retention(services, world.a.org_id, 180)
+    auth = bearer(world.a.token)
+    for days in (180, 200, 365):
+        assert_error(
+            await client.put(org_url(world, "/retention"), json={"days": days}, headers=auth),
+            422,
+            "invalid_retention",
+        )
+    assert (await world.raw["orgs"].find_one({"_id": world.a.org_id}))["retention_days"] == 180
+    back = await client.put(org_url(world, "/retention"), json={"days": 60}, headers=auth)
+    assert back.status_code == 200 and back.json() == view(60)
+    meta = (await retention_events(world))[-1]["meta"]
+    assert meta == {"days": 60, "previous": 180}
+
+
+@pytest.mark.parametrize("days", [0, 9, 366, 1000, -1, True, "120", 120.0])
+async def test_an_operator_override_is_refused_outside_10_to_365_days(
+    services: Services, world: World, days: Any
+) -> None:
+    with pytest.raises(Invalid):
+        await lifecycle.operator_set_retention(services, world.a.org_id, days)
+    assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.a.org_id})
+
+
+async def test_an_operator_override_of_an_org_that_does_not_exist_changes_nothing(
+    services: Services, world: World
+) -> None:
+    assert await lifecycle.operator_set_retention(services, "org_nope", 120) is None
+    assert await world.raw["audit_events"].count_documents({"action": "org.retention_changed"}) == 0
+
+
+async def test_an_operator_override_touches_only_its_own_org(
+    services: Services, world: World
+) -> None:
+    await lifecycle.operator_set_retention(services, world.a.org_id, 365)
+    assert "retention_days" not in await world.raw["orgs"].find_one({"_id": world.b.org_id})
+
+
+def test_the_cli_sets_the_retention_and_refuses_a_bad_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[tuple[str, int]] = []
+
+    class FakeServices:
+        pass
+
+    @asynccontextmanager
+    async def fake_open(_settings: Any) -> AsyncIterator[Any]:
+        yield FakeServices()
+
+    async def fake_set(_services: Any, org_id: str, days: int) -> dict[str, Any] | None:
+        calls.append((org_id, days))
+        if not 10 <= days <= 365:
+            raise Invalid("invalid_retention")
+        return None if org_id == "org_nope" else view(days, custom=True)
+
+    monkeypatch.setattr(cli, "open_services", fake_open)
+    monkeypatch.setattr(cli.Settings, "from_env", staticmethod(lambda: None))
+    monkeypatch.setattr(lifecycle, "operator_set_retention", fake_set)
+
+    asyncio.run(cli.set_retention("org_a", "180"))
+    assert "org_a: sessions are kept for 180 days" in capsys.readouterr().out
+    for org_id, days in (("org_a", "abc"), ("org_a", "-3"), ("org_a", "400"), ("org_nope", "120")):
+        with pytest.raises(SystemExit):
+            asyncio.run(cli.set_retention(org_id, days))
+    assert calls == [("org_a", 180), ("org_a", 400), ("org_nope", 120)]
 
 
 # --- the job that expires old sessions ---------------------------------------------------------------------
@@ -289,7 +431,7 @@ class Old:
         self.world, self.storage, self.services = world, storage, services
         a, b = world.a, world.b
         self.expired = a.session_ids[1]  # ended 100 days ago
-        self.recent = a.session_ids[2]  # ended 10 days ago
+        self.recent = a.session_ids[2]  # ended 12 days ago
         self.live = a.session_ids[
             0
         ]  # active, started 100 days ago: it is abandoned before it is expired
@@ -310,7 +452,7 @@ class Old:
         raw = self.world.raw
         ages = {
             self.expired: 100,
-            self.recent: 10,
+            self.recent: 12,
             self.live: 100,
             self.abandoned: 91,
             self.foreign: 500,
@@ -366,9 +508,9 @@ async def test_sessions_older_than_the_retention_are_erased_with_their_objects_a
 
 
 async def test_an_orgs_own_retention_decides(services: Services, world: World, old: Old) -> None:
-    await world.raw["orgs"].update_one({"_id": world.a.org_id}, {"$set": {"retention_days": 7}})
+    await world.raw["orgs"].update_one({"_id": world.a.org_id}, {"$set": {"retention_days": 10}})
     await lifecycle.expire(services, expire_doc(world))
-    assert not await old.exists(old.recent)  # 10 days old now counts as old
+    assert not await old.exists(old.recent)  # 12 days old now counts as old
     await world.raw["orgs"].update_one({"_id": world.a.org_id}, {"$set": {"retention_days": 365}})
     assert (
         await lifecycle.expire(services, expire_doc(world)) is True
@@ -781,20 +923,6 @@ def test_the_lifecycle_switch_is_on_unless_the_environment_says_off(
     if value is not None:
         monkeypatch.setenv("LIFECYCLE", value)
     assert Settings.from_env().lifecycle is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [(None, 90), ("", 90), ("30", 30), ("1", 7), ("9999", 365), ("7", 7), ("365", 365)],
-)
-def test_the_platform_retention_is_read_from_the_environment_within_its_range(
-    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: int
-) -> None:
-    monkeypatch.setattr(config, "load_dotenv", lambda *_a, **_k: None)
-    monkeypatch.delenv("RETENTION_DAYS", raising=False)
-    if value is not None:
-        monkeypatch.setenv("RETENTION_DAYS", value)
-    assert Settings.from_env().retention_days == expected
 
 
 @pytest.mark.parametrize(

@@ -19,29 +19,77 @@ import { changes } from "@/lib/query/changes";
 import { clearQueries } from "@/lib/query/client";
 import { useApi } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
-import { parseDays, plural } from "@/lib/retention";
+import {
+  SUPPORT_EMAIL,
+  describeRetention,
+  lowers,
+  loweringWarning,
+  plural,
+} from "@/lib/retention";
+import { selectClass } from "./confirm";
 import { Field } from "./field";
 import { Form } from "./until-hydrated";
 
 /**
- * How long the organisation keeps its sessions. For admins and owners: the caller checks the role and the API
- * refuses anyone else. The button is not called "Save" so that it is never confused with the name's.
+ * How long the organisation keeps its sessions. Admins see it; only an owner changes it, to one of the API's choices,
+ * and confirms first when that deletes reports sooner. A longer retention than the choices is an operator's, on
+ * request: it shows as custom, read-only. The button is not called "Save" so that it is never confused with the name's.
  */
-export function RetentionSetting({ orgId }: { orgId: string }) {
+export function RetentionSetting({
+  orgId,
+  canChange,
+}: {
+  orgId: string;
+  canChange: boolean;
+}) {
   const info = useApi(Q.retention(orgId));
+  const current = info.retentionDays;
+  const [picked, setPicked] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState<number | null>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const choice = picked ?? (info.custom ? null : current);
 
-  const change = (days: number | null) => {
+  const change = (days: number) => {
     setError(null);
     start(async () => {
       const result = await changes.setRetention(orgId, days);
+      setConfirming(null);
       if (!result.ok) return setError(result.error);
-      toast.success(
-        days === null ? "Using the default retention" : "Retention updated",
-      );
+      setPicked(null);
+      toast.success("Retention updated");
     });
   };
+
+  const contact = (
+    <p className="text-caption text-muted-foreground">
+      Need longer?{" "}
+      <a
+        href={`mailto:${SUPPORT_EMAIL}`}
+        className="font-medium text-foreground underline underline-offset-4"
+      >
+        Contact us
+      </a>
+    </p>
+  );
+
+  if (!canChange) {
+    return (
+      <div className="space-y-2">
+        <p className="text-body">
+          Sessions are kept for{" "}
+          <strong data-testid="retention-current">
+            {describeRetention(info)}
+          </strong>
+          .
+        </p>
+        <p className="text-caption text-muted-foreground">
+          Only an owner can change it.
+        </p>
+        {contact}
+      </div>
+    );
+  }
 
   return (
     <Form
@@ -49,60 +97,91 @@ export function RetentionSetting({ orgId }: { orgId: string }) {
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        const typed = String(new FormData(event.currentTarget).get("days"));
-        const parsed = parseDays(typed, info);
-        if (!parsed.ok) return setError(parsed.error);
-        change(parsed.days);
+        if (choice === null || choice === current) return;
+        if (lowers(current, choice)) return setConfirming(choice);
+        change(choice);
       }}
     >
+      {info.custom && (
+        <p className="text-body">
+          <strong data-testid="retention-current">
+            {describeRetention(info)}
+          </strong>
+          . You can switch back to one of the periods below.
+        </p>
+      )}
       <div className="flex flex-wrap items-start gap-2">
         <Field
           id="org-retention"
           label="Keep sessions for"
-          hint={`Whole days, from ${info.min} to ${info.max}.`}
+          hint="Up to 90 days on every plan."
           error={error}
         >
           {(control) => (
-            <span className="flex items-center gap-2">
-              <Input
-                {...control}
-                key={info.retentionDays}
-                name="days"
-                type="number"
-                inputMode="numeric"
-                min={info.min}
-                max={info.max}
-                step={1}
-                defaultValue={info.retentionDays}
-                disabled={pending}
-                className="w-24"
-              />
-              <span className="text-body text-muted-foreground">days</span>
-            </span>
+            <select
+              {...control}
+              name="days"
+              className={`${selectClass} min-w-36`}
+              value={choice ?? ""}
+              disabled={pending}
+              onChange={(event) => {
+                setError(null);
+                setPicked(Number(event.target.value));
+              }}
+            >
+              {choice === null && (
+                <option value="" disabled>
+                  Choose a period
+                </option>
+              )}
+              {info.choices.map((days) => (
+                <option key={days} value={days}>
+                  {plural(days, "day")}
+                </option>
+              ))}
+            </select>
           )}
         </Field>
-        <Button type="submit" disabled={pending} className="mt-6">
+        <Button
+          type="submit"
+          disabled={pending || choice === null || choice === current}
+          className="mt-6"
+        >
           {pending ? "Updating…" : "Update retention"}
         </Button>
-        {info.custom && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            onClick={() => change(null)}
-            className="mt-6"
-          >
-            Use the default ({plural(info.default, "day")})
-          </Button>
-        )}
       </div>
-      <p className="text-caption text-muted-foreground">
-        {info.custom
-          ? `This organisation's own setting. The default is ${plural(info.default, "day")}.`
-          : "The default for every organisation."}{" "}
-        Shortening it deletes the sessions that are now older than that within a
-        day.
-      </p>
+      {contact}
+      <Dialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open && !pending) setConfirming(null);
+        }}
+      >
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>
+              Keep sessions for {plural(confirming ?? 0, "day")}?
+            </DialogTitle>
+            <DialogDescription>
+              {loweringWarning(confirming ?? 0)}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose
+              render={<Button variant="outline" disabled={pending} />}
+            >
+              Cancel
+            </DialogClose>
+            <Button
+              variant="destructive"
+              disabled={pending}
+              onClick={() => confirming !== null && change(confirming)}
+            >
+              {pending ? "Updating…" : "Lower retention"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Form>
   );
 }
