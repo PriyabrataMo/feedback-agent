@@ -192,6 +192,70 @@ function RecentSessions({
   );
 }
 
+/**
+ * What the menu can do to the session on screen. Only these name people (the toast after an assignment), so only
+ * they wait for the members, which the session's page has read already. The rest of the menu opens without them.
+ */
+function SessionCommands({
+  orgId,
+  sessionId,
+  myId,
+  onClose,
+}: {
+  orgId: string;
+  sessionId: string;
+  myId: string;
+  onClose: () => void;
+}) {
+  const { members } = useApi(Q.members(orgId));
+  async function triage(fields: TriagePatch) {
+    onClose();
+    const result = await changes.updateSession(orgId, sessionId, fields);
+    if (result.ok) toast.success(triageDone(fields, members));
+    else toast.error(result.error);
+  }
+  return (
+    <CommandGroup heading="This session">
+      {STATE_OPTIONS.map((option) => (
+        <CommandItem
+          key={option.value}
+          value={`set state ${option.label}`}
+          onSelect={() => void triage({ triage: option.value })}
+        >
+          <StateIcon state={option.value} />
+          Set state to {option.label}
+          <CommandShortcut>{option.hint}</CommandShortcut>
+        </CommandItem>
+      ))}
+      {PRIORITIES.map((p) => (
+        <CommandItem
+          key={p}
+          value={`set priority ${PRIORITY_LABEL[p]}`}
+          onSelect={() => void triage({ priority: p })}
+        >
+          <PriorityIcon priority={p} />
+          Set priority to {PRIORITY_LABEL[p]}
+        </CommandItem>
+      ))}
+      <CommandItem
+        value="assign to me"
+        onSelect={() => void triage({ assigneeId: myId })}
+      >
+        <UserRound aria-hidden="true" />
+        Assign to me
+        <CommandShortcut>I</CommandShortcut>
+      </CommandItem>
+      <CommandItem
+        value="unassign"
+        onSelect={() => void triage({ assigneeId: null })}
+      >
+        <UserRound aria-hidden="true" />
+        Unassign
+      </CommandItem>
+    </CommandGroup>
+  );
+}
+
 function Palette({
   orgId,
   onClose,
@@ -206,25 +270,17 @@ function Palette({
   const { me, org } = useOrg(orgId);
   const projects = useProjects(orgId);
   const { views } = useApi(Q.views(orgId));
-  const { members } = useApi(Q.members(orgId));
   const [search, setSearch] = useState("");
   const base = `/dashboard/${orgId}`;
   // On a session's page the menu can triage it.
   const sessionId = pathname.match(
     new RegExp(`^${base}/sessions/([^/]+)$`),
   )?.[1];
-  const canTriage = atLeast(org.role, "member") && Boolean(sessionId);
 
   const go = (href: string) => {
     onClose();
     router.push(href);
   };
-  async function triage(fields: TriagePatch) {
-    onClose();
-    const result = await changes.updateSession(orgId, sessionId!, fields);
-    if (result.ok) toast.success(triageDone(fields, members));
-    else toast.error(result.error);
-  }
 
   return (
     <Command label="Command menu" loop>
@@ -234,45 +290,15 @@ function Palette({
         onValueChange={setSearch}
       />
       <CommandList>
-        {canTriage && (
-          <CommandGroup heading="This session">
-            {STATE_OPTIONS.map((option) => (
-              <CommandItem
-                key={option.value}
-                value={`set state ${option.label}`}
-                onSelect={() => void triage({ triage: option.value })}
-              >
-                <StateIcon state={option.value} />
-                Set state to {option.label}
-                <CommandShortcut>{option.hint}</CommandShortcut>
-              </CommandItem>
-            ))}
-            {PRIORITIES.map((p) => (
-              <CommandItem
-                key={p}
-                value={`set priority ${PRIORITY_LABEL[p]}`}
-                onSelect={() => void triage({ priority: p })}
-              >
-                <PriorityIcon priority={p} />
-                Set priority to {PRIORITY_LABEL[p]}
-              </CommandItem>
-            ))}
-            <CommandItem
-              value="assign to me"
-              onSelect={() => void triage({ assigneeId: me.user.id })}
-            >
-              <UserRound aria-hidden="true" />
-              Assign to me
-              <CommandShortcut>I</CommandShortcut>
-            </CommandItem>
-            <CommandItem
-              value="unassign"
-              onSelect={() => void triage({ assigneeId: null })}
-            >
-              <UserRound aria-hidden="true" />
-              Unassign
-            </CommandItem>
-          </CommandGroup>
+        {sessionId && atLeast(org.role, "member") && (
+          <Suspense fallback={null}>
+            <SessionCommands
+              orgId={orgId}
+              sessionId={sessionId}
+              myId={me.user.id}
+              onClose={onClose}
+            />
+          </Suspense>
         )}
         <CommandGroup heading="Triage">
           {INBOX.map(({ label, filter, count }) => (
