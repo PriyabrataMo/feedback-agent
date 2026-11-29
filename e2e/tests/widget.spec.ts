@@ -25,6 +25,12 @@ test("a report made from a customer's page shows up in the dashboard @local", as
     await expect(
       reporter.getByRole("dialog", { name: "Report a problem" }),
     ).toContainText("Show us what went wrong");
+    // The recorder hands over its first chunk after a few seconds. Done before that can leave nothing to upload
+    // on a busy machine (the encoder has not produced a frame yet), so the report waits for that chunk.
+    const firstChunk = reporter.waitForRequest(
+      (req) => req.url().includes("/upload-url"),
+      { timeout: 30_000 },
+    );
     await reporter.getByRole("button", { name: "Start recording" }).click();
 
     await expect(
@@ -35,6 +41,7 @@ test("a report made from a customer's page shows up in the dashboard @local", as
     ).toBeVisible(); // the mock agent
 
     await reporter.getByRole("button", { name: "Pay now" }).click(); // a console error and a failing request
+    await firstChunk;
     await reporter.getByRole("button", { name: "Done" }).click();
     await expect(
       reporter

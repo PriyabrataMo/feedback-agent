@@ -48,6 +48,9 @@ def session_of(row: dict[str, Any]) -> Session:
         summary=row.get("summary"),
         repro_steps=row.get("repro_steps"),
         ticket_draft=row.get("ticket_draft"),
+        triage=row.get("triage") or "new",
+        assignee_id=row.get("assignee_id"),
+        priority=row.get("priority"),
     )
 
 

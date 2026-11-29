@@ -42,6 +42,10 @@ MESSAGES: Final[dict[str, str]] = {
     "invite_limit": "Too many invites are pending. Revoke one first.",
     "member_limit": "This organisation has reached its member limit.",
     "token_limit": "This organisation has reached its limit of active API tokens. Revoke one first.",
+    "view_limit": "There are 30 saved views of this kind already: 30 personal ones per person and 30 shared "
+    "ones per organisation. Delete one first.",
+    "view_owner_only": "Only the person who saved this view can change it. An admin may delete it or stop "
+    "sharing it.",
     "too_many_destinations": "This project has reached its limit of integrations.",
     "too_many_connections": "This organisation has reached its limit of connections.",
     "invalid_kind": "Choose linear or github.",
@@ -84,6 +88,13 @@ MESSAGES: Final[dict[str, str]] = {
     "already_decided": "This sign-in request was already approved or denied.",
     "invalid_org": "Choose an organisation you own or administer.",
     "invalid_client_name": "The client name must be text.",
+    "invalid_triage": "Triage must be new, triaged, in_progress, resolved or ignored (or open, in a filter).",
+    "invalid_priority": "Priority must be urgent, high, medium or low, or null to clear it.",
+    "invalid_assignee": "The assignee must be the user id of a member of this organisation (or me or none, in a filter).",
+    "invalid_ids": "Send ids as a list of 1 to 100 session ids.",
+    "invalid_view": "A view's filter takes only project, status, triage, assignee, priority, range, q and "
+    "order, each with a value the sessions list accepts.",
+    "invalid_view_name": "A view's name must be 1 to 60 characters.",
     # integrations
     "provider_refused": "The provider rejected the credentials.",
     "provider_unavailable": "The provider could not be reached. Try again shortly.",

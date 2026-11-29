@@ -2,7 +2,8 @@
 # Deploys ONE environment (API and web) to the EC2 machine. See docs/deploy.md.
 #   AWS_PROFILE=personal3 scripts/deploy-api-aws.sh <dev|preprod|prod> [--no-web]
 # It bundles apps/api + infra/aws/server, builds the web image for that environment with Docker, uploads
-# both to the storage bucket, and runs infra/aws/server/deploy.sh on the machine through SSM (no SSH).
+# both to the storage bucket, and sends the fixed SSM document showbug-deploy (infra/aws/github-deploy.cfn.yaml), which
+# unpacks the bundle and runs infra/aws/server/deploy.sh on the machine (no SSH, no free-form command).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,10 +16,9 @@ unset AWS_DEFAULT_PROFILE
 
 BUCKET=$(aws cloudformation describe-stacks --stack-name showbug-storage \
   --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" --output text)
-read -r INSTANCE IP <<<"$(aws ec2 describe-instances --filters Name=tag:Name,Values=showbug-api Name=instance-state-name,Values=running \
-  --query 'Reservations[0].Instances[0].[InstanceId,PublicIpAddress]' --output text)"
+INSTANCE=$(aws ec2 describe-instances --filters Name=tag:Name,Values=showbug-api Name=instance-state-name,Values=running \
+  --query 'Reservations[0].Instances[0].InstanceId' --output text)
 [ -n "$BUCKET" ] && [ "$BUCKET" != None ] && [ "$INSTANCE" != None ] || { echo "bucket or instance not found" >&2; exit 1; }
-BASE="${IP//./-}.sslip.io"
 # The same host names as infra/aws/server/deploy.sh and the Caddyfile.
 case "$ENV" in
   dev|preprod) API_ORIGIN="https://$ENV-api.showbugai.com" WEB_ORIGIN="https://$ENV.showbugai.com" ;;
@@ -40,15 +40,10 @@ if [ "$WEB" = web ]; then
   aws s3 cp --only-show-errors "$TMP/web.tar.gz" "s3://$BUCKET/deploy/$ENV/web.tar.gz"
 fi
 
-DIR="/opt/showbug/$ENV"
-cat > "$TMP/cmd.json" <<JSON
-{"commands":["set -eo pipefail","rm -rf $DIR && mkdir -p $DIR && cd $DIR",
-"aws s3 cp --only-show-errors s3://$BUCKET/deploy/$ENV/api.tgz /tmp/showbug-$ENV.tgz && tar -xzf /tmp/showbug-$ENV.tgz && rm /tmp/showbug-$ENV.tgz",
-"bash server/deploy.sh $ENV $BUCKET $BASE $WEB 2>&1 | grep -vE 'Pull|Download|Verifying|Waiting' | tail -c 4000"],
-"executionTimeout":["1500"]}
-JSON
-CID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
-  --parameters "file://$TMP/cmd.json" --query Command.CommandId --output text)
+# showbug-deploy is a fixed document: it takes only these two enumerated values, fetches deploy/$ENV/api.tgz, unpacks it to
+# /opt/showbug/$ENV and runs server/deploy.sh (it works out the machine's sslip.io base name itself). It stops after 1500 s.
+CID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name showbug-deploy \
+  --parameters "Env=$ENV,Web=$WEB" --query Command.CommandId --output text)
 echo "deploying $ENV to $INSTANCE (command $CID)"
 STATUS=Pending
 for _ in $(seq 1 150); do

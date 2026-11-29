@@ -17,7 +17,12 @@ export function makeQueryClient(): QueryClient {
       // The API ended the session: leave (a full load, so nothing of this user stays in memory), instead of
       // showing an error on every panel.
       onError: (error) => {
-        if (!isServer && error instanceof ApiError && error.status === 401) {
+        if (
+          !isServer &&
+          !leaving &&
+          error instanceof ApiError &&
+          error.status === 401
+        ) {
           window.location.replace("/login?error=unauthenticated");
         }
       },
@@ -45,6 +50,9 @@ export function makeQueryClient(): QueryClient {
 }
 
 let browserClient: QueryClient | undefined;
+// Signing out: the panels still on screen refetch once the cache is cleared, and one that lands after the session
+// is gone gets a 401. That is the sign-out itself, not an expired session, so it must not win the redirect.
+let leaving = false;
 
 export function getQueryClient(): QueryClient {
   if (isServer) return makeQueryClient();
@@ -53,7 +61,14 @@ export function getQueryClient(): QueryClient {
 
 /** Forget everything: on sign-out, sign-in and when the list of organisations changes, so nothing stale is shown. */
 export function clearQueries(): void {
+  leaving = false;
   browserClient?.clear();
+}
+
+/** Forget everything on sign-out, and let the sign-out's own redirect go to the sign-in page. */
+export function signingOut(): void {
+  clearQueries();
+  leaving = true;
 }
 
 /** Forget every other organisation's data: when the user switches organisation. */

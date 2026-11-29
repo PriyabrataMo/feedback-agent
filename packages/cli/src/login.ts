@@ -20,6 +20,7 @@ export const SCOPES = [
   "integrations:read",
   "integrations:write",
   "sessions:read",
+  "sessions:write",
   "audit:read",
 ];
 

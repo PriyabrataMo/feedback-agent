@@ -1,16 +1,46 @@
+# Intrinsic functions are written in long form (Ref:, Fn::Sub:, Fn::GetAtt:) on purpose. The short forms (!Ref, !Sub)
+# are YAML tags, and the check-yaml hook in .pre-commit-config.yaml cannot parse them, so it would block the commit.
 AWSTemplateFormatVersion: "2010-09-09"
-Description: >
-  Lets GitHub Actions deploy Showbug with short-lived OIDC credentials (no stored AWS keys).
-  Only jobs bound to the repo's dev, preprod or prod GitHub environment can assume the role.
+
+Description: >-
+  Lets GitHub Actions deploy Showbug with short-lived OIDC credentials (no stored AWS keys). One role per
+  environment: only a job bound to the GitHub environment of the same name can assume it, it can upload only under
+  deploy/<env>/ in the storage bucket, and it can run only the fixed showbug-deploy SSM document.
 
 Parameters:
-  Repo:
+  GitHubOwner:
     Type: String
-    Default: PriyabrataMo/feedback-agent
+    Default: PriyabrataMo
+  GitHubRepo:
+    Type: String
+    Default: feedback-agent
+  GitHubOwnerId:
+    Type: String
+    Default: "95865224"
+    AllowedPattern: '^[0-9]+$'
+    Description: Numeric id of the repository owner (gh api repos/OWNER/REPO --jq .owner.id).
+  GitHubRepoId:
+    Type: String
+    Default: "1432287295"
+    AllowedPattern: '^[0-9]+$'
+    Description: Numeric id of the repository (gh api repos/OWNER/REPO --jq .id).
   BucketName:
     Type: String
   InstanceId:
     Type: String
+  KeepLegacyRole:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: >-
+      Migration only. "true" keeps the old shared role showbug-github-deploy until the per-environment repository
+      variables are set. The update that sets it back to "false" deletes that role.
+
+Conditions:
+  KeepLegacy:
+    Fn::Equals:
+      - Ref: KeepLegacyRole
+      - "true"
 
 Resources:
   GitHubOidc:
@@ -19,8 +49,201 @@ Resources:
       Url: https://token.actions.githubusercontent.com
       ClientIdList: [sts.amazonaws.com]
 
+  # The only thing a deploy role may run on the machine. The script is fixed and its two inputs are enumerated (SSM
+  # refuses any other value), so a caller cannot pass a command. It unpacks the bundle that the role of that
+  # environment uploaded and runs its server/deploy.sh as root, which is what AWS-RunShellScript was used for before.
+  # NewVersion updates the document in place: its name is fixed, so a replacement would fail.
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: showbug-deploy
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploys one Showbug environment from s3://BUCKET/deploy/ENV/api.tgz. Fixed script, no free-form input.
+        parameters:
+          Env:
+            type: String
+            description: Environment to deploy.
+            allowedValues: [dev, preprod, prod]
+          Web:
+            type: String
+            description: web loads the web image from S3 and restarts it. noweb leaves the web container as it is.
+            allowedValues: [web, noweb]
+            default: web
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            precondition:
+              StringEquals: [platformType, Linux]
+            inputs:
+              timeoutSeconds: "1500"
+              runCommand:
+                - set -euo pipefail
+                - Fn::Sub: "BUCKET=${BucketName}"
+                - |
+                  DEPLOY_ENV={{ Env }}
+                  WEB={{ Web }}
+                  DIR=/opt/showbug/${DEPLOY_ENV:?}
+                  TOKEN=$(curl -fsS --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+                  IP=$(curl -fsS --max-time 5 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+                  BASE="$(echo "$IP" | tr . -).sslip.io"
+                  rm -rf "$DIR"
+                  mkdir -p "$DIR"
+                  cd "$DIR"
+                  aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$DEPLOY_ENV/api.tgz" - | tar -xzf -
+                  bash server/deploy.sh "$DEPLOY_ENV" "$BUCKET" "$BASE" "$WEB" 2>&1 | grep -vE 'Pull|Download|Verifying|Waiting' | tail -c 4000
+
+  # What every deploy role may do, the same for all three. IAM has no condition key for the parameters of a document
+  # (only tags, document type and category), so any role can send showbug-deploy with any Env. What a role can change
+  # is limited by its own upload prefix below: Env=prod from the dev role redeploys the bundle prod last uploaded.
+  # ec2:DescribeInstances and ssm:GetCommandInvocation support no resource-level permissions, hence "*".
+  DeployCommonPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: showbug-github-deploy-common
+      Roles:
+        - Ref: DeployRoleDev
+        - Ref: DeployRolePreprod
+        - Ref: DeployRoleProd
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: cloudformation:DescribeStacks
+            Resource:
+              Fn::Sub: arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/showbug-storage/*
+          - Effect: Allow
+            Action: ec2:DescribeInstances
+            Resource: "*"
+          - Effect: Allow
+            Action: ssm:SendCommand
+            Resource:
+              - Fn::Sub: arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+              - Fn::Sub: arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+          - Effect: Allow
+            Action: ssm:GetCommandInvocation
+            Resource: "*"
+
+  # One role per environment, so a job of one environment never holds another one's role. Each trusts only its own
+  # environment, in the two forms GitHub can put in `sub`:
+  #   repo:OWNER/REPO:environment:ENV                       the name form
+  #   repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:ENV      the immutable form. This repository reports
+  #     use_immutable_subject: true, so this is what it issues (gh api repos/OWNER/REPO/actions/oidc/customization/sub,
+  #     field sub_claim_prefix). GitHub documents the ids as part of the repo segment, followed by the same context.
+  # The repository and owner ids are also checked on their own, so a name freed by a rename or deletion and taken by
+  # someone else cannot match the name form. preprod and prod below are this role with only the environment changed.
+  DeployRoleDev:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: showbug-github-deploy-dev
+      Description: GitHub Actions deploys of the dev environment.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                Ref: GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:repository_owner_id:
+                  Ref: GitHubOwnerId
+                token.actions.githubusercontent.com:repository_id:
+                  Ref: GitHubRepoId
+                token.actions.githubusercontent.com:sub:
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:dev"
+      Policies:
+        - PolicyName: upload-bundle
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/deploy/dev/*
+
+  DeployRolePreprod:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: showbug-github-deploy-preprod
+      Description: GitHub Actions deploys of the preprod environment.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                Ref: GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:repository_owner_id:
+                  Ref: GitHubOwnerId
+                token.actions.githubusercontent.com:repository_id:
+                  Ref: GitHubRepoId
+                token.actions.githubusercontent.com:sub:
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:preprod"
+      Policies:
+        - PolicyName: upload-bundle
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/deploy/preprod/*
+
+  DeployRoleProd:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: showbug-github-deploy-prod
+      Description: GitHub Actions deploys of the prod environment.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                Ref: GitHubOidc
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:repository_owner_id:
+                  Ref: GitHubOwnerId
+                token.actions.githubusercontent.com:repository_id:
+                  Ref: GitHubRepoId
+                token.actions.githubusercontent.com:sub:
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:prod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:prod"
+      Policies:
+        - PolicyName: upload-bundle
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/deploy/prod/*
+
+  # LEGACY, migration only: the old shared role, as it runs today, present only while KeepLegacyRole is "true". It trusts all
+  # three environments in both subject forms (the immutable form was added by hand on 29 Nov to unblock deploys) and may run any shell command through AWS-RunShellScript. Once the per-environment repository
+  # variables are set and a deploy has worked, update the stack with KeepLegacyRole=false (the default) to delete it,
+  # then remove this block, the parameter, the KeepLegacy condition and the RoleArn output.
   DeployRole:
     Type: AWS::IAM::Role
+    Condition: KeepLegacy
     Properties:
       RoleName: showbug-github-deploy
       MaxSessionDuration: 3600
@@ -28,16 +251,21 @@ Resources:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
-            Principal: { Federated: !Ref GitHubOidc }
+            Principal:
+              Federated:
+                Ref: GitHubOidc
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
               StringLike:
                 token.actions.githubusercontent.com:sub:
-                  - !Sub repo:${Repo}:environment:dev
-                  - !Sub repo:${Repo}:environment:preprod
-                  - !Sub repo:${Repo}:environment:prod
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:prod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:prod"
       Policies:
         - PolicyName: deploy
           PolicyDocument:
@@ -45,22 +273,43 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [cloudformation:DescribeStacks]
-                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/showbug-storage/*
+                Resource:
+                  Fn::Sub: arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/showbug-storage/*
               - Effect: Allow
                 Action: [ec2:DescribeInstances]
                 Resource: "*"
               - Effect: Allow
                 Action: [s3:PutObject]
-                Resource: !Sub arn:aws:s3:::${BucketName}/deploy/*
+                Resource:
+                  Fn::Sub: arn:aws:s3:::${BucketName}/deploy/*
               - Effect: Allow
                 Action: [ssm:SendCommand]
                 Resource:
-                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
-                  - !Sub arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript
+                  - Fn::Sub: arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - Fn::Sub: arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript
               - Effect: Allow
                 Action: [ssm:GetCommandInvocation]
                 Resource: "*"
 
 Outputs:
+  DevRoleArn:
+    Description: Set as the repository variable AWS_DEPLOY_ROLE_ARN_DEV.
+    Value:
+      Fn::GetAtt: [DeployRoleDev, Arn]
+  PreprodRoleArn:
+    Description: Set as the repository variable AWS_DEPLOY_ROLE_ARN_PREPROD.
+    Value:
+      Fn::GetAtt: [DeployRolePreprod, Arn]
+  ProdRoleArn:
+    Description: Set as the repository variable AWS_DEPLOY_ROLE_ARN_PROD.
+    Value:
+      Fn::GetAtt: [DeployRoleProd, Arn]
+  DocumentName:
+    Description: The fixed SSM document scripts/deploy-api-aws.sh sends.
+    Value:
+      Ref: DeployDocument
   RoleArn:
-    Value: !GetAtt DeployRole.Arn
+    Condition: KeepLegacy
+    Description: The old shared role (legacy, see KeepLegacyRole).
+    Value:
+      Fn::GetAtt: [DeployRole, Arn]
