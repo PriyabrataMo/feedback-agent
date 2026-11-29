@@ -7,7 +7,7 @@
 | `Bucket` | Private. Block Public Access (all four settings), ACLs disabled (`BucketOwnerEnforced`), SSE-S3 by default (SSE-KMS with `KmsKeyArn`), versioning off by default. Not deleted with the stack (`DeletionPolicy: Retain`). |
 | `BucketPolicy` | Denies every request that is not TLS (`aws:SecureTransport=false`). |
 | lifecycle | Deletes objects `RetentionDays` after they were written; aborts incomplete multipart uploads after 1 day; removes old versions and delete markers when versioning is on. |
-| CORS | One rule: `PUT` from `CorsAllowedOrigins`, because the SDK uploads recordings from the customer's page straight to the bucket. No `GET`: the dashboard reads recordings through the API, and no route hands out a presigned GET today. |
+| CORS | Up to two rules. `PUT` from `CorsAllowedOrigins`, because the SDK uploads recordings from the customer's page straight to the bucket. `GET` and `HEAD` from `PlaybackOrigins` (the dashboard's origins), only for the signed links the API hands out when `PLAYBACK_DIRECT` is on; with the parameter empty there is no `GET` rule and the dashboard reads recordings through the API. |
 | `ApiUser` + `ApiPolicy` | IAM user with no password and **no access key**. The policy allows `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` on `<bucket>/<KeyPrefix>/*`, and `s3:ListBucket` only with an `s3:prefix` of `<KeyPrefix>/*`. With `KmsKeyArn` it also allows `kms:GenerateDataKey` and `kms:Decrypt` on that key. |
 
 ## Parameters
@@ -16,11 +16,12 @@
 |---|---|---|
 | `BucketName` | empty | Empty lets CloudFormation generate a unique name. Fixed names can already be taken. |
 | `KeyPrefix` | `showbug` | One path segment. Must equal `S3_KEY_PREFIX` on the API. |
-| `RetentionDays` | `30` | **Policy decision.** Bucket-wide hard limit, see "Retention and deletion". |
+| `RetentionDays` | `400` | The backstop behind the API's own retention (default 90 days per organisation, at most 365). Must be longer than that maximum, see "Retention and deletion". |
 | `EnableVersioning` | `false` | Turn on only if you want protection against a buggy delete. |
 | `NoncurrentVersionDays` | `1` | Only used when versioning is on. |
 | `KmsKeyArn` | empty | Key ARN (not an alias) in the bucket's region. Not exercised by the author. |
 | `CorsAllowedOrigins` | empty | Comma separated, no spaces, no trailing slash. Empty means no browser can upload. |
+| `PlaybackOrigins` | empty | The dashboard's origins, comma separated, for the `GET` rule. Set it before turning `PLAYBACK_DIRECT` on, or the replay fails in the browser. |
 
 No parameter is a secret. Never put a key or token in one.
 
@@ -93,7 +94,7 @@ Status on 2026-10-25: the routes the API serves today (`apps/api/app/routes/sdk.
 
 ## Retention and deletion
 
-- The lifecycle rule is bucket-wide. `RetentionDays` is the longest any recording lives, whatever a project asks for. A shorter per-project retention has to be enforced by the API deleting earlier. Set `RetentionDays` to the longest you will promise any customer.
+- The lifecycle rule is bucket-wide and is the backstop. The retention that is promised is the organisation's (`orgs.retention_days`, 7 to 365 days, default `RETENTION_DAYS=90`), and the worker enforces it: a daily `expire` job deletes each session older than that, its objects first and then its rows (`docs/tenancy.md`, "Retention"). `RetentionDays` must be longer than the longest retention an organisation may choose, or the bucket deletes a recording the dashboard still lists. `400` covers the 365-day maximum.
 - It covers S3 only. Sessions, transcripts and tickets in MongoDB do not expire. Tickets already created in Linear or at a webhook are unaffected by objects expiring.
 - S3 rounds the expiry time up to the next midnight UTC and removes objects asynchronously, so an object can outlive `RetentionDays` by a day or more.
 - `delete-org` deletes objects under `<KeyPrefix>/<org_id>/` with `DeleteObject`. With versioning on, that only adds delete markers; the old versions go after `NoncurrentVersionDays` (plus up to a day). The policy has no `s3:DeleteObjectVersion`, on purpose.

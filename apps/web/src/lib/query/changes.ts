@@ -18,6 +18,7 @@ import {
   revokeKey,
   updateComment,
   updateNotificationPrefs,
+  setRetention,
   updateProject,
   updateSession,
   updateView,
@@ -119,6 +120,14 @@ export const changes = {
           orgs: me.orgs.map((x) => (x.id === o ? { ...x, name } : x)),
         })),
       invalidate: [Q.me().key, audit(o)],
+    }),
+
+  /** `null` goes back to the default. The page shows the answer once the read refreshes: the API may refuse it. */
+  setRetention: (o: string, days: number | null) =>
+    change({
+      name: "setRetention",
+      work: () => setRetention(o, days),
+      invalidate: [Q.retention(o).key, audit(o)],
     }),
 
   // ---- people ----

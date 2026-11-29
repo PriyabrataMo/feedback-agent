@@ -117,6 +117,11 @@ def test_keys_are_built_from_the_scope_and_validated_parts():
     assert storage.events_key("ses_1", 12) == "org_1/prj_1/ses_1/events/000012.ndjson"
     assert storage.events_key("ses_1", 999_999) == "org_1/prj_1/ses_1/events/999999.ndjson"
     assert storage.session_prefix("ses_1") == "org_1/prj_1/ses_1/"
+    assert storage.final_media_key("ses_1", "webm") == "org_1/prj_1/ses_1/final/media.webm"
+    assert storage.final_media_key("ses_1", "mp4") == "org_1/prj_1/ses_1/final/media.mp4"
+    assert storage.final_events_key("ses_1") == "org_1/prj_1/ses_1/final/events.json.gz"
+    with pytest.raises(DomainError):
+        storage.final_media_key("ses_1", "exe")
 
 
 @pytest.mark.parametrize("seq", [-1, 1_000_000, "1", 1.0, 1.5, None, True, False, b"1", [1]])
@@ -188,6 +193,10 @@ def test_every_key_the_builder_makes_passes_its_own_check(session_id, seq, ext):
 # --- the key check ---------------------------------------------------------------------------------
 
 ACCEPTED = [
+    # what the worker makes of a finished session (tenancy/finalize.py)
+    "org_1/prj_1/ses_1/final/media.webm",
+    "org_1/prj_1/ses_1/final/media.mp4",
+    "org_1/prj_1/ses_1/final/events.json.gz",
     MEDIA,
     "org_1/prj_1/ses_1/media/000001.mp4",
     EVENTS,
@@ -198,6 +207,16 @@ ACCEPTED = [
 ]
 
 REFUSED = [
+    # the final objects have exactly these names
+    "org_2/prj_1/ses_1/final/media.webm",
+    "org_1/prj_2/ses_1/final/events.json.gz",
+    "org_1/prj_1/ses_1/final/media.exe",
+    "org_1/prj_1/ses_1/final/media.WEBM",
+    "org_1/prj_1/ses_1/final/events.json",
+    "org_1/prj_1/ses_1/final/events.json.gz.bak",
+    "org_1/prj_1/ses_1/final/000001.webm",
+    "org_1/prj_1/ses_1/final/media.webm/",
+    "org_1/prj_1/ses_1/final/../ses_2/media/000001.webm",
     # another tenant, and ids that only start like ours
     "org_2/prj_1/ses_1/media/000001.webm",
     "org_10/prj_1/ses_1/media/000001.webm",
@@ -308,6 +327,7 @@ PROJECT_PREFIXES = {
     "org_1/prj_1/ses_1/": "org_1/prj_1/ses_1/",
     "org_1/prj_1/ses_1/media": "org_1/prj_1/ses_1/media/",
     "org_1/prj_1/ses_1/events/": "org_1/prj_1/ses_1/events/",
+    "org_1/prj_1/ses_1/final": "org_1/prj_1/ses_1/final/",
 }
 
 PROJECT_PREFIXES_REFUSED = [

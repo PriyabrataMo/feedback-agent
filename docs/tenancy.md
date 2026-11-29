@@ -215,9 +215,10 @@ means the operation scans by design.
 | `operator_orgs` | `orgs.find(*)`, `orgs.find_one(*)`, `orgs.count(*)`, `orgs.update_one(_id)` | `app/tenancy/orgs.py` | Operator: list and look up organisations across tenants, and suspend, resume or start deleting one. `orgs.status` is the operator's alone |
 | `worker_claim` | `sessions.find(*)`, `sessions.find_one_and_update(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Ticket worker: claim the next session that needs a ticket, then work under its own scope |
 | `email_queue` | `email_jobs.find_one_and_update(*)`, `email_jobs.update_many(*)`, `email_jobs.count(*)`, `email_jobs.find_one(*)` | `app/integrations/queue.py` | Mail worker: claim the next due email job (or one whose lease expired), release leases on shutdown, and report queue depth. The job then runs under its own org's scope (`email_jobs.token_enc`, the sealed accept link, is hidden from every read but the worker's) |
-| `session_sweeper` | `sessions.find(*)`, `sessions.update_many(*)` | `app/tenancy/jobs.py` | Mark sessions that never ended as abandoned once their deadline plus grace has passed |
+| `job_queue` | `jobs.find_one_and_update(*)`, `jobs.update_many(*)`, `jobs.count(*)`, `jobs.find_one(*)` | `app/integrations/queue.py` | Worker: claim the next due job (finalise a recording, expire old sessions, purge a deleted org) or one whose lease expired, release leases on shutdown, and report queue depth. The job then runs under its own org's scope |
+| `session_sweeper` | `sessions.find(*)`, `sessions.update_many(*)`, `jobs.insert_one(*)` | `app/tenancy/lifecycle.py` | Mark sessions that never ended as abandoned once their deadline plus grace has passed, and queue the job that finalises their recording |
 | `session_budget` | `sessions.count(*)` | `app/tenancy/recordings.py` | Count the sessions started in the last day across every tenant, so the platform's daily ceiling on realtime spend holds whichever organisation asks for the next session |
-| `purge_discovery` | `orgs.find(*)` | `app/tenancy/lifecycle.py` | Find organisations marked deleting so the purge can remove their data |
+| `purge_discovery` | `orgs.find(*)`, `jobs.insert_one(*)` | `app/tenancy/lifecycle.py` | Find the organisations the lifecycle jobs are for, the ones marked deleting (to purge their data) and the active ones (to expire their old sessions), and queue each its job |
 | `integrity_scan` | `orgs.find(*)`, `projects.find(*)`, `project_keys.find(*)`, `sessions.find(*)`, `memberships.find(*)`, `invites.find(*)`, `usage_counters.find(*)`, `audit_events.find(*)` | `app/tenancy/integrity.py` | Operator `verify`: read-only sweep for orphaned rows and mismatched tenant references |
 
 The identity door (`Mongo.identity()`, `users` and `auth_tokens` by keyed lookup only) may be opened only
@@ -329,7 +330,12 @@ role gets `403`.
 | `GET …/sessions/{id}/events`, `…/media` | viewer | replay data, streamed (events a segment at a time; media from the stored chunks one byte range at a time); media supports `Range` |
 | `DELETE …/sessions/{id}` | admin, signed in (no API token) | erases one session, see "Tenant lifecycle and deletion"; `204`, a second call is `404` |
 
-Not built yet: deleting an organisation or project from the dashboard; the per-project ticket sink
+Dashboard-only routes, outside the machine API's document (signed-in people, never an API token):
+`GET` and `PUT …/retention` (admin; the org's retention in days, `{"days": null}` for the platform's default) and
+`DELETE /api/v1/orgs/{org}` (owner; the body `{"confirm": "<the org's slug>"}`; `202`), see "Tenant lifecycle and
+deletion". `GET …/sessions/{id}/media` and `…/events` take `?redirect=true` (see "Recordings after the session").
+
+Not built yet: deleting a project from the dashboard; the per-project ticket sink
 (`PUT …/sink`); the ticket review queue. Session rows of the built-in dev project still live in SQLite behind a
 bridge (`docs/platform-plan.md`, section 4).
 
@@ -454,6 +460,48 @@ An org is `active`, `suspended` or `deleting`.
   If the API restarts inside that window such a chunk stays, with nothing pointing to it, until its project or
   organisation is purged or the bucket's lifecycle rule expires it.
 
+### Retention, abandoned sessions and deleting an org: the worker's jobs
+
+Everything below is done by the worker (`python -m app.worker`), through the `jobs` queue (`app/tenancy/jobs.py`: a
+lease, backoff and a dead state like deliveries and email). Each worker runs a `Scheduler` every five minutes
+(`app/tenancy/lifecycle.py`). It does not do the work, it asks for it: a row with a unique `key`, so any number of
+workers ask and the work is queued once. These jobs delete data, so `LIFECYCLE=off` stops them without a deploy:
+the scheduler asks for nothing, and an `expire` or `purge_org` job that was already queued fails with "lifecycle jobs
+are switched off" and is tried again when the switch is back on. Finalising a recording is not one of them.
+
+- **Abandoned sessions.** An `active` session whose deadline plus one hour has passed (the hour `/end` is still
+  accepted, `routes/sdk.py` `END_GRACE`) is marked `abandoned`, its `ended_at` set to its deadline, and its
+  `finalize` job queued, in one transaction.
+- **Retention.** An organisation keeps its sessions for `orgs.retention_days` (7 to 365; unset means the platform's
+  `RETENTION_DAYS`, 90). A daily `expire` job per active org deletes the sessions that started longer ago than that
+  and are not `active`: their objects first, then in one transaction their rows and delivery logs, 50 at a time
+  within a minute, handing the rest back to the queue. One audit event per run, `sessions.expired`, actor
+  `system`/`retention`, with the counts. Shortening the retention deletes sooner, on the next run. The storage
+  bucket's lifecycle rule is only the backstop and must be longer than 365 days (`infra/aws/README.md`).
+- **Deleting an organisation.** Only an owner, signed in: `DELETE /api/v1/orgs/{org}` with the org's slug typed
+  in the body. The org is marked `deleting` at once (the dashboard, the API and the SDK stop seeing it: `404`) and
+  the audit event `org.deletion_requested` is written in the same transaction. After a grace period of seven days
+  the scheduler queues a `purge_org` job: every object under the org's prefix, then every row it owns, the org row
+  last (`OrgDb.purge_all`). The org's own audit log goes with it, so the record that outlives it is the worker's log
+  line (`org deletion requested`, `org purged`). Until the purge runs an operator can bring the org back:
+  `python -m app.cli restore-org <org_id>` (audit event `org.deletion_cancelled`, actor `operator`). A purge that
+  fails (storage down) leaves the org `deleting`, is retried with backoff and asked for again each day.
+
+### Recordings after the session
+
+A session's chunks and segments are what the browser and the SDK write. When the session is over the worker's
+`finalize` job (queued in the transaction that ends it, due five minutes later, when no upload link can still be
+open) turns them into `final/media.<ext>` and `final/events.json.gz` under the session's prefix and records them in
+`sessions.final`. The dashboard reads two objects instead of listing the bucket and joining a hundred pieces on every
+Range request. The chunks and segments stay by default (`FINALIZE_DROP_SOURCES=off`): the build that ran before this
+one reads them, so a rollback still plays every recording (expand and contract, `docs/releasing.md`). Turn the setting
+on once that build can no longer be rolled back to, and the job deletes them after recording the two objects;
+retention removes them with the session either way. A session from before this has no `final` and is
+served from its chunks as it always was. With `PLAYBACK_DIRECT=on` and `?redirect=true`, the API answers `307` to a
+signed link (one hour, one object) and the browser fetches the recording from storage itself; that needs the
+bucket's `GET` CORS rule (`PlaybackOrigins` in `infra/aws/storage.cfn.yaml`). Otherwise the API streams the one
+object in ranges.
+
 ## Async and non-blocking rules
 
 - Every database call is awaited on PyMongo's `AsyncMongoClient`; there is no synchronous driver anywhere.
@@ -475,6 +523,7 @@ Operator CLI, `python -m app.cli` (planned; it composes functions in `app/tenanc
 | `list-orgs` | id, slug, status, counts |
 | `suspend-org ID`, `resume-org ID` | changes `orgs.status` |
 | `delete-org ID` | marks `deleting` |
+| `restore-org ID` | built: brings back an org that is `deleting` and not yet purged (an owner's deletion has a seven-day grace) |
 | `purge` | purges every org marked `deleting` and verifies |
 | `verify` | integrity sweep, exit code 1 on findings |
 | `reencrypt` | not built: there is no re-encryption command yet, so after a rotation `SECRETS_KEY_PREVIOUS` stays set |
@@ -570,6 +619,7 @@ service; or the SDK's resistance to a hostile host page.
 - **Database per tenant** for regulated customers: the `Mongo` kernel picks a database from the scope in
   one place.
 - **Client-side field encryption** for the most sensitive fields, with a key per tenant.
-- **A retention job** that removes sessions older than a project's retention setting.
+- **A retention setting per project**, finer than the organisation's (the retention job itself is built: see
+  "Retention, abandoned sessions and deleting an org").
 - **Separate database roles** for the API, the worker and the operator, so a bug in the API process cannot
   drop a collection.

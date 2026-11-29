@@ -132,6 +132,9 @@ SessionsDelete = Annotated[OrgAccess, _needs(None, "admin")]
 TokensAdmin = Annotated[OrgAccess, _needs(None, "admin")]
 # A new invite link is a credential shown on screen: signed-in admins and owners only, never an API token.
 InviteLinkAdmin = Annotated[OrgAccess, _needs(None, "admin")]
+# The organisation's own settings, and deleting it: signed-in people only (no scope is declared, so no API token).
+OrgAdmin = Annotated[OrgAccess, _needs(None, "admin")]
+OrgOwner = Annotated[OrgAccess, _needs(None, "owner")]
 
 
 # --- idempotency ------------------------------------------------------------------------------------

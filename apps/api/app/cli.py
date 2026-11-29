@@ -4,6 +4,7 @@ Operator commands:
   python -m app.cli migrate                                    bring the database schema up to date
   python -m app.cli import-env-destination <org_id> <project>  turn LINEAR_*/TICKET_WEBHOOK_* into a destination
   python -m app.cli adopt-connections                          run migration 0007's backfill again (idempotent)
+  python -m app.cli restore-org <org_id>                       bring back an organisation that is waiting to be purged
 """
 
 import asyncio
@@ -52,6 +53,16 @@ async def import_env_destination(org_id: str, project_id: str) -> None:
         print(await import_env(services, org_id, project_id, os.environ))
 
 
+async def restore_org(org_id: str) -> None:
+    from .tenancy import lifecycle
+
+    async with open_services(Settings.from_env()) as services:
+        back = await lifecycle.cancel_deletion(services, org_id)
+        print(
+            f"{org_id}: {'active again' if back else 'is not waiting to be purged (or does not exist)'}"
+        )
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["gen-key"]:
@@ -62,5 +73,7 @@ if __name__ == "__main__":
         asyncio.run(adopt_connections(Settings.from_env()))
     elif len(args) == 3 and args[0] == "import-env-destination":
         asyncio.run(import_env_destination(args[1], args[2]))
+    elif len(args) == 2 and args[0] == "restore-org":
+        asyncio.run(restore_org(args[1]))
     else:
         sys.exit(__doc__)

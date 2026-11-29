@@ -322,8 +322,14 @@ async def test_a_job_that_never_settles_is_dead_after_its_last_attempt_not_recla
         clock.advance(minutes=6)  # it never settles
     assert await q.claim("stuck", clock.now()) is None  # the last attempt was the last
 
-    # Nothing is sent again; only the admins' "stopped delivering" email is queued.
-    assert await _worker(services, lambda r: pytest.fail("not sent")).run_once()
+    worker = _worker(services, lambda r: pytest.fail("not sent"))
+    # The admins' "stopped delivering" email and the session's finalize job (app/tenancy/jobs.py) are due by now
+    # too; the stuck delivery is never taken again.
+    for _ in range(4):
+        if not await worker.run_once():
+            break
+    else:
+        pytest.fail("the worker kept finding work")
     [job] = await world.raw["email_jobs"].find({}).to_list()
     assert job["kind"] == "delivery_failed" and job["status"] == "succeeded"
     [row] = await _deliveries(world, session_id=session_id)

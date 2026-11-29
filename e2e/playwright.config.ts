@@ -45,6 +45,9 @@ const blank = Object.fromEntries(
 const api = {
   ...blank,
   APP_ENV: "development",
+  // The specs seed states the worker's lifecycle jobs would change (a session that never ended is abandoned,
+  // an old one expires), so the in-process worker does not schedule them here (apps/api/tests/test_lifecycle.py covers them).
+  LIFECYCLE: "off",
   MONGODB_URI: MONGODB_URI ?? "",
   MONGODB_DB: DB_NAME,
   WAITLIST_DB: `${DB_NAME}_waitlist`,

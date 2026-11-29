@@ -181,6 +181,10 @@ const MESSAGES: Record<string, string> = {
   oauth_state:
     "The sign-in attempt expired or was opened in another browser. Try again.",
   oauth_denied: "Sign-in was cancelled.",
+  invalid_retention:
+    "Retention must be a whole number of days within the allowed range.",
+  confirmation_mismatch:
+    "That is not the organisation's slug. Type it exactly as shown.",
   oauth_exchange: "Google did not complete the sign-in. Try again.",
   api_unreachable: "The Showbug API could not be reached. Try again shortly.",
   invalid_triage: "Choose a valid triage state.",

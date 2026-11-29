@@ -11,6 +11,7 @@ import {
 import { CopyButton } from "@/components/app/copy";
 import { LinkButton } from "@/components/app/link-button";
 import { LocalTime } from "@/components/app/local-time";
+import { DeleteOrg, RetentionSetting } from "@/components/app/org-lifecycle";
 import { LeaveOrg, RenameOrg } from "@/components/app/org-settings";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { describeAction } from "@/lib/audit-text";
+import { actorLabel, describeAction } from "@/lib/audit-text";
 import { atLeast } from "@/lib/platform";
 import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
@@ -104,9 +105,7 @@ function AuditLog({ orgId }: { orgId: string }) {
             </TableHeader>
             <TableBody>
               {events.slice(0, shown).map((event) => {
-                const who = event.actor
-                  ? (names.people.get(event.actor.id) ?? "Former member")
-                  : "System";
+                const who = actorLabel(event.actor, names.people);
                 return (
                   <TableRow key={event.id} className="h-[35px]">
                     <TableCell className="pl-5">
@@ -169,6 +168,7 @@ function AuditLog({ orgId }: { orgId: string }) {
 export function SettingsView({ orgId }: { orgId: string }) {
   const { me, org } = useOrg(orgId);
   const admin = atLeast(org.role, "admin");
+  const owner = atLeast(org.role, "owner");
 
   return (
     <>
@@ -188,6 +188,17 @@ export function SettingsView({ orgId }: { orgId: string }) {
           canEdit={admin}
         />
       </Section>
+
+      {admin && (
+        <Section
+          title="Data retention"
+          description="How long sessions are kept. Older sessions are deleted automatically, with their recording, replay, transcript, summary and delivery log. Tickets already created in Linear or GitHub stay where they are."
+        >
+          <Suspense fallback={<ListSkeleton rows={2} />}>
+            <RetentionSetting orgId={org.id} />
+          </Suspense>
+        </Section>
+      )}
 
       {admin && (
         <Section
@@ -239,6 +250,14 @@ export function SettingsView({ orgId }: { orgId: string }) {
       >
         <LeaveOrg orgId={org.id} userId={me.user.id} name={org.name} />
       </Section>
+
+      {owner && (
+        <Section title="Delete organisation" className="border-destructive/40">
+          <Suspense fallback={<ListSkeleton rows={2} />}>
+            <DeleteOrg orgId={org.id} name={org.name} slug={org.slug} />
+          </Suspense>
+        </Section>
+      )}
     </>
   );
 }
