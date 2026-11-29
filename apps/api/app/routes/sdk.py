@@ -410,9 +410,9 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
             continue
         status = as_int(entry.get("status"))
         duration = _number(entry.get("durationMs"))
-        # Defence in depth if a modified SDK submits a raw URL. Fragments never reach an HTTP server and
-        # query values commonly contain credentials or PII, so neither belongs in diagnostics.
-        url = str(entry.get("url") or "").split("#", 1)[0].split("?", 1)[0][:300]
+        # Defence in depth if a modified SDK submits a raw URL: masked like a page URL (no query, no
+        # credentials, no card numbers). Fragments never reach an HTTP server, so none is kept either.
+        url = mask_url(str(entry.get("url") or "").split("#", 1)[0], 300)
         out.append(
             {
                 "type": "xhr" if entry.get("type") == "xhr" else "fetch",
