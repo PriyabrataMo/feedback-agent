@@ -15,7 +15,9 @@ worker.process(id):
   sink.create(draft)                                   retries with backoff; idempotent
   -> created (+ ticket_url, ticket_external_id)  |  failed (+ short, secret-free ticket_error)
 ```
-Session fields (also in the admin API, camelCase): `ticketStatus` (`pending|creating|created|failed|skipped`), `ticketUrl`, `ticketExternalId`, `ticketError`, `summary`, `reproSteps`. The rendered draft (`ticket_draft`) is kept internally so a retry never re-bills the LLM. It also holds the structured report fields below; the admin API does not expose those yet.
+Session fields (also in the admin API, camelCase): `ticketStatus` (`pending|creating|created|failed|skipped`), `ticketUrl`, `ticketExternalId`, `ticketError`, `ticketSkipReason`, `summary`, `reproSteps`. The rendered draft (`ticket_draft`) is kept internally so a retry never re-bills the LLM. It also holds the structured report fields below; the admin API does not expose those yet.
+
+A dashboard project's session that reported nothing (no user speech, and no console error, failed request, click or navigation) is ended and kept, but queues no delivery to any destination: `ticketStatus` is `skipped` and `ticketSkipReason` is `empty`. An admin can still use "Send anyway" on the session page.
 
 Re-sending `/end` for a `failed` (or `skipped`) session re-queues it; for `pending|creating|created` it is a no-op.
 

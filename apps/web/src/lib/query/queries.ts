@@ -16,6 +16,7 @@ import type {
   Member,
   Project,
   ProjectKey,
+  Role,
   Session,
   SessionDetail,
 } from "@/lib/platform";
@@ -52,6 +53,11 @@ export type Query<T> = {
   readonly staleTime: number;
   /** Read a page at a time: `path` is page one, and each answer's `nextCursor` says where the next starts. */
   readonly paged?: true;
+  /**
+   * The role the API wants for this read: anyone below it is refused (403). The server prefetch leaves it alone for
+   * them (lib/server/prefetch.tsx), since a prefetch that is refused is logged as a server error.
+   */
+  readonly minRole?: Role;
   /** Type only; never set. */
   readonly _type?: T;
 };
@@ -70,11 +76,13 @@ const query = <T>(
   path: string,
   staleTime: number,
   paged?: true,
+  minRole?: Role,
 ): Query<T> => ({
   key,
   path,
   staleTime,
   ...(paged && { paged }),
+  ...(minRole && { minRole }),
 });
 
 const org = (orgId: string) => `/orgs/${seg(orgId)}`;
@@ -127,18 +135,24 @@ export const Q = {
       ["org", o, "invites"],
       `${org(o)}/invites`,
       STALE.list,
+      undefined,
+      "admin",
     ),
   audit: (o: string) =>
     query<{ events: AuditEvent[] }>(
       ["org", o, "audit"],
       `${org(o)}/audit`,
       STALE.list,
+      undefined,
+      "admin",
     ),
   tokens: (o: string) =>
     query<{ tokens: ApiToken[]; scopes: TokenScope[] }>(
       ["org", o, "tokens"],
       `${org(o)}/tokens`,
       STALE.detail,
+      undefined,
+      "admin",
     ),
   project: (o: string, p: string) =>
     query<Project>(["org", o, "project", p], project(o, p), STALE.meta),

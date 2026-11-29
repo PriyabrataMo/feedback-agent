@@ -107,7 +107,7 @@ export default function SessionsPage() {
             ],
             [
               <C key="s">skipped</C>,
-              "No tracker is connected, so no ticket was made. The session itself is complete.",
+              "No ticket was made: no tracker is connected, or the session reported nothing (no speech, no page errors, clicks or navigation). The session itself is complete.",
             ],
           ]}
         />

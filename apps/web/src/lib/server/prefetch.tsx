@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { HydrationBoundary, dehydrate, hashKey } from "@tanstack/react-query";
 import { makeQueryClient } from "@/lib/query/client";
-import { pageUrl, type Paged, type Query } from "@/lib/query/queries";
+import { ROLES, atLeast, type Me, type Role } from "@/lib/platform";
+import { Q, pageUrl, type Paged, type Query } from "@/lib/query/queries";
 import { PlatformError, call, readToken } from "./session";
 
 /** One QueryClient per request, so a layout and a page that want the same answer ask the API once. */
@@ -30,7 +31,13 @@ export async function Hydrate({
   if (!token) redirect("/login");
   const client = requestClient();
   const mine = new Set<string>();
+  // What the API refuses this person is left to the browser, which only asks if the page shows it: a prefetch
+  // that is refused fails after the page was sent, and streams to the browser as a logged server error.
+  const allowed = queries.some((q) => q.minRole)
+    ? await roleFor(token)
+    : undefined;
   for (const q of queries) {
+    if (q.minRole && !(allowed && atLeast(allowed(q.key), q.minRole))) continue;
     mine.add(hashKey(q.key));
     // A paged read is prefetched as one, so the browser finds the same shape under the key: its first page.
     void (q.paged
@@ -59,6 +66,26 @@ export async function Hydrate({
       {children}
     </HydrationBoundary>
   );
+}
+
+/**
+ * The signed-in person's role in the organisation of each query (its key is `["org", id, ...]`), from the `me`
+ * the shell already asked for (one call per request). Undefined if it cannot be read: nothing role-gated is
+ * prefetched then.
+ */
+async function roleFor(
+  token: string,
+): Promise<((key: readonly unknown[]) => Role) | undefined> {
+  try {
+    const me = await requestClient().fetchQuery({
+      queryKey: Q.me().key,
+      staleTime: Q.me().staleTime,
+      queryFn: () => call<Me>(Q.me().path, { token }),
+    });
+    return (key) => me.orgs.find((org) => org.id === key[1])?.role ?? ROLES[0];
+  } catch {
+    return undefined;
+  }
 }
 
 /**

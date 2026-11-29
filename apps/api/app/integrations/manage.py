@@ -674,7 +674,13 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
     if any(r["kind"] in TRACKERS for r in dead) or any(d["kind"] in TRACKERS for d in first):
         await views.coll("sessions").update_one(
             {"_id": session.id, "ticket_status": {"$in": ["failed", "skipped"]}},
-            {"$set": {"ticket_status": "pending", "ticket_error": None}},
+            {
+                "$set": {
+                    "ticket_status": "pending",
+                    "ticket_error": None,
+                    "ticket_skip_reason": None,
+                }
+            },
         )
     return queued
 

@@ -1,4 +1,4 @@
-import { call, createProject, record } from "../support/api";
+import { call, createProject, record, SAID } from "../support/api";
 import { act } from "../support/act";
 import { expect, test } from "../support/fixtures";
 import { provider } from "../support/providers";
@@ -136,7 +136,10 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
 
   await test.step("a failed delivery says why on the session, and Retry sends it", async () => {
     await linear.fail(422, 3);
-    const second = await record(shop, { url: `${ORIGIN}/refund` });
+    const second = await record(shop, {
+      url: `${ORIGIN}/refund`,
+      transcript: SAID,
+    });
     await expect
       .poll(
         async () =>
@@ -177,7 +180,10 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
       await page.goto(`${owner.dash}/projects/${project.id}/integrations`);
       await expect(page.getByText("Nothing connected yet.")).toBeVisible();
     }
-    const third = await record(shop, { url: `${ORIGIN}/after` });
+    const third = await record(shop, {
+      url: `${ORIGIN}/after`,
+      transcript: SAID,
+    });
     await expect
       .poll(
         async () =>
@@ -226,7 +232,11 @@ test("connect GitHub from a project's page, pick a repository and labels, and se
   });
 
   await test.step("a report is opened as an issue in that repository, with the label", async () => {
-    const id = await record(project, { url: `${ORIGIN}/pay`, userId: "dana" });
+    const id = await record(project, {
+      url: `${ORIGIN}/pay`,
+      userId: "dana",
+      transcript: SAID,
+    });
     await expect.poll(async () => (await github.issues()).length).toBe(1);
     const [issue] = await github.issues();
     expect(issue.target).toBe(`${github.name}/shop`);
@@ -248,7 +258,10 @@ test("a session lists every issue it made, and one that ended before anything wa
   const linear = provider("linear");
   const github = provider("github");
   const project = await createProject(user.token, org.id, "Shop", [ORIGIN]);
-  const early = await record(project, { url: `${ORIGIN}/early` });
+  const early = await record(project, {
+    url: `${ORIGIN}/early`,
+    transcript: SAID,
+  });
 
   await test.step("the session shows that nothing was connected, and offers to send it", async () => {
     await page.goto(`${owner.dash}/sessions/${early}`);
@@ -351,7 +364,7 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
     body: { status: "paused" },
   });
 
-  await record(project, { url: `${ORIGIN}/held` });
+  await record(project, { url: `${ORIGIN}/held`, transcript: SAID });
   await page.goto(`${owner.dash}/projects/${project.id}/integrations`);
   await expect(page.getByText("Paused: new reports are held")).toBeVisible();
   await expect(page.getByRole("row", { name: /Pending/ })).toContainText(

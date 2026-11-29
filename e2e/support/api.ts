@@ -151,6 +151,14 @@ export type Recording = {
   open?: boolean;
 };
 
+/**
+ * What a reporter says, for a session that should make a ticket: one that ends with nothing said and no page errors,
+ * clicks or navigation makes none (apps/api/app/sessions.py, is_empty_report).
+ */
+export const SAID: NonNullable<Recording["transcript"]> = [
+  { role: "user", text: "The pay button does nothing", at: 1 },
+];
+
 /** A session as the widget makes it: the SDK routes, with the project's key and one of its allowed origins. */
 export async function record(
   project: Project,

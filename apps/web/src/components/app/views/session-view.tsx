@@ -103,7 +103,9 @@ export function SessionView({
           </p>
         ) : session.ticketStatus === "skipped" ? (
           <p className="text-muted-foreground">
-            No issue tracker is connected to this project.
+            {session.ticketSkipReason === "empty"
+              ? "Nothing was reported (no speech and no page errors, clicks or navigation), so no ticket was made."
+              : "No issue tracker is connected to this project."}
           </p>
         ) : (
           <p className="text-muted-foreground">
@@ -120,7 +122,11 @@ export function SessionView({
             <RetryTicket
               orgId={org.id}
               sessionId={session.id}
-              label="Send to connected trackers"
+              label={
+                session.ticketSkipReason === "empty"
+                  ? "Send anyway"
+                  : "Send to connected trackers"
+              }
             />
             <LinkButton
               variant="outline"
