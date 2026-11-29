@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ThemeToggle } from "@/components/landing/theme-toggle";
+import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
 import { WaitlistForm } from "@/components/landing/waitlist-form";
 import {
   CANONICAL_URL as SITE_URL,
@@ -190,25 +190,6 @@ const jsonLd = {
   ],
 };
 
-function Mark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      aria-hidden="true"
-      className={className}
-      fill="none"
-    >
-      <path
-        d="M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6"
-        stroke="var(--sb-mark)"
-        strokeWidth="2.6"
-        strokeLinecap="square"
-      />
-      <circle cx="16" cy="16" r="4.4" fill="var(--sb-rec)" />
-    </svg>
-  );
-}
-
 function Arrow({ className }: { className?: string }) {
   return (
     <svg
@@ -392,53 +373,17 @@ export default function Home() {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b border-sb-line/80 bg-sb-paper/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
-          <Link
-            href="/"
-            aria-label="Showbug home"
-            className="flex items-center gap-2 rounded-md font-display text-xl font-bold tracking-tight outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60"
-          >
-            <Mark className="size-7" />
-            Showbug
-          </Link>
-          <nav
-            aria-label="Main navigation"
-            className="hidden items-center gap-7 md:flex"
-          >
-            <a className="sb-nav-link" href="#how-it-works">
-              How it works
-            </a>
-            <a className="sb-nav-link" href="#report">
-              The report
-            </a>
-            <a className="sb-nav-link" href="#integrations">
-              Integrations
-            </a>
-            <a className="sb-nav-link" href="#questions">
-              Questions
-            </a>
-            <Link className="sb-nav-link" href="/docs">
-              Docs
-            </Link>
-          </nav>
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Link
-              href="/login"
-              className="sb-nav-link px-2 py-2.5 text-sm font-semibold"
-            >
-              Sign in
-            </Link>
-            <a
-              href="#waitlist"
-              className="hidden rounded-lg bg-sb-ink px-4 py-2.5 text-sm font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60 min-[420px]:inline-flex"
-            >
-              Join the waitlist
-            </a>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+      <SiteHeader
+        waitlistHref="#waitlist"
+        nav={[
+          { href: "#how-it-works", label: "How it works" },
+          { href: "#report", label: "The report" },
+          { href: "#integrations", label: "Integrations" },
+          { href: "#questions", label: "Questions" },
+          { href: "/blog", label: "Blog" },
+          { href: "/docs", label: "Docs" },
+        ]}
+      />
 
       <main id="main">
         <section className="relative">
@@ -962,44 +907,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="border-t border-sb-line bg-sb-paper text-sb-soft">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <p className="flex items-center gap-2 text-sb-ink">
-            <Mark className="size-5" />
-            Showbug · showbugai.com
-          </p>
-          <nav
-            aria-label="Footer navigation"
-            className="flex flex-wrap gap-x-5 gap-y-2"
-          >
-            <a className="hover:text-sb-ink" href="#how-it-works">
-              How it works
-            </a>
-            <a className="hover:text-sb-ink" href="#integrations">
-              Integrations
-            </a>
-            <a className="hover:text-sb-ink" href="#questions">
-              Questions
-            </a>
-            <a className="hover:text-sb-ink" href="#waitlist">
-              Join the waitlist
-            </a>
-            <Link className="hover:text-sb-ink" href="/docs">
-              Docs
-            </Link>
-            <Link className="hover:text-sb-ink" href="/docs/install">
-              Install guide
-            </Link>
-            <Link className="hover:text-sb-ink" href="/docs/privacy">
-              Privacy and masking
-            </Link>
-            <Link className="hover:text-sb-ink" href="/login">
-              Sign in
-            </Link>
-          </nav>
-          <p>Pre-launch · details may change</p>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

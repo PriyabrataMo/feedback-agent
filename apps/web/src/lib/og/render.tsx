@@ -97,3 +97,79 @@ export async function renderOgImage() {
     },
   );
 }
+
+/** A title card for blog posts, comparisons and use cases: the same palette and logo as the site image. */
+export async function renderCardOgImage(kicker: string, title: string) {
+  const [displayFont, bodyFont] = await Promise.all([display, body]);
+  return new ImageResponse(
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        background: "#11162b",
+        color: "#eceffa",
+        padding: "64px 72px",
+        fontFamily: "Geist",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+        <svg width="48" height="48" viewBox="0 0 32 32" fill="none">
+          <path
+            d="M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6"
+            stroke="#ffa63d"
+            strokeWidth="2.6"
+            strokeLinecap="square"
+          />
+          <circle cx="16" cy="16" r="4.4" fill="#ff5a64" />
+        </svg>
+        <div style={{ fontFamily: "Bricolage", fontSize: 38, fontWeight: 800 }}>
+          Showbug
+        </div>
+        <div
+          style={{
+            marginLeft: 12,
+            border: "3px solid #ffa63d",
+            color: "#ffa63d",
+            padding: "4px 16px",
+            fontSize: 26,
+          }}
+        >
+          {kicker}
+        </div>
+      </div>
+      <div
+        style={{
+          display: "flex",
+          fontFamily: "Bricolage",
+          fontSize: title.length > 70 ? 64 : 78,
+          fontWeight: 800,
+          lineHeight: 1.08,
+          letterSpacing: -2,
+        }}
+      >
+        {title}
+      </div>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          fontSize: 28,
+          color: "#a6aecb",
+        }}
+      >
+        <div>showbugai.com</div>
+        <div style={{ color: "#ffa63d" }}>Voice bug reports for SaaS</div>
+      </div>
+    </div>,
+    {
+      ...OG_SIZE,
+      fonts: [
+        { name: "Bricolage", data: displayFont, weight: 800, style: "normal" },
+        { name: "Geist", data: bodyFont, weight: 500, style: "normal" },
+      ],
+    },
+  );
+}
