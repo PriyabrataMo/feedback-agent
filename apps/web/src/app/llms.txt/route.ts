@@ -1,5 +1,8 @@
 import { connection } from "next/server";
 import { DOC_SECTIONS } from "@/app/docs/_lib/pages";
+import { POSTS } from "@/content/blog";
+import { COMPARISONS } from "@/content/compare";
+import { USE_CASES } from "@/content/use-cases";
 import { publicApiUrl, publicOrigin } from "@/lib/server/data";
 
 const PRODUCTION_API = "https://api.showbugai.com";
@@ -52,6 +55,24 @@ export async function GET() {
     `- [CLI](${site}/docs/cli): Run \`bunx @showbug/cli\` (command \`showbug\`). It reads \`SHOWBUG_TOKEN\` and prints JSON with \`--json\`.`,
     "",
     ...docs,
+    "## Use cases",
+    "",
+    ...USE_CASES.map(
+      (u) => `- [${u.title}](${site}/for/${u.slug}): ${u.description}`,
+    ),
+    "",
+    "## Comparisons",
+    "",
+    ...COMPARISONS.map(
+      (c) =>
+        `- [Showbug vs ${c.name}](${site}/compare/${c.slug}): ${c.description}`,
+    ),
+    "",
+    "## Blog",
+    "",
+    ...POSTS.map(
+      (p) => `- [${p.title}](${site}/blog/${p.slug}): ${p.description}`,
+    ),
   ];
 
   return new Response(`${body.join("\n").trimEnd()}\n`, {
