@@ -88,7 +88,13 @@ export function SeverityChart({ daily }: { daily: StatsDay[] }) {
         <summary className="cursor-pointer rounded-md px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Show as a table
         </summary>
-        <div className="max-h-72 overflow-auto border-t border-border">
+        <div
+          // A scrolling region is reached with the keyboard too.
+          tabIndex={0}
+          role="region"
+          aria-label="Reports per day by severity, as a table"
+          className="max-h-72 overflow-auto border-t border-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           <table className="w-full text-sm">
             <caption className="sr-only">Reports per day by severity</caption>
             <thead className="sticky top-0 bg-card">
