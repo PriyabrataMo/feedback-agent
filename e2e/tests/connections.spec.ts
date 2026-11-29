@@ -364,6 +364,21 @@ test("a paused webhook holds reports and sends them when it is resumed @local", 
   });
 
   await record(project, { url: `${ORIGIN}/held`, transcript: SAID });
+  // The worker picks the delivery up (for a moment it is "Sending"), sees the pause and puts it back for ten
+  // minutes without spending a try. Open the page once it has, so the log shows the held state, not the moment.
+  await expect
+    .poll(async () => {
+      const { deliveries } = await call<{
+        deliveries: { status: string; nextAttemptAt: string | null }[];
+      }>(`${base}/deliveries`, { token: user.token });
+      const [d] = deliveries;
+      return (
+        d?.status === "pending" &&
+        !!d.nextAttemptAt &&
+        Date.parse(d.nextAttemptAt) > Date.now() + 60_000
+      );
+    })
+    .toBe(true);
   await page.goto(`${owner.dash}/projects/${project.id}/integrations`);
   await expect(page.getByText("Paused: new reports are held")).toBeVisible();
   await expect(page.getByRole("row", { name: /Pending/ })).toContainText(
