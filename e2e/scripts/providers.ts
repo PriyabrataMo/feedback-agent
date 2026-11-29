@@ -8,6 +8,13 @@
  *   POST /__fail      {credential, status, times}  answer the next `times` issue creations with `status` (and `Retry-After: 1`)
  *   POST /__hold      {credential, hold}           while `hold` is true, issue creations wait (unanswered) until it is false
  *   GET  /__issues?credential=...                  the issues created with that credential
+ *
+ * Linear OAuth: `POST /oauth/token` and `/oauth/revoke` answer as Linear's token endpoint does. The code `code_<name>`
+ * grants the workspace `<name>`; each access token is `lin_api_<name>~<n>` (the `~<n>` only tells grants apart, the
+ * workspace and its issues stay `lin_api_<name>`), a refresh token is single use, and a token made `expired` is
+ * refused with 401 until it is refreshed.
+ *   POST /__expire     {credential}                 the workspace's current access token has run out
+ *   GET  /__oauth?credential=...                    what the token endpoint was asked, and what it handed out
  */
 import http from "node:http";
 
@@ -25,6 +32,36 @@ type Issue = {
 const issues = new Map<string, Issue[]>();
 const failing = new Map<string, { status: number; times: number }>();
 const holds = new Map<string, { until: Promise<void>; release: () => void }>();
+
+type Grant = {
+  /** The `code_verifier` of every code exchange, to check against the challenge the authorize URL carried. */
+  exchanges: { verifier: string; clientId: string; redirectUri: string }[];
+  refreshes: number;
+  issued: number;
+  access: string;
+  refresh: string;
+  /** Access tokens that have run out. */
+  expired: Set<string>;
+  revoked: string[];
+};
+const grants = new Map<string, Grant>();
+const grantOf = (credential: string): Grant => {
+  let grant = grants.get(credential);
+  if (!grant)
+    grants.set(
+      credential,
+      (grant = {
+        exchanges: [],
+        refreshes: 0,
+        issued: 0,
+        access: "",
+        refresh: "",
+        expired: new Set(),
+        revoked: [],
+      }),
+    );
+  return grant;
+};
 
 /** Resolves once no hold is set for this credential. */
 const held = (credential: string) => holds.get(credential)?.until;
@@ -84,6 +121,24 @@ async function control(
     }
     return (send(response, 204, undefined), true);
   }
+  if (url.pathname === "/__expire" && request.method === "POST") {
+    const { credential } = JSON.parse(await read(request));
+    const grant = grantOf(credential);
+    grant.expired.add(grant.access);
+    return (send(response, 204, undefined), true);
+  }
+  if (url.pathname === "/__oauth") {
+    const grant = grantOf(url.searchParams.get("credential") ?? "");
+    return (
+      send(response, 200, {
+        exchanges: grant.exchanges,
+        refreshes: grant.refreshes,
+        access: grant.access,
+        revoked: grant.revoked,
+      }),
+      true
+    );
+  }
   if (url.pathname === "/__issues") {
     const found = issues.get(url.searchParams.get("credential") ?? "") ?? [];
     return (send(response, 200, found), true);
@@ -98,16 +153,72 @@ const TEAMS = [
   { id: "team-ops", key: "OPS", name: "Operations" },
 ];
 
+/** Linear's token endpoint: the code exchange, the refresh and the revoke, form-encoded as the real one expects. */
+async function linearOAuth(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+) {
+  const form = new URLSearchParams(await read(request));
+  const refused = () => send(response, 400, { error: "invalid_grant" });
+  if (request.url === "/oauth/revoke") {
+    const token = form.get("token") ?? "";
+    grantOf(token.replace(/~.*$/, "")).revoked.push(token);
+    return send(response, 200, {});
+  }
+  if (request.url !== "/oauth/token") return send(response, 404, {});
+  const issue = (name: string) => {
+    const credential = `lin_api_${name}`;
+    const grant = grantOf(credential);
+    grant.issued += 1;
+    grant.access = `${credential}~${grant.issued}`;
+    grant.refresh = `lin_refresh_${name}~${grant.issued}`;
+    return send(response, 200, {
+      access_token: grant.access,
+      refresh_token: grant.refresh,
+      token_type: "Bearer",
+      expires_in: 3600,
+    });
+  };
+  if (form.get("grant_type") === "authorization_code") {
+    const code = form.get("code") ?? "";
+    const verifier = form.get("code_verifier") ?? "";
+    if (!code.startsWith("code_") || code.includes("revoked") || !verifier)
+      return refused();
+    const name = code.slice("code_".length);
+    grantOf(`lin_api_${name}`).exchanges.push({
+      verifier,
+      clientId: form.get("client_id") ?? "",
+      redirectUri: form.get("redirect_uri") ?? "",
+    });
+    return issue(name);
+  }
+  if (form.get("grant_type") === "refresh_token") {
+    const token = form.get("refresh_token") ?? "";
+    const name = /^lin_refresh_(.+)~\d+$/.exec(token)?.[1];
+    // Single use: a refresh token that has been exchanged once is dead.
+    if (!name || grantOf(`lin_api_${name}`).refresh !== token) return refused();
+    grantOf(`lin_api_${name}`).refreshes += 1;
+    return issue(name);
+  }
+  return refused();
+}
+
 async function linear(
   request: http.IncomingMessage,
   response: http.ServerResponse,
 ) {
   if (await control(request, response)) return;
-  const credential = String(request.headers.authorization ?? "").replace(
+  if (request.url?.startsWith("/oauth/")) return linearOAuth(request, response);
+  const token = String(request.headers.authorization ?? "").replace(
     /^Bearer /,
     "",
   );
-  if (!credential.startsWith("lin_api_") || credential.includes("revoked"))
+  const credential = token.replace(/~.*$/, ""); // an OAuth token belongs to its workspace's credential
+  if (
+    !credential.startsWith("lin_api_") ||
+    credential.includes("revoked") ||
+    grantOf(credential).expired.has(token)
+  )
     return send(response, 401, {
       errors: [{ message: "Authentication required" }],
     });
@@ -190,12 +301,110 @@ async function linear(
 
 // --- GitHub ---------------------------------------------------------------------------------------
 
+/**
+ * GitHub App installation, for the API's `GITHUB_APP_*` settings of the suite. The code `code_<login>~<installation>`
+ * is what GitHub puts on the setup redirect: it is traded at `github.com/login/oauth/access_token` for a user token
+ * (`ghu_<login>~<installation>`), which lists the installations that user can access. An installation token
+ * (`POST /app/installations/<id>/access_tokens`, signed with the App's key) is `github_pat_<login>`: from there on the
+ * installation is a repository list and an issue list like any other credential's.
+ *   GET /__app?installation=<id>   {login, mints: how many installation tokens were minted, appIds: the JWT issuers}
+ */
+const installations = new Map<
+  string,
+  { login: string; mints: number; appIds: string[] }
+>();
+
+async function githubApp(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  url: URL,
+): Promise<boolean> {
+  const bearer = String(request.headers.authorization ?? "").replace(
+    /^Bearer /,
+    "",
+  );
+  if (url.pathname === "/__app") {
+    const found = installations.get(url.searchParams.get("installation") ?? "");
+    return (send(response, found ? 200 : 404, found ?? {}), true);
+  }
+  if (
+    url.pathname === "/login/oauth/access_token" &&
+    request.method === "POST"
+  ) {
+    const form = new URLSearchParams(await read(request));
+    const code = form.get("code") ?? "";
+    const parsed = /^code_(.+)~(\d+)$/.exec(code);
+    if (!parsed || code.includes("revoked") || !form.get("client_secret"))
+      return (send(response, 200, { error: "bad_verification_code" }), true);
+    return (
+      send(response, 200, { access_token: `ghu_${parsed[1]}~${parsed[2]}` }),
+      true
+    );
+  }
+  if (url.pathname === "/user/installations" && bearer.startsWith("ghu_")) {
+    const [login, id] = bearer.slice("ghu_".length).split("~");
+    installations.set(
+      id!,
+      installations.get(id!) ?? {
+        login: login!,
+        mints: 0,
+        appIds: [],
+      },
+    );
+    return (
+      send(response, 200, {
+        installations: [{ id: Number(id), account: { login } }],
+      }),
+      true
+    );
+  }
+  const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(
+    url.pathname,
+  );
+  if (mint && request.method === "POST") {
+    const found = installations.get(mint[1]!);
+    const claims = bearer.split(".");
+    if (!found || claims.length !== 3)
+      return (
+        send(response, 401, { message: "A JSON web token is required" }),
+        true
+      );
+    found.mints += 1;
+    found.appIds.push(
+      String(JSON.parse(Buffer.from(claims[1]!, "base64url").toString()).iss),
+    );
+    return (
+      send(response, 201, {
+        token: `github_pat_${found.login}`,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+      true
+    );
+  }
+  if (url.pathname === "/installation/repositories") {
+    if (!bearer.startsWith("github_pat_") || bearer.includes("revoked"))
+      return (send(response, 401, { message: "Bad credentials" }), true);
+    const login = bearer.slice("github_pat_".length);
+    return (
+      send(response, 200, {
+        repositories: [
+          { id: 21, full_name: `${login}/shop`, has_issues: true },
+          { id: 22, full_name: `${login}/api`, has_issues: true },
+        ],
+      }),
+      true
+    );
+  }
+  return false;
+}
+
 async function github(
   request: http.IncomingMessage,
   response: http.ServerResponse,
 ) {
   if (await control(request, response)) return;
   const url = new URL(request.url ?? "/", "http://fake");
+  if (await githubApp(request, response, url)) return;
   const credential = String(request.headers.authorization ?? "").replace(
     /^Bearer /,
     "",

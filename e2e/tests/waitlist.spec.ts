@@ -1,14 +1,14 @@
 import { rand } from "../support/api";
 import { act } from "../support/act";
-import { hasDb } from "../support/db";
 import { expect, test } from "../support/fixtures";
 
-// These post to the real API's waitlist route (5 a minute per visitor), so each run makes just two.
+// These post to the landing page's own waitlist route (5 a minute per visitor), which stores the sign-up in the
+// stack's waitlist database, so each run makes just two and reads them back from that database. They need it: @local.
 //
-// Skipped until `feat/waitlist-api` (branch 6) is merged: until then the landing form posts to the web app's own
-// route, not to the API, so there is no row in the API's waitlist database to find. That branch turns them back on.
+// When the waitlist moves to the API (`feat/waitlist-api`) the form will post there instead; both write to
+// `<db>_waitlist`, so the assertions below keep holding.
 
-test.skip("the landing page's waitlist form signs someone up", async ({
+test("the landing page's waitlist form signs someone up @local", async ({
   page,
   db,
 }) => {
@@ -20,10 +20,18 @@ test.skip("the landing page's waitlist form signs someone up", async ({
 
   await expect(form.getByRole("status")).toContainText("You’re on the list.");
   await expect(form.getByLabel("Email address")).toBeHidden(); // the form is replaced by the answer
-  if (hasDb) await expect.poll(() => db.waitlist(email)).toBe(1);
+  await expect.poll(() => db.waitlist(email)).toBe(1);
+  const stored = await db.waitlistEntry(email);
+  expect(stored).toMatchObject({
+    email,
+    emailDomain: "example.test",
+    source: "landing-waitlist",
+    submitCount: 1,
+  });
+  expect(stored?.company ?? null).toBeNull();
 });
 
-test.skip("a visitor can add pilot details, and a bad address is refused before it is sent", async ({
+test("a visitor can add pilot details, and a bad address is refused before it is sent @local", async ({
   page,
   db,
 }) => {
@@ -31,11 +39,16 @@ test.skip("a visitor can add pilot details, and a bad address is refused before 
   await page.goto("/");
   const form = page.locator("#waitlist");
   const address = form.getByLabel("Email address");
+  const posted: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/waitlist")) posted.push(request.url());
+  });
 
   await act.fill(address, "not-an-address");
   await form.getByRole("button", { name: "Join the waitlist" }).click();
   await expect(address).toHaveJSProperty("validity.typeMismatch", true);
   await expect(form.getByRole("status")).toHaveCount(0);
+  expect(posted).toHaveLength(0); // refused in the browser: nothing was sent
 
   await address.fill(email);
   await form
@@ -49,5 +62,13 @@ test.skip("a visitor can add pilot details, and a bad address is refused before 
   await form.getByRole("button", { name: "Join the waitlist" }).click();
 
   await expect(form.getByRole("status")).toContainText("Request received.");
-  if (hasDb) await expect.poll(() => db.waitlist(email)).toBe(1);
+  await expect.poll(() => db.waitlist(email)).toBe(1);
+  expect(await db.waitlistEntry(email)).toMatchObject({
+    email,
+    company: "QA Co",
+    role: "engineering",
+    workflow: "Support pastes them into Linear.",
+    source: "landing-pilot",
+  });
+  expect(posted).toHaveLength(1);
 });
