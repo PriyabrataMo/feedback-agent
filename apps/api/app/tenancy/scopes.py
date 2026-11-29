@@ -21,6 +21,7 @@ SCOPES: Final[dict[str, str]] = {
     "integrations:read": "View integrations and the delivery log.",
     "integrations:write": "Connect, change, test and remove integrations; retry deliveries and tickets.",
     "sessions:read": "View recorded sessions, replays and tickets.",
+    "sessions:write": "Triage sessions (state, assignee, priority) and keep saved views of the sessions list.",
     "audit:read": "Read the audit log.",
 }
 MAX_SCOPES: Final = len(SCOPES)

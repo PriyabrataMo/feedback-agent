@@ -110,6 +110,8 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             secret_fields=("token_hash",),
         ),
         _spec("idempotency_keys", Kind.ORG, immutable=("fingerprint", "created_at")),
+        # Named filters over the sessions list, one person's or the whole organisation's (app/tenancy/views.py).
+        _spec("saved_views", Kind.ORG, immutable=("owner_id", "created_at")),
         _spec("project_keys", Kind.PROJECT, immutable=("public_key", "created_at")),
         _spec(
             "sessions",

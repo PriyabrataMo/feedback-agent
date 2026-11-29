@@ -788,6 +788,7 @@ async def test_a_purge_needs_the_deleting_mark_and_removes_everything_the_org_ow
         "sessions": 4,
         "project_keys": 2,
         "invites": 1,
+        "saved_views": 0,
         "memberships": 1,
         "audit_events": 2,
         "projects": 2,

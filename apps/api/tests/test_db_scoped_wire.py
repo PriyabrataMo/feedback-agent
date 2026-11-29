@@ -427,6 +427,7 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
             "sessions",
             "project_keys",
             "invites",
+            "saved_views",
             "memberships",
             "audit_events",
             "projects",
