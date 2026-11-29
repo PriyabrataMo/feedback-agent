@@ -80,12 +80,15 @@ async def ensure_draft(
         return TicketDraft.from_dict(stored)
     session = session_of(row)
     facts = build_facts(session)
-    try:
-        summary = await summarize(facts, tickets, client)
-    except SummaryUnavailable:
-        if not last_try:
-            raise
+    if row.get("ticket_skip_reason") == "empty":  # nothing was reported: no model call to pay for
         summary = fallback_summary(facts)
+    else:
+        try:
+            summary = await summarize(facts, tickets, client)
+        except SummaryUnavailable:
+            if not last_try:
+                raise
+            summary = fallback_summary(facts)
     draft = build_draft(
         project_id=row["project_id"],
         org_id=row["org_id"],

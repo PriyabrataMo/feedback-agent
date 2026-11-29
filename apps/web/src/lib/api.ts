@@ -44,6 +44,8 @@ export type Session = {
   ticketUrl?: string | null;
   ticketStatus?: string | null;
   ticketError?: string | null;
+  /** Why an ended session got no ticket: "empty" (nothing was reported). */
+  ticketSkipReason?: string | null;
   reproSteps?: unknown[] | null;
 };
 

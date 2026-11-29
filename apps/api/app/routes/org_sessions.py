@@ -188,6 +188,7 @@ LIST_FIELDS = {
         "ticket_url",
         "ticket_external_id",
         "ticket_error",
+        "ticket_skip_reason",
         "summary",
         "repro_steps",
         *(f"ticket_draft.{field}" for field in DRAFT_FIELDS),

@@ -51,6 +51,8 @@ class Session(BaseModel):
     ticket_external_id: str | None = None
     # Short, secret-free reason for the last failure; shown on the dashboard.
     ticket_error: str | None = None
+    # Why a session that ended got no ticket although it could have: "empty" (nothing was reported). None otherwise.
+    ticket_skip_reason: str | None = None
     summary: str | None = None
     repro_steps: list[str] | None = None
     # The report the summary wrote. None until it exists (see `summary_status`).
@@ -79,6 +81,27 @@ class Session(BaseModel):
 
     def to_api(self) -> dict:
         return self.model_dump(by_alias=True)
+
+
+# What a page captured that says something went wrong or what the reporter did (not the plain console and
+# network logs, which almost every page fills by itself).
+_PAGE_SIGNALS = ("consoleErrors", "failedRequests", "clicks", "navigations")
+
+
+def is_empty_report(transcript: list[dict] | None, context: dict | None) -> bool:
+    """
+    A session that reported nothing: the reporter said nothing (the agent talking alone is not a report) and
+    the page captured no error, failed request, click or navigation. Deliberately narrow: anything else,
+    including a session that only has a recording, still makes a ticket.
+    """
+    for line in transcript or ():
+        if (
+            isinstance(line, dict)
+            and line.get("role") == "user"
+            and str(line.get("text") or "").strip()
+        ):
+            return False
+    return not any(isinstance(context, dict) and context.get(key) for key in _PAGE_SIGNALS)
 
 
 def new_session_id() -> str:
