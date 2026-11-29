@@ -85,7 +85,7 @@ cd apps/api && uv run python -c 'import getpass; from app.tenancy.passwords impo
 - Each environment has its own Docker network, MongoDB users limited to its own databases, data directory (`/var/lib/showbug/<env>/data`), S3 prefix and memory limit. MongoDB has no published port and requires authentication; its root password and keyfile stay on the box in `/etc/showbug/mongo`.
 - The instance role may read `showbug/{dev,preprod,prod}/*`, read `deploy/*`, write `backups/*`, and use `showbug/*` in the bucket. It is one role for the whole box, so the three S3 prefixes are a naming boundary, not an IAM one.
 - The bucket's CORS rule allows `PUT` from `*` (the presigned URL is the credential). Keep `CorsAllowedOrigins=*` if the storage stack is ever updated, or browser uploads stop.
-- The bucket deletes every object after 30 days, backups included.
+- The bucket deletes every object 400 days after it was written (`RetentionDays`), builds and backups included. Organisation retention (10 to 90 days) is enforced by the worker, well before that.
 
 ### Check a deploy
 
