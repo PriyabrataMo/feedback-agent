@@ -33,6 +33,7 @@ import { FormError, Lozenge } from "./bits";
 import { ConfirmButton, run, textareaClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { Field } from "./field";
+import { useFocusError } from "./focus-error";
 import { LocalTime } from "./local-time";
 import { RelativeTime } from "./relative-time";
 import { time, useSort } from "./sort";
@@ -58,6 +59,7 @@ export function NewProjectDialog({
   // Each failure goes under the field it is about; the rest stays at the foot of the form.
   const originsError = error?.code === "invalid_origins" ? error.message : null;
   const nameError = error?.code === "slug_taken" ? error.message : null;
+  const form = useFocusError(error);
 
   // onSubmit, not a form action: React empties a form once its action finishes, failed or not.
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -97,7 +99,7 @@ export function NewProjectDialog({
         New project
       </DialogTrigger>
       <DialogContent>
-        <form onSubmit={submit} className="space-y-4">
+        <form ref={form} onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
             <DialogDescription>

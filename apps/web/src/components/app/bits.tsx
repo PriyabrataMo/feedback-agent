@@ -266,10 +266,16 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   );
 }
 
-export function FormError({ message }: { message?: string | null }) {
+export function FormError({
+  id,
+  message,
+}: {
+  id?: string;
+  message?: string | null;
+}) {
   if (!message) return null;
   return (
-    <p role="alert" className="text-sm font-medium text-destructive">
+    <p id={id} role="alert" className="text-sm font-medium text-destructive">
       {message}
     </p>
   );

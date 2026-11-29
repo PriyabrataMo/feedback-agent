@@ -196,7 +196,7 @@ test.describe("session detail", () => {
 
     await act.click(
       transcript.getByRole("button", {
-        name: /^Agent at 0:02: Thanks, I have what I need/,
+        name: /^0:02 Agent Thanks, I have what I need/,
       }),
     );
     // The replay plays on from there, so the position only ever moves forward from the line's time.
@@ -223,17 +223,17 @@ test.describe("session detail", () => {
     await expect(consoleList.getByRole("listitem")).toHaveCount(3);
     await expect(
       consoleList.getByRole("button", {
-        name: /^Page at 0:01: https:\/\/shop\.test\/checkout/,
+        name: /^0:01 https:\/\/shop\.test\/checkout/,
       }),
     ).toBeVisible();
     await expect(
       consoleList.getByRole("button", {
-        name: /^Console at 0:01: Deprecated API used/,
+        name: /^0:01 Deprecated API used/,
       }),
     ).toBeVisible();
 
     const error = consoleList.getByRole("button", {
-      name: /^Console at 0:02: TypeError: total is undefined/,
+      name: /^0:02 TypeError: total is undefined/,
     });
     await act.click(error);
     await expect(position).toHaveAttribute("aria-valuetext", "0:02 of 0:03"); // jumps without playing
@@ -251,9 +251,12 @@ test.describe("session detail", () => {
     const request = page
       .getByRole("list", { name: "Network" })
       .getByRole("button", {
-        name: /^Request at 0:02: POST https:\/\/shop\.test\/api\/pay, status 500/,
+        name: /^0:02 POST https:\/\/shop\.test\/api\/pay 500/,
       });
     await expect(request).toBeVisible();
+    await expect(request).toHaveAccessibleDescription(
+      "Failed request. Jump to this moment.",
+    );
     await expect(request.getByText("500", { exact: true })).toBeVisible();
   });
 

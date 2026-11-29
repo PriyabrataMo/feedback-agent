@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { clearQueries } from "@/lib/query/client";
 import { FormError } from "./bits";
 import { Field } from "./field";
+import { useFocusError } from "./focus-error";
 import { Form } from "./until-hydrated";
 import { fresh } from "@/lib/stale-build";
 
@@ -64,8 +65,10 @@ export function DemoSignIn({ next }: { next: string }) {
   const failed = state && !state.ok ? state : null;
   // A wrong email or password is said under the password; anything else (rate limit, API down) under the form.
   const credentials = failed?.code === "invalid_credentials";
+  const form = useFocusError(failed);
   return (
     <Form
+      ref={form}
       action={(form) => {
         clearQueries();
         action(form);

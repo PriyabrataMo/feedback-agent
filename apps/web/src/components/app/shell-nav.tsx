@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -9,6 +15,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   FolderKanban,
+  Keyboard,
   LogOut,
   Menu,
   PlayCircle,
@@ -71,10 +78,15 @@ export function OrgSwitcher({
   orgs: OrgSummary[];
   current: OrgSummary;
 }) {
+  const hint = useId();
   return (
     <DropdownMenu>
+      <span id={hint} hidden>
+        Switch organisation
+      </span>
       <DropdownMenuTrigger
-        aria-label={`Organisation: ${current.name}. Switch organisation`}
+        // Named by what it shows (the organisation and your role), so speech input can say it (WCAG 2.5.3).
+        aria-describedby={hint}
         className={cn(
           "flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-muted",
           focusRing,
@@ -347,6 +359,35 @@ const typing = (target: EventTarget | null) =>
   (target.isContentEditable ||
     /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
+const SLASH_KEY = "showbug:slash-shortcut";
+const slashListeners = new Set<() => void>();
+const slashOn = () => {
+  try {
+    return localStorage.getItem(SLASH_KEY) !== "off";
+  } catch {
+    return true;
+  }
+};
+function setSlash(on: boolean) {
+  try {
+    if (on) localStorage.removeItem(SLASH_KEY);
+    else localStorage.setItem(SLASH_KEY, "off");
+  } catch {
+    // Storage blocked: the choice lasts until the page is left.
+  }
+  slashListeners.forEach((listener) => listener());
+}
+/** Whether "/" focuses the search. A one-key shortcut can be turned off, in the account menu (WCAG 2.1.4). */
+const useSlashShortcut = () =>
+  useSyncExternalStore(
+    (listener) => {
+      slashListeners.add(listener);
+      return () => slashListeners.delete(listener);
+    },
+    slashOn,
+    () => true,
+  );
+
 /**
  * Searches the sessions list (a plain GET form, so it works before hydration too). It shows what the address
  * holds, takes the "/" key, and below the lg breakpoint is an icon that opens the box over the top bar.
@@ -361,11 +402,13 @@ export function SearchBox({ orgId }: { orgId: string }) {
   );
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const slash = useSlashShortcut();
 
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open]);
   useEffect(() => {
+    if (!slash) return;
     function onKey(event: KeyboardEvent) {
       if (
         event.key !== "/" ||
@@ -381,7 +424,7 @@ export function SearchBox({ orgId }: { orgId: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [slash]);
 
   return (
     <>
@@ -421,15 +464,19 @@ export function SearchBox({ orgId }: { orgId: string }) {
             ref={input}
             id="global-search"
             name="q"
+            aria-keyshortcuts={slash ? "/" : undefined}
             type="search"
             defaultValue={q}
             placeholder="Search sessions"
             autoComplete="off"
-            className="h-9 w-full rounded-md border border-input/70 bg-background pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
+            className="h-9 w-full rounded-md border border-input bg-background pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
           />
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-border px-1.5 text-xs text-muted-foreground lg:block"
+            className={cn(
+              "pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-border px-1.5 text-xs text-muted-foreground",
+              slash && "lg:block",
+            )}
           >
             /
           </kbd>
@@ -449,10 +496,16 @@ export function SearchBox({ orgId }: { orgId: string }) {
 
 export function UserMenu({ user }: { user: User }) {
   const shown = user.name || user.email;
+  const slash = useSlashShortcut();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Account menu for ${shown}`}
+        // Without a picture the button shows initials, so its name starts with them (WCAG 2.5.3).
+        aria-label={
+          user.pictureUrl
+            ? `Account menu for ${shown}`
+            : `${initials(shown)}, account menu for ${shown}`
+        }
         className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <Avatar>
@@ -478,6 +531,10 @@ export function UserMenu({ user }: { user: User }) {
           )}
         </div>
         <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => setSlash(!slash)}>
+          <Keyboard aria-hidden="true" />
+          {slash ? "Turn off the / shortcut" : "Turn on the / shortcut"}
+        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {
             clearQueries();

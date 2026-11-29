@@ -83,6 +83,7 @@ if (!publicKey || !scriptUrl) {
       button:focus-visible, summary:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
       button:disabled { opacity: .55; cursor: default; }
       .fab { background: var(--accent); color: var(--on-accent); padding: 12px 18px; box-shadow: 0 0 0 1px var(--ring), 0 4px 14px rgba(0,0,0,.28); }
+      .panel:focus { outline: none; }
       .panel { width: 330px; max-width: calc(100vw - 40px); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
       .panel h4 { margin: 0 0 6px; font-size: 16px; }
       .lead { font-size: 13px; line-height: 1.45; margin: 0 0 8px; }
@@ -112,7 +113,7 @@ if (!publicKey || !scriptUrl) {
       [hidden] { display: none !important; }
     </style>
     <button class="fab" part="fab"></button>
-    <div class="panel" role="dialog" aria-label="Report a problem" hidden>
+    <div class="panel" role="dialog" aria-label="Report a problem" aria-modal="true" tabindex="-1" hidden>
       <div class="intro">
         <h4>Show us what went wrong</h4>
         <p class="lead">We'll record this tab and your voice while an assistant asks a few questions. Passwords and card numbers are hidden.</p>
@@ -191,6 +192,15 @@ if (!publicKey || !scriptUrl) {
     limit = undefined;
     muteBtn.textContent = "Mute";
     muteBtn.setAttribute("aria-pressed", "false");
+    panel.setAttribute("aria-modal", "true");
+  };
+  /** Whether the keyboard is in the widget (the host holds the focus of anything in its shadow root). */
+  const focusInside = () => document.activeElement === host;
+  /** Closes by itself (the sent screen, an error): the focus goes back to the button if it was in the panel. */
+  const settle = () => {
+    const had = focusInside();
+    reset();
+    if (had) fab.focus();
   };
   /** Back to the intro with a reason, instead of the panel closing without a word. */
   const refuse = (message: string) => {
@@ -198,6 +208,7 @@ if (!publicKey || !scriptUrl) {
     fab.hidden = true;
     panel.hidden = false;
     errorEl.textContent = message;
+    startBtn.focus(); // it was disabled while asking, which dropped the focus
   };
 
   const LABELS: Record<SessionStatus, string> = {
@@ -237,8 +248,34 @@ if (!publicKey || !scriptUrl) {
     muteBtn.textContent = muted ? "Unmute" : "Mute";
     muteBtn.setAttribute("aria-pressed", String(muted));
   });
-  panel.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && live.hidden) close();
+
+  /** What Tab can reach in the panel as it is now. */
+  const stops = () =>
+    [...panel.querySelectorAll<HTMLElement>("button, summary")].filter(
+      (el) => !el.closest("[hidden]") && !(el as HTMLButtonElement).disabled,
+    );
+  // A modal dialog, except while recording: the visitor then shows the problem on the page itself, so the
+  // keyboard may leave the panel, and Escape brings it back to Done. There is no way to throw a recording
+  // away (the API keeps what was sent), so Done is the one way to stop.
+  document.addEventListener("keydown", (e) => {
+    if (panel.hidden || e.defaultPrevented) return;
+    const recording = !live.hidden;
+    if (e.key === "Escape") {
+      if (!recording) close();
+      else if (!doneBtn.disabled) doneBtn.focus();
+      return;
+    }
+    if (e.key !== "Tab" || recording) return;
+    const items = stops();
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const current = focusInside() ? root.activeElement : null;
+    const outside = !current || current === panel;
+    if (outside || current === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
   });
 
   startBtn.addEventListener("click", async () => {
@@ -279,7 +316,16 @@ if (!publicKey || !scriptUrl) {
 
     intro.hidden = true;
     live.hidden = false;
+    panel.setAttribute("aria-modal", "false");
+    doneBtn.disabled = true; // until the session listens
+    panel.focus(); // Start is gone; Done takes the focus once it can be pressed
     let handle: SessionHandle | null = null;
+    let ending = false;
+    // Set now, not once the session module answers: Done is pressable from the first "listening".
+    doneBtn.onclick = () => {
+      ending = true;
+      void handle?.end("user");
+    };
     const setStatus = (status: SessionStatus, detail?: string) => {
       clearTimeout(connectTimer);
       if (status === "connecting" && !detail)
@@ -303,16 +349,22 @@ if (!publicKey || !scriptUrl) {
       muteBtn.hidden = status !== "listening";
       statusEl.innerHTML = LABELS[status] + (detail ? ` <em></em>` : "");
       if (detail) statusEl.querySelector("em")!.textContent = detail;
+      const wasDisabled = doneBtn.disabled;
+      const hadDone = root.activeElement === doneBtn;
       doneBtn.disabled = status !== "listening" && status !== "wrapping-up";
+      if (wasDisabled && !doneBtn.disabled && root.activeElement === panel)
+        doneBtn.focus();
+      else if (hadDone && doneBtn.disabled) panel.focus();
       if (status === "done") {
         // The panel gives way to a plain "sent" screen, which stays long enough to be read.
         live.hidden = true;
         finishNote.textContent = detail ?? "";
         finish.hidden = false;
+        panel.setAttribute("aria-modal", "true");
         $<HTMLButtonElement>(".close").focus();
-        finishTimer = setTimeout(reset, 6000);
+        finishTimer = setTimeout(settle, 6000);
       }
-      if (status === "error") finishTimer = setTimeout(reset, 6000);
+      if (status === "error") finishTimer = setTimeout(settle, 6000);
     };
 
     try {
@@ -344,6 +396,6 @@ if (!publicKey || !scriptUrl) {
       refuse(refusalMessage(status, code));
       return;
     }
-    doneBtn.onclick = () => void handle!.end("user");
+    if (ending) void handle.end("user");
   });
 }

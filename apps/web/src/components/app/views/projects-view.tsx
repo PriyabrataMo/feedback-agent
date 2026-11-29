@@ -62,7 +62,7 @@ function ProjectCard({
 }) {
   const s = stats(project, sessions);
   return (
-    <article className="relative flex h-full flex-col rounded-card border border-border bg-card transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-ring">
+    <article className="relative flex h-full flex-col rounded-card border border-border bg-card transition-shadow hover:shadow-md">
       <div className="flex items-start gap-3 p-5 pb-4">
         <span
           aria-hidden="true"
@@ -78,7 +78,8 @@ function ProjectCard({
           >
             <PrefetchLink
               href={`/dashboard/${orgId}/projects/${project.id}`}
-              className="outline-none after:absolute after:inset-0 hover:underline"
+              // The link covers the card (::after), so its focus ring is drawn round the whole card, at once.
+              className="outline-none after:absolute after:inset-0 after:rounded-card hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring"
             >
               {project.name}
             </PrefetchLink>

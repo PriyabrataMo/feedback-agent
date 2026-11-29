@@ -3,11 +3,20 @@
 import * as React from "react";
 import { cn } from "cn";
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/**
+ * `label` names the scrolling box and puts it in the Tab order, so a keyboard can scroll a table that is wider
+ * than the screen and has nothing focusable in it (WCAG 2.1.1).
+ */
+function Table({
+  className,
+  label,
+  ...props
+}: React.ComponentProps<"table"> & { label?: string }) {
   return (
     <div
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className="relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      {...(label && { role: "region", "aria-label": label, tabIndex: 0 })}
     >
       <table
         data-slot="table"

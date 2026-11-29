@@ -88,7 +88,7 @@ function AuditLog({ orgId }: { orgId: string }) {
         </div>
       ) : (
         <>
-          <Table>
+          <Table label="Audit log">
             <TableHeader>
               <TableRow>
                 <TableHead className="pl-5">When</TableHead>

@@ -532,7 +532,8 @@ export function SessionPlayback({
               </span>
               <input
                 type="range"
-                className="min-w-32 flex-1 accent-primary disabled:opacity-50"
+                // h-6: a 24 px tall target (WCAG 2.5.8); the track is drawn at its usual size in the middle.
+                className="h-6 min-w-32 flex-1 accent-primary disabled:opacity-50"
                 min={0}
                 max={Math.max(totalMs, 1)}
                 step={100}
