@@ -3,7 +3,7 @@
 import re
 from urllib.parse import urlsplit
 
-from .privacy import redact_card_numbers
+from .privacy import redact_then_cut
 
 _ROUTE_HASH = re.compile(r"^!?/")
 
@@ -32,5 +32,4 @@ def mask_url(value: object, max_len: int = 2048) -> str:
     out = origin + (parts.path if origin else re.sub(r"^/{2,}", "/", parts.path))
     if _ROUTE_HASH.match(parts.fragment):
         out += "#" + parts.fragment.split("?", 1)[0]
-    # Redact before cutting, so a cut can never leave the start of a card number behind.
-    return redact_card_numbers(out)[:max_len]
+    return redact_then_cut(out, max_len)

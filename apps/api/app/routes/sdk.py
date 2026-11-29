@@ -17,7 +17,7 @@ from ..http import (
 )
 from ..insights import facets, fingerprint
 from ..integrations import summary
-from ..privacy import redact_card_numbers
+from ..privacy import redact_then_cut
 from ..projects import Project
 from ..ratelimit import address_key, hash_ip
 from ..realtime import AGENT_INSTRUCTIONS
@@ -320,7 +320,7 @@ async def end_session(session_id: str, request: Request):
     transcript = [
         {
             "role": "agent" if t.get("role") == "agent" else "user",
-            "text": redact_card_numbers(str(t.get("text") or "")[:4000]),
+            "text": redact_then_cut(str(t.get("text") or ""), 4000),
             "at": _number(t.get("at")),
         }
         for t in _clip(body.get("transcript"), 200)
@@ -383,7 +383,7 @@ def _clean_console_entries(value: object, limit: int) -> list[dict]:
             out.append(
                 {
                     "level": str(entry.get("level") or "log")[:20],
-                    "message": redact_card_numbers(str(entry.get("message") or "")[:1000]),
+                    "message": redact_then_cut(str(entry.get("message") or ""), 1000),
                     "at": _number(entry.get("at")),
                 }
             )
@@ -394,7 +394,7 @@ def _clean_clicks(value: object) -> list[dict]:
     return [
         {
             "selector": str(c.get("selector") or "")[:200],
-            "text": redact_card_numbers(str(c.get("text") or "")[:100]),
+            "text": redact_then_cut(str(c.get("text") or ""), 100),
             "at": _number(c.get("at")),
         }
         for c in _clip(value, 10)
