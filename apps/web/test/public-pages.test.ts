@@ -4,6 +4,9 @@ import { random, reset, setEnv } from "./server-kit";
 import { DOC_PAGES, DOC_SECTIONS } from "../src/app/docs/_lib/pages";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
+import { POSTS } from "../src/content/blog";
+import { COMPARISONS } from "../src/content/compare";
+import { USE_CASES } from "../src/content/use-cases";
 import {
   SITE_DESCRIPTION,
   SITE_TITLE,
@@ -120,7 +123,15 @@ test("search engines are kept out of the app and given every public page once", 
   expect(urls[0]).toBe(SITE_URL);
   expect(new Set(urls).size).toBe(urls.length);
   expect(urls.toSorted()).toEqual(
-    [SITE_URL, ...DOC_PAGES.map(({ href }) => `${SITE_URL}${href}`)].toSorted(),
+    [
+      SITE_URL,
+      ...DOC_PAGES.map(({ href }) => `${SITE_URL}${href}`),
+      ...USE_CASES.map(({ slug }) => `${SITE_URL}/for/${slug}`),
+      `${SITE_URL}/blog`,
+      ...POSTS.map(({ slug }) => `${SITE_URL}/blog/${slug}`),
+      `${SITE_URL}/compare`,
+      ...COMPARISONS.map(({ slug }) => `${SITE_URL}/compare/${slug}`),
+    ].toSorted(),
   );
   for (const url of urls) {
     const { origin, pathname } = new URL(url);
