@@ -12,6 +12,7 @@ one side and not the other shows up here.
 """
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -310,3 +311,40 @@ async def test_every_way_a_delivery_ends_leaves_a_row_the_database_will_expire(
     assert await _covered(world.raw, "deliveries.done_ttl") == {row["_id"] for row in rows}
     [done] = [row for row in rows if row["session_id"] == retried]
     assert done["done_at"] == clock.now()  # from its success, not from when it died
+
+
+async def test_failed_test_events_do_not_pile_up_for_ever(
+    services: Services, world: World, clock: ManualClock
+) -> None:
+    """
+    "Send test event" logs each try as a delivery marked `test`. A failed one is `dead`, which the TTL never
+    expires (a dead row waits for a retry), and a test row is never retried: so every failed test stayed for as
+    long as its destination did, however often an admin, a token or an agent pressed the button. A destination
+    keeps its newest ten tests; its real deliveries and other destinations' tests are left alone.
+    """
+    actor, access = await _admin(services, world)
+    project = world.a.project_id
+    hook = await _destination(services, world, "webhook")
+    real = await _ended_session(services, world)
+    await _set_status(world, hook, "error")
+    assert await _worker(services, 200).run_once()  # a real delivery, dead: it waits for a retry
+    await _set_status(world, hook, "active")
+    other = await _destination(services, world, "webhook")
+    for _ in range(3):
+        assert (await manage.test(services, actor, access, project, other, _http(200), _public))[
+            "ok"
+        ]
+
+    for _ in range(25):
+        clock.advance(seconds=1)
+        tested = await manage.test(services, actor, access, project, hook, _http(500), _public)
+        assert not tested["ok"]
+
+    tests = await world.raw["deliveries"].find({"destination_id": hook, "test": True}).to_list(None)
+    assert len(tests) == 10
+    assert sorted(row["created_at"] for row in tests) == [
+        clock.now() - timedelta(seconds=n) for n in range(9, -1, -1)
+    ]  # the newest ten
+    [dead] = await world.raw["deliveries"].find({"session_id": real}).to_list(None)
+    assert dead["status"] == "dead"
+    assert await world.raw["deliveries"].count_documents({"destination_id": other}) == 3
