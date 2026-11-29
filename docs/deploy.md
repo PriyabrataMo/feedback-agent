@@ -40,13 +40,14 @@ All three are production-grade: no dev sign-in, no open admin routes, S3 storage
 ```sh
 export AWS_PROFILE=personal3
 scripts/aws-secrets-bootstrap.sh          # once, and after a key name is added to it
-scripts/deploy-api-aws.sh dev             # then preprod, then prod
-scripts/deploy-api-aws.sh prod --no-web   # API only; the web container restarts with the current secret
+scripts/builds.sh list                    # recent builds, and which environments each passed
+scripts/deploy-api-aws.sh dev 42          # build 42 to dev; then preprod, then prod
+scripts/deploy-api-aws.sh prod 42 api     # the API of build 42 only; the web keeps its build and restarts with the current secret
 ```
 
-Needs Docker locally (the web image is built on your machine, never on the box), `jq` and the AWS CLI. The script uploads `deploy/<env>/{api.tgz,web.tar.gz}` to the bucket and runs `infra/aws/server/deploy.sh` on the box, which: writes `/etc/showbug/<env>/{api,web}.env` (0600) from the secrets, makes sure that environment's MongoDB users exist, builds the API image, runs migrations, replaces `api-<env>` and `web-<env>`, reloads Caddy, and waits for both to answer. Other environments keep running. A change to a secret takes effect at the next deploy of that environment.
+Normally the **Deploy** workflow does this ([releasing.md](releasing.md)). Needs `jq` and the AWS CLI. The box downloads the build's images from `builds/<N>/`, checks them against the manifest, runs migrations, replaces `api-<env>` and `web-<env>`, reloads Caddy, and waits for both to answer. Other environments keep running. A change to a secret takes effect at the next deploy of that environment.
 
-The web image bakes in `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL`, so each environment has its own image. To build prod for the real domains: `PUBLIC_API_ORIGIN=https://api.showbugai.com PUBLIC_WEB_ORIGIN=https://app.showbugai.com scripts/deploy-api-aws.sh prod`, and set `APP_URL` and `DASHBOARD_BASE_URL` in the prod secrets.
+The web image bakes in nothing per environment: the server reads its public URLs (`SITE_URL`, `PUBLIC_API_URL`, `APP_URL`) from `web.env` at run time, and `deploy.sh` writes them from the environment's host names unless the secret sets them. So one image can serve every environment.
 
 ### Secrets
 
@@ -70,7 +71,8 @@ Secrets Manager, one JSON object each: `showbug/<env>/api` and `showbug/<env>/we
 | `MONGODB_URI` | yes | user `showbug_<env>_web`, the waitlist database only |
 | `WAITLIST_IP_SALT` | yes | random |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | Google sign-in |
-| `APP_URL` | no | default: the env's web URL |
+| `APP_URL`, `SITE_URL` | no | default: the env's web URL |
+| `PUBLIC_API_URL` | no | default: the env's API URL |
 
 Demo sign-in: the password is in `showbug/demo-login` (the machine's role cannot read it). To change it, hash a new one and store the hash in each `…/api` secret:
 
@@ -128,7 +130,7 @@ Use the cluster's own backups (Atlas: cloud backups on M10+). For a manual copy,
 
 ## Rollback
 
-- Code: deploy the previous commit with the same command.
+- Code: deploy the previous build ([releasing.md](releasing.md#roll-back)). The box also keeps the version before the running one as `showbug-api:<env>-prev` and `showbug-web:<env>-prev`, which an automatic rollback starts.
 - Database: migrations are forward-only; fix forward or restore a backup.
 - Secrets: Secrets Manager keeps the previous version (`AWSPREVIOUS`).
 

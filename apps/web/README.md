@@ -12,7 +12,7 @@ bun run dev      # http://localhost:3000
 
 The route uses Zod as its runtime and TypeScript schema, applies a MongoDB-backed rate limit, and upserts by normalized email. A later email-only submission updates telemetry without erasing qualification details supplied earlier. It retains real error states: `200 {ok:true}`, `413 request_too_large`, `422 invalid_request`, `429 rate_limited`, `502 unavailable`.
 
-Configure `MONGODB_URI` and a long random `WAITLIST_IP_SALT` in the web deployment. `MONGODB_DB` defaults to `showbug`. `NEXT_PUBLIC_API_URL` is used only by the local SDK demo.
+Configure `MONGODB_URI` and a long random `WAITLIST_IP_SALT` in the web deployment. `MONGODB_DB` defaults to `showbug`. `PUBLIC_API_URL` (the API as browsers reach it) and `SITE_URL` (this site's origin) are read at run time, so one build serves every environment; see `.env.example`.
 
 ## Dashboard data and the devtools
 

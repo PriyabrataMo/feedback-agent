@@ -1,0 +1,28 @@
+#!/bin/bash
+# The calls scripts/builds.sh makes, against a directory standing in for the bucket ($FAKE_BUCKET_DIR).
+set -euo pipefail
+root="${FAKE_BUCKET_DIR:?}"
+case "$1 $2" in
+  "s3api list-objects-v2")
+    prefix=""
+    while [ $# -gt 0 ]; do [ "$1" != --prefix ] || prefix="$2"; shift; done
+    keys="$(cd "$root" && find . -type f | sed 's#^\./##' | grep "^$prefix" | sort | tr '\n' '\t' | sed 's/\t$//')"
+    echo "${keys:-None}" ;;
+  "s3api put-object")
+    key=""
+    while [ $# -gt 0 ]; do [ "$1" != --key ] || key="$2"; shift; done
+    mkdir -p "$(dirname "$root/$key")"; : > "$root/$key" ;;
+  "s3 cp")
+    args=()
+    for a in "${@:3}"; do case "$a" in --content-type) ;; --*) ;; application/*) ;; *) args+=("$a") ;; esac; done
+    src="${args[0]}" dest="${args[1]}"
+    if [[ "$src" == s3://* ]]; then
+      f="$root/${src#s3://*/}"
+      [ -f "$f" ] || { echo "fake aws: (404) Not Found: ${src#s3://*/}" >&2; exit 1; }
+      if [ "$dest" = - ]; then cat "$f"; else cp "$f" "$dest"; fi
+    else
+      f="$root/${dest#s3://*/}"; mkdir -p "$(dirname "$f")"
+      if [ "$src" = - ]; then cat > "$f"; else cp "$src" "$f"; fi
+    fi ;;
+  *) echo "fake aws: unsupported: $*" >&2; exit 254 ;;
+esac

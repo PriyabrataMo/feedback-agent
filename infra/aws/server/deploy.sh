@@ -1,14 +1,22 @@
 #!/bin/bash
-# Runs ON the EC2 machine (as root, through SSM) from the unpacked bundle: deploy.sh <env> <bucket> <base> <web|noweb>
-# Deploys ONE environment and leaves the others running. Safe to run again. Prints names and statuses,
+# Runs ON the EC2 machine (as root, through SSM) from the unpacked bundle: deploy.sh <env> <bucket> <base> [web|noweb]
+# Deploys ONE build to ONE environment and leaves the others running. Safe to run again. Prints names and statuses,
 # never a secret value.
 #
-# The new version is built, migrated for and started NEXT TO the running one (api-<env>-new, worker-<env>-new,
+# The bundle is this directory, from main at deploy time (docs/releasing.md): the deploy machinery only, never app code.
+# Which build to run comes in server/build.env (BUILD=<number>, COMPONENTS=both|api|web), written by
+# scripts/deploy-api-aws.sh. The SSM document showbug-deploy takes only Env and Web, so the file is how a build number
+# reaches the box without changing it. The images come from the build: s3://<bucket>/builds/<N>/{api,web}.tar.gz,
+# checked against builds/<N>/manifest.json and `docker load`ed. The box never builds.
+#
+# The components not in COMPONENTS keep their image and are restarted on it, so they read the new env file.
+#
+# The new version is loaded, migrated for and started NEXT TO the running one (api-<env>-new, worker-<env>-new,
 # web-<env>-new) and takes over only when every new container answers. If one never does, nothing that runs has been
 # touched. If something fails after the takeover, the previous images are started again under the canonical names.
 # Either way the script exits non-zero. Images, per component (the web the same):
 #   showbug-api:<env>        the live version         showbug-api:<env>-new    the candidate, until it has taken over
-#   showbug-api:<env>-prev   the version before it, kept so that a rollback never rebuilds from source
+#   showbug-api:<env>-prev   the version before it, kept so that a rollback needs nothing from the bucket
 set -euo pipefail
 
 ENV="$1" BUCKET="$2" BASE="$3" WEB="${4:-web}"
@@ -19,13 +27,32 @@ case "$ENV" in
   prod)    APP_ENV=production DB=showbug_app     WAITLIST_DB=showbug                  API_HOST="api.$DOMAIN"         WEB_HOST="app.$DOMAIN" ;;
   *) echo "unknown environment: $ENV" >&2; exit 2 ;;
 esac
-SRC="$(cd "$(dirname "$0")/.." && pwd)"   # the unpacked bundle: api/ and server/
+SRC="$(cd "$(dirname "$0")/.." && pwd)"   # the unpacked bundle: server/
 ETC="/etc/showbug/$ENV" NET="showbug-$ENV"
+
+# --- which build: server/build.env, checked before anything is touched -----------------------------------
+BUILD="" COMPONENTS=""
+[ -f "$SRC/server/build.env" ] || { echo "server/build.env is missing: the bundle does not say which build to deploy" >&2; exit 2; }
+while IFS='=' read -r key value; do   # read, never sourced: only these two names, only these values
+  case "$key" in BUILD) BUILD="$value" ;; COMPONENTS) COMPONENTS="$value" ;; esac
+done < "$SRC/server/build.env"
+[[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo "server/build.env: BUILD must be a build number, got '$BUILD'" >&2; exit 2; }
+case "$COMPONENTS" in both|api|web) ;; *) echo "server/build.env: COMPONENTS must be both, api or web, got '$COMPONENTS'" >&2; exit 2 ;; esac
+# Web=noweb is what the document is sent with for an API-only deploy: anything else that says so is a mismatch.
+if [ "$WEB" = noweb ] && [ "$COMPONENTS" != api ]; then echo "Web=noweb but COMPONENTS=$COMPONENTS" >&2; exit 2; fi
+NEW_API=no NEW_WEB=no
+[ "$COMPONENTS" = web ] || NEW_API=yes
+[ "$COMPONENTS" = api ] || NEW_WEB=yes
 umask 077
 install -d -m 700 "$ETC" /etc/showbug/caddy
 # Two deploys of one environment at once would remove each other's new containers.
 exec 9>"$ETC/deploy.lock"
 flock -n 9 || { echo "another deploy of $ENV is running" >&2; exit 1; }
+# Downloads go to disk, not /tmp: /tmp is a tmpfs on Amazon Linux 2023 and the tarballs are hundreds of MB.
+INCOMING="/var/lib/showbug/$ENV/incoming"
+rm -rf "$INCOMING"
+install -d -m 700 "$INCOMING"
+trap 'rm -rf "$INCOMING"' EXIT   # until on_exit takes over, which removes it too
 docker network inspect showbug >/dev/null 2>&1 || docker network create showbug >/dev/null
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
 
@@ -56,13 +83,28 @@ cat >> "$ETC/web.env" <<VARS
 MONGODB_DB=$WAITLIST_DB
 SHOWBUG_API_URL=http://api-$ENV:8000
 VARS
+# The public URLs: the web image bakes in none (one image serves every environment), the server reads these at run time.
 default "$ETC/web.env" APP_URL "https://$WEB_HOST"
+default "$ETC/web.env" SITE_URL "https://$WEB_HOST"
 default "$ETC/web.env" PUBLIC_API_URL "https://$API_HOST"
 
 # --- MongoDB: an external cluster (e.g. Atlas). Each env's secrets carry its MONGODB_URI. -------------
 for f in "$ETC/api.env" "$ETC/web.env"; do
   grep -q '^MONGODB_URI=mongodb' "$f" || { echo "MONGODB_URI missing in showbug/$ENV secrets" >&2; exit 1; }
 done
+
+# --- the build: its manifest says it exists and what it holds -------------------------------------------
+# A build without manifest.json does not exist: it is uploaded last, so a build cut short has none.
+MANIFEST="$INCOMING/manifest.json"
+aws s3 cp --only-show-errors "s3://$BUCKET/builds/$BUILD/manifest.json" "$MANIFEST" \
+  || { echo "build $BUILD does not exist (no builds/$BUILD/manifest.json)" >&2; exit 1; }
+[ "$(jq -r '.build' "$MANIFEST")" = "$BUILD" ] || { echo "builds/$BUILD/manifest.json names another build" >&2; exit 1; }
+# The workflow refuses this too. The box checks again because it is the last thing between a branch and prod.
+if [ "$ENV" != dev ] && [ "$(jq -r 'if has("is_branch_build") then .is_branch_build else .branch != "main" end' "$MANIFEST")" != false ]; then
+  echo "build $BUILD is a branch build ($(jq -r '.branch // "unknown branch"' "$MANIFEST")): only dev may run it" >&2
+  exit 1
+fi
+echo "build $BUILD: $(jq -r '"\(.commit // "?" | .[0:12]) \(.branch // "?")"' "$MANIFEST"), components: $COMPONENTS"
 
 # What an earlier deploy left behind. This comes after the checks above, which must not change anything that runs. A deploy
 # killed between the two renames of its takeover (SSM timeout, lost connection) left the old container without its name:
@@ -120,6 +162,27 @@ verify() {  # name suffix: -new for the new containers, none for the live ones
   [ -z "$WEB_CAND" ] || healthy "web-$ENV$1" node -e "$WEB_READY"
 }
 
+# One image of the build (api or web): downloaded, checked against the manifest's sha256, loaded, and
+# tagged as the candidate. The build's own tag (showbug-api:build-<N>, say) goes again: a tag keeps an image from ever
+# being pruned, and the -new, live and -prev tags are the only ones this script looks after.
+load_build() {  # component, candidate tag
+  local file="$INCOMING/$1.tar.gz" want got out ref
+  aws s3 cp --only-show-errors "s3://$BUCKET/builds/$BUILD/$1.tar.gz" "$file"
+  # Required: a re-run of a build may replace its tarballs, but nothing may replace its manifest (S3 refuses a second
+  # write), so the manifest's checksum is what stops another build's upload from passing for this one.
+  want="$(jq -r --arg c "$1" '.sha256[$c] // empty' "$MANIFEST")"
+  [ -n "$want" ] || { echo "builds/$BUILD/manifest.json has no sha256 for $1" >&2; return 1; }
+  got="$(sha256sum "$file" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] || { echo "builds/$BUILD/$1.tar.gz does not match its manifest (sha256)" >&2; return 1; }
+  out="$(gunzip -c "$file" | docker load)"
+  rm -f "$file"
+  ref="$(sed -n 's/^Loaded image: //p' <<< "$out" | tail -n 1)"
+  [ -n "$ref" ] || ref="$(sed -n 's/^Loaded image ID: //p' <<< "$out" | tail -n 1)"
+  [ -n "$ref" ] || { echo "builds/$BUILD/$1.tar.gz: docker load named no image" >&2; return 1; }
+  docker tag "$ref" "$2"
+  case "$ref" in sha256:*) ;; "$2") ;; *) docker rmi "$ref" >/dev/null ;; esac
+}
+
 image_of() { docker container inspect --format '{{.Image}}' "$1" 2>/dev/null || true; }   # empty: no such container
 keep() {  # component, container: a new container that failed is stopped, never restarted by Docker, and kept as <component>-<env>-failed
   docker container inspect "$2" >/dev/null 2>&1 || return 0
@@ -168,6 +231,7 @@ on_exit() {
   local rc=$?
   trap - EXIT
   set +e
+  rm -rf "$INCOMING"
   if [ "$rc" -ne 0 ]; then
     case "$STAGE" in
       before) discard ;;
@@ -177,31 +241,37 @@ on_exit() {
   exit "$rc"
 }
 
-# --- the new version: built, migrated for and started next to the old one ------------------------------
+# --- the new version: loaded, migrated for and started next to the old one ------------------------------
 API_IMG="showbug-api:$ENV" API_NEW="showbug-api:$ENV-new" WEB_IMG="showbug-web:$ENV" WEB_NEW="showbug-web:$ENV-new"
 # What runs now, from the containers themselves (a tag can lag behind them); empty on a first deploy.
 API_OLD="$(image_of "api-$ENV")" WEB_OLD="$(image_of "web-$ENV")"
-WEB_CAND="" PARTS=(api worker) STAGE=before   # the web image to start, if any; what this deploy replaces; where it is
+API_CAND="" WEB_CAND="" PARTS=(api worker) STAGE=before   # the images to start; what this deploy replaces; where it is
 trap on_exit EXIT
 trap 'exit 143' INT TERM HUP   # a killed deploy still goes through on_exit
 
-# `docker build` tags only on success, so a failed build leaves the live tag alone.
-docker build -q -t "$API_NEW" "$SRC/api" >/dev/null
-if [ "$WEB" = web ]; then
-  aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$ENV/web.tar.gz" - | gunzip | docker load -q >/dev/null
-  # `docker load` moves showbug-web:<env> onto the new image: it waits as -new and the tag goes back to what runs.
-  docker tag "$WEB_IMG" "$WEB_NEW"
-  if [ -n "$WEB_OLD" ]; then docker tag "$WEB_OLD" "$WEB_IMG"; else docker rmi "$WEB_IMG" >/dev/null; fi
+# The candidate of a component in this build is its image from the bucket. One that is not stays on its live image.
+if [ "$NEW_API" = yes ]; then
+  load_build api "$API_NEW"
+  API_CAND="$API_NEW"
+elif docker image inspect "$API_IMG" >/dev/null 2>&1; then
+  API_CAND="$API_IMG"
+else
+  echo "no API image in $ENV yet, so a web-only deploy has nothing to serve it: deploy both components" >&2
+  exit 1
+fi
+if [ "$NEW_WEB" = yes ]; then
+  load_build web "$WEB_NEW"
   WEB_CAND="$WEB_NEW"
 elif docker image inspect "$WEB_IMG" >/dev/null 2>&1; then
-  WEB_CAND="$WEB_IMG"   # with noweb: the same image, the new env file
+  WEB_CAND="$WEB_IMG"   # API only: the same image, the new env file
 fi
 [ -z "$WEB_CAND" ] || PARTS+=(web)
 
 # Migrations run with the NEW image while the old version still serves, so they must be expand-then-contract: the
 # version that runs now (and the one a rollback brings back) has to keep working on the schema they leave. Add and
-# backfill in one release; tighten or remove in a later one (docs/releasing.md). Back up first when one is not additive.
-docker run --rm --network "$NET" --env-file "$ETC/api.env" "$API_NEW" python -c '
+# backfill in one build; tighten or remove in a later one (docs/releasing.md). Back up first when one is not additive.
+# A deploy that keeps the API on its image has nothing new to migrate.
+[ "$API_CAND" != "$API_NEW" ] || docker run --rm --network "$NET" --env-file "$ETC/api.env" "$API_NEW" python -c '
 import asyncio, os
 from app.db.client import Mongo
 async def main():
@@ -213,8 +283,8 @@ async def main():
 asyncio.run(main())'
 
 install -d -o 10001 -g 10001 "/var/lib/showbug/$ENV/data"   # the image runs as uid 10001
-run_api "api-$ENV-new" "$API_NEW"
-run_worker "worker-$ENV-new" "$API_NEW"   # briefly two workers: claims are atomic and leased, so that is safe
+run_api "api-$ENV-new" "$API_CAND"
+run_worker "worker-$ENV-new" "$API_CAND"   # briefly two workers: claims are atomic and leased, so that is safe
 [ -z "$WEB_CAND" ] || run_web "web-$ENV-new" "$WEB_CAND"
 verify -new   # a failure here ends the script, and on_exit sets the new containers aside
 
@@ -258,7 +328,7 @@ healthy "caddy:api-$ENV" wget -q -T 3 -O /dev/null "http://api-$ENV:8000/readyz"
 [ -z "$WEB_CAND" ] || healthy "caddy:web-$ENV" wget -q -T 3 -O /dev/null "http://web-$ENV:3000/login"
 
 STAGE=finished
-promote "$API_IMG" "$API_NEW" "$API_OLD"
+[ "$API_CAND" != "$API_NEW" ] || promote "$API_IMG" "$API_NEW" "$API_OLD"
 [ "$WEB_CAND" != "$WEB_NEW" ] || promote "$WEB_IMG" "$WEB_NEW" "$WEB_OLD"
 docker image prune -f >/dev/null   # dangling images only: the -prev tags keep their images
-echo "api: https://$API_HOST  web: https://$WEB_HOST"
+echo "build $BUILD ($COMPONENTS) serves $ENV. api: https://$API_HOST  web: https://$WEB_HOST"

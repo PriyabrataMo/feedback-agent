@@ -1,7 +1,8 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, H3, RefTable, Section, Ul } from "../_components/prose";
-import { API_ORIGIN } from "../_lib/origins";
+import { OriginCode } from "../_components/with-origins";
+import type { Origins } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/cli");
@@ -34,7 +35,7 @@ expires: 2026-12-28T10:15:00Z`;
 
 const LOGIN_STDIN = `printf '%s\\n' "$TOKEN" | showbug login`;
 
-const LOGIN_OTHER = `showbug login --api-url ${API_ORIGIN}`;
+const LOGIN_OTHER = ({ api }: Origins) => `showbug login --api-url ${api}`;
 
 const LOGIN_PASTE = `showbug login --scopes developer   # or full, or scope names
 showbug login --paste               # paste a token you made in the dashboard`;
@@ -70,7 +71,8 @@ elif [ "$status" -ne 0 ]; then
 fi
 exit "$status"`;
 
-const CI = `name: Preview
+const CI = ({ api }: Origins) =>
+  `name: Preview
 on: pull_request
 
 jobs:
@@ -80,7 +82,7 @@ jobs:
       - name: Create a Showbug project for this pull request
         env:
           SHOWBUG_TOKEN: \${{ secrets.SHOWBUG_TOKEN }}
-          SHOWBUG_API_URL: ${API_ORIGIN}
+          SHOWBUG_API_URL: ${api}
         run: |
           npm install --global @showbug/cli
           key=$(showbug projects create "PR \${{ github.event.number }}" \\
@@ -401,7 +403,7 @@ export default function CliPage() {
           use another environment, add its address when you log in; it is saved
           with the token. For this environment:
         </p>
-        <CodeBlock code={LOGIN_OTHER} />
+        <OriginCode code={LOGIN_OTHER} />
         <p>
           <C>showbug logout</C> deletes the saved token.
         </p>
@@ -585,7 +587,7 @@ export default function CliPage() {
           key means that re-running the job returns the same project instead of
           making another.
         </p>
-        <CodeBlock code={CI} />
+        <OriginCode code={CI} />
       </Section>
 
       <Section id="destructive" title="Destructive commands">

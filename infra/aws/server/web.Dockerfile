@@ -1,7 +1,8 @@
 # The Next.js app as a container. Context is the repo root; scripts/deploy-api-aws.sh builds it:
-#   docker build -f infra/aws/server/web.Dockerfile --build-arg NEXT_PUBLIC_API_URL=... --build-arg NEXT_PUBLIC_SITE_URL=... .
-# NEXT_PUBLIC_API_URL and NEXT_PUBLIC_SITE_URL are baked into the browser bundle, so there is one image per environment.
-# Everything else is read at run time from the container's environment. No secret is in the image.
+#   docker build -f infra/aws/server/web.Dockerfile .
+# Nothing per environment is baked in: the public URLs (SITE_URL, PUBLIC_API_URL) and everything else are read at run
+# time from the container's environment (web.env, written by deploy.sh), so one image serves every environment.
+# No secret is in the image.
 FROM oven/bun:1.3.10 AS bun
 
 FROM node:22-slim AS build
@@ -18,9 +19,7 @@ COPY packages/mcp/package.json packages/mcp/
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY apps/web apps/web
 COPY packages packages
-ARG NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_SITE_URL
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN cd apps/web && bun run build
 
 FROM node:22-slim
@@ -29,6 +28,11 @@ WORKDIR /app
 COPY --from=build /repo/apps/web/.next/standalone ./
 COPY --from=build /repo/apps/web/.next/static apps/web/.next/static
 COPY --from=build /repo/apps/web/public apps/web/public
+# The build this image belongs to (docs/releasing.md), read per request by GET /api/version. Runtime stage only, so the
+# Next.js build above stays cacheable across builds. scripts/build-images.sh passes both.
+ARG BUILD_NUMBER=""
+ARG BUILD_COMMIT=""
+ENV BUILD_NUMBER=$BUILD_NUMBER BUILD_COMMIT=$BUILD_COMMIT
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

@@ -33,7 +33,7 @@ W="" RUN=0 START=0 RC=0 OUT="" ERR=""
 new_world() {
   W="$T/$1"
   RUN=0
-  mkdir -p "$W/bundle/api/app" "$W/bundle/server" "$W/etc" "$W/var" "$W/state"
+  mkdir -p "$W/bundle/server" "$W/etc" "$W/var" "$W/state"
   cp "$HERE/Caddyfile" "$W/bundle/server/"
   if [ -f "$HERE/caddy.Dockerfile" ]; then cp "$HERE/caddy.Dockerfile" "$W/bundle/server/"; fi   # a Caddy image built on the box
   sed -e "s#/etc/showbug#$W/etc#g" -e "s#/var/lib/showbug#$W/var#g" "${DEPLOY_SH:-$HERE/deploy.sh}" > "$W/bundle/server/deploy.sh"
@@ -41,19 +41,23 @@ new_world() {
     echo "deploy.sh uses a state path this test does not move into the world: it would touch the real machine" >&2
     exit 2
   fi
-  echo 'FROM scratch' > "$W/bundle/api/Dockerfile"
   : > "$W/state/calls.log"
   export FAKE_STATE="$W/state"
-  unset FAKE_FAIL FAKE_BUILD_FAIL FAKE_MIGRATE_FAIL FAKE_CADDY_INVALID FAKE_FLOCK_BUSY FAKE_S3_MISSING
+  unset FAKE_FAIL FAKE_LOAD_FAIL FAKE_MIGRATE_FAIL FAKE_CADDY_INVALID FAKE_FLOCK_BUSY FAKE_S3_MISSING FAKE_BAD_SHA FAKE_BRANCH_BUILD
   set_code v0
 }
-set_code() { echo "$1" > "$W/bundle/api/app/version"; export FAKE_WEB_CONTENT="$1"; }   # the API's code, and the web image the bucket holds
-deploy() {  # [env] [web|noweb]; leaves RC, OUT, ERR and START (how many calls came before this run)
+# Version vK is build 10+K. Every build is in the fake bucket (test/bin/aws); this picks the one the bundle names.
+build_of() { echo $((10 + ${1#v})); }
+set_code() { BUILD_NO="$(build_of "$1")"; }
+deploy() {  # [env] [both|api|web]; leaves RC, OUT, ERR and START (how many calls came before this run)
+  local components="${2:-both}" web=web
+  [ "$components" != api ] || web=noweb   # what scripts/deploy-api-aws.sh sends the SSM document
+  printf 'BUILD=%s\nCOMPONENTS=%s\n' "$BUILD_NO" "$components" > "$W/bundle/server/build.env"
   RUN=$((RUN + 1))
   OUT="$W/run$RUN.out"
   ERR="$W/run$RUN.err"
   START=$(($(wc -l < "$W/state/calls.log")))
-  "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" "${1:-dev}" test-bucket 1-2-3-4.sslip.io "${2:-web}" > "$OUT" 2> "$ERR"
+  "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" "${1:-dev}" test-bucket 1-2-3-4.sslip.io "$web" > "$OUT" 2> "$ERR"
   RC=$?
   if [ -n "${DEBUG:-}" ]; then sed 's/^/        | /' "$OUT" "$ERR"; fi
   if [ "${DEBUG:-}" = 2 ]; then calls | cut -c1-170 | sed 's/^/        > /'; fi
@@ -85,8 +89,8 @@ leftovers() { snap | grep -qE '^container [a-z0-9-]*-(new|old) '; }
 failed_any() { snap | grep -qE '^container [a-z0-9-]*-failed '; }
 kept() { [ "$(snap | grep -c -E '^container (api|worker|web)-dev-failed [^ ]+ exited no$')" = 3 ]; }   # stopped, and Docker will not restart them
 failed_images() { echo "$(cont_image api-dev-failed)$(cont_image worker-dev-failed)$(cont_image web-dev-failed)"; }
-api_id() { local d="$T/hash"; rm -rf "$d"; cp -R "$W/bundle/api" "$d"; echo "$1" > "$d/app/version"; fd _hash "$d"; }   # the image id a build of that code gets
-web_id() { fd _webid "$1"; }
+api_id() { fd _webid "api-$(build_of "$1")"; }   # the image id that version's api.tar.gz loads as
+web_id() { fd _webid "web-$(build_of "$1")"; }
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 calls() { tail -n +"$((START + 1))" "$W/state/calls.log"; }   # this run's docker calls
 at() { calls | grep -n -m1 -E -- "$1" | cut -d: -f1; }       # the first call matching, by position
@@ -127,6 +131,9 @@ check "api, worker, web and Caddy all rotate their logs" logopts_ok 4
 check "api.env and web.env are root-only" [ "$(mode_of "$W/etc/dev/api.env")$(mode_of "$W/etc/dev/web.env")" = 600600 ]
 check "api.env holds the secret's values" grep -q 'CANARY-DB-PASSWORD' "$W/etc/dev/api.env"
 check "a fixed name in the secret does not win" not grep -q 'must-not-reach' "$W/etc/dev/api.env" "$W/etc/dev/web.env"
+check "web.env gives the web its public URLs at run time (the image bakes in none)" \
+  grep -qxF -e 'SITE_URL=https://dev.showbugai.com' "$W/etc/dev/web.env"
+check "and the API's, as browsers reach it" grep -qxF -e 'PUBLIC_API_URL=https://dev-api.showbugai.com' "$W/etc/dev/web.env"
 check "no secret value is printed or on a command line" no_secret
 S1="$(snap)"
 deploy
@@ -149,8 +156,10 @@ cp -R "$W/state" "$W/etc" "$W/var" "$T/base/"   # where the other scenarios star
 set_code v2
 deploy
 check "the update succeeds" ran
-check "the candidate is built under -new" called 'build -q -t showbug-api:dev-new '
-check "migrations run with the new image after the build" before 'build -q -t showbug-api:dev-new' 'run --rm .*showbug-api:dev-new python -c'
+check "the build's API image is loaded, never built" not called '^docker build'
+check "and becomes the candidate under -new" called 'tag showbug-api:build-12 showbug-api:dev-new'
+check "the build's own tags go again" absent "$(tag_image showbug-api:build-12)$(tag_image showbug-web:build-12)"
+check "migrations run with the new image after the load" before 'tag showbug-api:build-12 showbug-api:dev-new' 'run --rm .*showbug-api:dev-new python -c'
 check "and before the new containers start" before 'run --rm .*showbug-api:dev-new python -c' 'run -d .*--name api-dev-new '
 check "the new API is asked /readyz" before 'run -d .*--name api-dev-new ' 'exec api-dev-new python -c .*/readyz'
 check "every new container answers before anything running is touched" \
@@ -217,7 +226,7 @@ rolled_back() {  # scenario name, what fails, the FAKE_FAIL rule for it
   check "it says it rolled back" says "rolled back to the previous version"
   check "the previous images run again under the canonical names" same "$(canon)" "$CANON"
   check "they were started from the previous image" called "run -d .*--name api-dev .*$A1"
-  check "the previous image was not rebuilt" not called 'build .*dev-prev'
+  check "the previous image comes from the box, not the bucket: two loads, both for the new build" [ "$(calls | grep -c '^docker load')" = 2 ]
   check "the new containers are kept, stopped, as -failed" kept
   check "and they are the new version" same "$(failed_images)" "$A2$A2$W2"
   check "the live and -prev tags are untouched: they move only after success" same "$(tags)" "$A1$A0$W1$W0"
@@ -243,7 +252,7 @@ check "what it started is left running, for inspection" [ "$(cont_status api-dev
 
 # =====================================================================================================================
 step "a deploy that fails before anything starts changes nothing"
-EARLY="FAKE_BUILD_FAIL=showbug-api FAKE_MIGRATE_FAIL=1 FAKE_S3_MISSING=1"
+EARLY="FAKE_LOAD_FAIL=1 FAKE_MIGRATE_FAIL=1 FAKE_S3_MISSING=1 FAKE_BAD_SHA=1"
 if grep -q 'caddy validate' "${DEPLOY_SH:-$HERE/deploy.sh}"; then EARLY="$EARLY FAKE_CADDY_INVALID=1"; fi   # a script that checks the Caddyfile first
 for how in $EARLY; do
   from_base "early-${how%%=*}"
@@ -260,17 +269,76 @@ for how in $EARLY; do
   check "$how: the live and -prev tags are as they were" same "$(tags)" "$A1$A0$W1$W0"
 done
 
-step "an API-only deploy (noweb) restarts the web on its image and moves no web tag"
+step "an API-only deploy (components api, Web=noweb) restarts the web on its image and moves no web tag"
 from_base noweb
 set_code v2
-deploy dev noweb
+deploy dev api
 check "it succeeds" ran
-check "no web image is loaded" not called '^docker load'
+check "only the API image is loaded" [ "$(calls | grep -c '^docker load')" = 1 ]
+check "and it is not the web" not called 'tag showbug-web:build-'
 check "the web is replaced anyway, so it reads the new env file" called 'run -d .*--name web-dev-new '
 check "on the same image" same "$(cont_image web-dev)" "$W1"
 check "the API is v2" same "$(cont_image api-dev)" "$A2"
 check "and its -prev is v1" same "$(tag_image showbug-api:dev-prev)" "$A1"
 check "the web tags did not move" same "$(tag_image showbug-web:dev)$(tag_image showbug-web:dev-prev)" "$W1$W0"
+
+step "a web-only deploy (components web) keeps the API on its image and moves no API tag"
+from_base webonly
+set_code v2
+deploy dev web
+check "it succeeds" ran
+check "only the web image is loaded" [ "$(calls | grep -c '^docker load')" = 1 ]
+check "no migration runs: the API's code did not change" not called 'run --rm '
+check "the API and the worker are replaced anyway, so they read the new env file" called 'run -d .*--name api-dev-new .*showbug-api:dev$'
+check "on the same image" same "$(cont_image api-dev)$(cont_image worker-dev)" "$A1$A1"
+check "the web is v2" same "$(cont_image web-dev)" "$W2"
+check "and its -prev is v1" same "$(tag_image showbug-web:dev-prev)" "$W1"
+check "the API tags did not move" same "$(tag_image showbug-api:dev)$(tag_image showbug-api:dev-prev)" "$A1$A0"
+
+step "a web-only deploy with no API yet refuses"
+new_world webfirst
+set_code v1
+deploy dev web
+check "it fails" failed
+check "and says why" says "deploy both components"
+check "no container is started" not called '^docker run -d'
+
+step "a build is checked before anything is touched"
+from_base checks
+set_code v2
+CANON="$(canon)"
+FAKE_BAD_SHA=1 deploy
+check "a tarball that does not match its manifest fails" failed
+check "and says so" says "does not match its manifest"
+check "and is never loaded" not called '^docker load'
+FAKE_S3_MISSING=1 deploy
+check "a build without a manifest fails" failed
+check "and says it does not exist" says "build 12 does not exist"
+FAKE_BRANCH_BUILD=1 deploy preprod
+check "a branch build refuses preprod" failed
+check "and says only dev may run it" says "only dev may run it"
+FAKE_BRANCH_BUILD=1 deploy prod
+check "and prod" failed
+check "nothing in dev changed meanwhile" same "$(canon)" "$CANON"
+check "no download is left behind" [ ! -e "$W/var/dev/incoming" ] && [ ! -e "$W/var/preprod/incoming" ]
+FAKE_BRANCH_BUILD=1 deploy dev
+check "dev runs a branch build" ran
+check "every download is gone after a deploy" [ ! -e "$W/var/dev/incoming" ]
+# shellcheck disable=SC2016 # the $(id) is meant literally: build.env is read, never run
+for bad in 'BUILD=12x' 'BUILD=' 'BUILD=0' 'BUILD=$(id)'; do
+  printf '%s\nCOMPONENTS=both\n' "$bad" > "$W/bundle/server/build.env"
+  RC=0; "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" dev test-bucket 1-2-3-4.sslip.io web > /dev/null 2>&1 || RC=$?
+  check "build.env with $bad is refused (exit 2)" [ "$RC" = 2 ]
+done
+printf 'BUILD=12\nCOMPONENTS=everything\n' > "$W/bundle/server/build.env"
+RC=0; "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" dev test-bucket 1-2-3-4.sslip.io web > /dev/null 2>&1 || RC=$?
+check "an unknown COMPONENTS is refused" [ "$RC" = 2 ]
+printf 'BUILD=12\nCOMPONENTS=both\n' > "$W/bundle/server/build.env"
+RC=0; "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" dev test-bucket 1-2-3-4.sslip.io noweb > /dev/null 2>&1 || RC=$?
+check "Web=noweb with both components is refused" [ "$RC" = 2 ]
+rm "$W/bundle/server/build.env"
+RC=0; "${BASH_BIN:-bash}" "$W/bundle/server/deploy.sh" dev test-bucket 1-2-3-4.sslip.io web > /dev/null 2>&1 || RC=$?
+check "a bundle without build.env is refused" [ "$RC" = 2 ]
 
 step "a deploy that was killed half way is repaired by the next one"
 from_base crash
@@ -279,7 +347,7 @@ fd rename api-dev api-dev-old                                                   
 fd run -d --name worker-dev-new --network showbug-dev --env-file "$W/etc/dev/api.env" "$A1" python -m app.worker > /dev/null   # and left a candidate
 deploy
 check "the next deploy succeeds" ran
-check "it gives the old API its name back before building anything" before 'rename api-dev-old api-dev' 'build .*showbug-api:dev-new'
+check "it gives the old API its name back before loading anything" before 'rename api-dev-old api-dev' '^docker load'
 check "everything now runs v2" same "$(cont_image api-dev)$(cont_image worker-dev)" "$A2$A2"
 check "and nothing is left over" not leftovers
 

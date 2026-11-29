@@ -1,6 +1,5 @@
-import { CodeBlock } from "@/components/app/copy";
 import { snippets, type SnippetTab } from "@/lib/snippets";
-import { API_ORIGIN, WEB_ORIGIN } from "../_lib/origins";
+import { OriginCode } from "./with-origins";
 
 export const KEY_PLACEHOLDER = "pk_your_project_key";
 
@@ -10,19 +9,17 @@ type Kind = SnippetTab | "csp";
 export function Snippet({ kind }: { kind: Kind }) {
   if (kind === "csp")
     return (
-      <CodeBlock
-        code={`script-src   ${WEB_ORIGIN}
-connect-src  ${API_ORIGIN}
+      <OriginCode
+        code={({ api, web }) => `script-src   ${web}
+connect-src  ${api}
              https://*.s3.ap-south-1.amazonaws.com
 style-src   'unsafe-inline'`}
       />
     );
   return (
-    <CodeBlock
-      code={
-        snippets(`${WEB_ORIGIN}/sdk/loader.js`, API_ORIGIN, KEY_PLACEHOLDER)[
-          kind
-        ]
+    <OriginCode
+      code={({ api, web }) =>
+        snippets(`${web}/sdk/loader.js`, api, KEY_PLACEHOLDER)[kind]
       }
     />
   );

@@ -1,19 +1,31 @@
+import "server-only";
+
+import { publicApiUrl } from "@/lib/server/data";
+
 /**
- * This environment's own addresses, for the docs' examples. Both are baked in at build time (one image per
- * environment: infra/aws/server/web.Dockerfile), so the docs pages stay static, their code is in the HTML the
- * server sends, and an example works against the environment that serves it (a token works only in its own).
+ * The addresses the docs' examples print. Always production's, in every environment, so the docs pages stay
+ * fully static and their code is in the HTML the server sends (curl and agents read it without running script).
+ * One web image serves every environment, and a per-request address would only reach the page by script.
  */
-const trimmed = (url: string | undefined) =>
-  url?.trim().replace(/\/+$/, "") || undefined;
+export type Origins = {
+  /** The API customers call. */
+  api: string;
+  /** Where the loader is served from. */
+  web: string;
+};
 
-const PRODUCTION = process.env.NODE_ENV === "production";
+const PRODUCTION_API = "https://api.showbugai.com";
 
-/** The API customers call. Production's when a build is given none, as the public site is. */
-export const API_ORIGIN =
-  trimmed(process.env.NEXT_PUBLIC_API_URL) ??
-  (PRODUCTION ? "https://api.showbugai.com" : "http://localhost:8000");
+export const DOCS_ORIGINS: Origins = {
+  api: PRODUCTION_API,
+  web: "https://showbugai.com",
+};
 
-/** Where this web app is served from: the loader's origin and the dashboard's. */
-export const WEB_ORIGIN =
-  trimmed(process.env.NEXT_PUBLIC_SITE_URL) ??
-  (PRODUCTION ? "https://showbugai.com" : "http://localhost:3000");
+/** This environment's API, for /llms.txt (built per request): PUBLIC_API_URL, production's when it is unset. */
+export function apiOrigin(): string {
+  try {
+    return publicApiUrl();
+  } catch {
+    return PRODUCTION_API;
+  }
+}
