@@ -1,6 +1,5 @@
 import { DocPage } from "../_components/doc-page";
 import { A, C, RefTable, Section } from "../_components/prose";
-import { WithOrigins } from "../_components/with-origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/configuration");
@@ -106,14 +105,7 @@ export default function ConfigurationPage() {
               <C key="p">scriptUrl</C>,
               "No",
               <C key="d">https://showbugai.com/sdk/loader.js</C>,
-              <>
-                The loader script. Set it for any other environment: this one’s
-                is{" "}
-                <WithOrigins>
-                  {({ web }) => <C>{`${web}/sdk/loader.js`}</C>}
-                </WithOrigins>
-                .
-              </>,
+              "The loader script. Set it for any other environment.",
             ],
             [
               <C key="p">user</C>,
