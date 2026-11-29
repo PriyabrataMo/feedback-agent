@@ -37,7 +37,7 @@ from app.integrations.worker import DeliveryWorker
 from app.mail import jobs as mail_jobs
 from app.mail.invite import invite_email
 from app.mail.sender import Email, EmailError, LogSender, SesSender, build_sender
-from app.routes import dashboard
+from app.routes import dashboard, tokens
 from app.state import Services, settings_problems
 
 PAT = "pat@example.com"
@@ -383,6 +383,104 @@ async def test_resend_needs_an_admin_and_stays_inside_the_org(
     unknown = f"{invites_url(world)}/inv_nope/resend"
     assert_error(await client.post(unknown, headers=bearer(world.a.token)), 404, "not_found")
     assert await world.raw["email_jobs"].count_documents({}) == 1  # none of that queued anything
+
+
+# --- a new link, on demand --------------------------------------------------------------------------
+
+
+async def test_a_new_link_replaces_the_old_one_and_sends_nothing(
+    client: httpx.AsyncClient, world: World, services: Services, email: RecordingEmail
+) -> None:
+    first = await invite(client, world)
+    assert await mail_worker(services).run_once()
+    renew = f"{invites_url(world)}/{first['id']}/link"
+
+    made = await client.post(renew, headers=bearer(world.a.token))
+    assert made.status_code == 201, made.text
+    new = made.json()
+    # A new invite for the same address, role and expiry; what became of the email still shows.
+    assert new["id"] != first["id"] and new["token"] != first["token"]
+    assert (new["email"], new["role"], new["expiresAt"], new["emailStatus"]) == (
+        PAT,
+        "member",
+        first["expiresAt"],
+        "sent",
+    )
+    assert new["url"].endswith(new["token"])
+    # The earlier link, the emailed one, stops working; the list shows the new invite in its place.
+    assert_error(await client.get(f"/api/v1/invites/{first['token']}"), 404, "not_found")
+    assert (await client.get(f"/api/v1/invites/{new['token']}")).status_code == 200
+    rows = await listed(client, world)
+    assert new["id"] in rows and first["id"] not in rows
+    # No email and so no send limit: another one at once is fine.
+    again = await client.post(
+        f"{invites_url(world)}/{new['id']}/link", headers=bearer(world.a.token)
+    )
+    assert again.status_code == 201, again.text
+    assert_error(await client.get(f"/api/v1/invites/{new['token']}"), 404, "not_found")
+    assert len(email.sent) == 1 and await world.raw["email_jobs"].count_documents({}) == 1
+    events = await world.raw["audit_events"].find({"action": "invite.link_renewed"}).to_list(None)
+    assert len(events) == 2
+    assert events[0]["target"] == {"invite_id": new["id"]}
+    assert events[0]["meta"] == {"email": PAT, "replaces": first["id"]}
+    assert events[0]["actor"]["id"] == world.a.user_id
+    assert new["token"] not in str(events) and again.json()["token"] not in str(events)
+
+
+async def test_a_new_link_before_the_email_goes_out_drops_the_email(
+    client: httpx.AsyncClient, world: World, services: Services, email: RecordingEmail
+) -> None:
+    first = await invite(client, world)
+    made = await client.post(
+        f"{invites_url(world)}/{first['id']}/link", headers=bearer(world.a.token)
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["emailStatus"] is None  # "link only": the admin sends it
+
+    assert await mail_worker(services).run_once()
+    assert email.sent == []  # it would have carried the dead link
+    assert (await job_of(world, first["id"]))["status"] == "cancelled"
+
+
+async def test_only_a_signed_in_admin_may_make_a_new_link(services: Services, world: World) -> None:
+    async with api_client(make_app(services, dashboard.router, tokens.router)) as client:
+        created = await invite(client, world)
+        renew = f"{invites_url(world)}/{created['id']}/link"
+        member = await add_member(world.raw, world.a, "member")
+        admin = await add_member(world.raw, world.a, "admin")
+        made = await client.post(
+            f"/api/v1/orgs/{world.a.org_id}/tokens",
+            json={"name": "CI", "scopes": ["members:read", "members:write"]},
+            headers=bearer(world.a.token),
+        )
+        assert made.status_code == 201, made.text
+
+        assert_error(await client.post(renew, headers=bearer(member.token)), 403, "forbidden")
+        assert_error(await client.post(renew), 401, "unauthenticated")
+        # An API token never gets a link, whatever its scopes.
+        api_token = bearer(made.json()["token"])
+        assert_error(await client.post(renew, headers=api_token), 403, "session_required")
+        theirs = await world.raw["invites"].find_one({"org_id": world.b.org_id})
+        other = f"{invites_url(world)}/{theirs['_id']}/link"
+        assert_error(await client.post(other, headers=bearer(world.a.token)), 404, "not_found")
+        unknown = f"{invites_url(world)}/inv_nope/link"
+        assert_error(await client.post(unknown, headers=bearer(world.a.token)), 404, "not_found")
+        # Only an owner may hand out an owner's invite, as only an owner may make one.
+        owners = await client.post(
+            invites_url(world),
+            json={"email": "boss@example.com", "role": "owner"},
+            headers=bearer(world.a.token),
+        )
+        assert owners.status_code == 201, owners.text
+        boss = f"{invites_url(world)}/{owners.json()['id']}/link"
+        assert_error(await client.post(boss, headers=bearer(admin.token)), 403, "owner_required")
+        # A revoked invite has no link to renew.
+        revoked = await client.delete(
+            f"{invites_url(world)}/{created['id']}", headers=bearer(world.a.token)
+        )
+        assert revoked.status_code == 204
+        assert_error(await client.post(renew, headers=bearer(world.a.token)), 404, "not_found")
+    assert await world.raw["audit_events"].count_documents({"action": "invite.link_renewed"}) == 0
 
 
 async def test_a_retried_resend_with_the_same_key_sends_nothing_more(

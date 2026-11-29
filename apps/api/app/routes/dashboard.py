@@ -43,6 +43,7 @@ from .deps import (
     AuditRead,
     Body,
     IdemDep,
+    InviteLinkAdmin,
     InvitesRead,
     KeysRead,
     KeysWrite,
@@ -254,6 +255,14 @@ async def resend_invite(
         lambda: orgs.resend_invite(services, actor, access, invite_id),
         redact=("token", "url"),
     )
+
+
+# The dashboard's "Copy link" on an invite: a new link in place of the old one. Not part of the machine API.
+@router.post("/orgs/{org_id}/invites/{invite_id}/link", status_code=201, include_in_schema=False)
+async def renew_invite_link(
+    invite_id: str, access: InviteLinkAdmin, actor: ActorDep, services: ServicesDep
+) -> dict[str, Any]:
+    return await orgs.renew_invite_link(services, actor, access, invite_id)
 
 
 @router.delete(

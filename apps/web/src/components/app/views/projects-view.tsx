@@ -43,7 +43,10 @@ function Stat({
   return (
     <div className="min-w-0">
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 truncate text-base font-semibold">{children}</dd>
+      {/* Wraps rather than cuts: three of these share a phone's width. */}
+      <dd className="mt-0.5 text-base font-semibold [overflow-wrap:anywhere]">
+        {children}
+      </dd>
     </div>
   );
 }
@@ -68,7 +71,11 @@ function ProjectCard({
           {project.name[0]?.toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-lg leading-snug font-semibold">
+          {/* Long names and origins are cut to one line; the whole is in the tooltip. */}
+          <h2
+            className="truncate text-lg leading-snug font-semibold"
+            title={project.name}
+          >
             <PrefetchLink
               href={`/dashboard/${orgId}/projects/${project.id}`}
               className="outline-none after:absolute after:inset-0 hover:underline"
@@ -76,7 +83,10 @@ function ProjectCard({
               {project.name}
             </PrefetchLink>
           </h2>
-          <p className="truncate text-sm text-muted-foreground">
+          <p
+            className="truncate text-sm text-muted-foreground"
+            title={project.allowedOrigins.join(", ") || undefined}
+          >
             {project.allowedOrigins.length === 0
               ? "No allowed origins yet"
               : project.allowedOrigins.join(", ")}
@@ -85,7 +95,9 @@ function ProjectCard({
         <StatusDot status={project.status} />
       </div>
       <dl className="grid grid-cols-3 gap-4 border-t border-border px-5 py-4">
-        <Stat label="This month">{s.thisMonth} sessions</Stat>
+        <Stat label="This month">
+          {s.thisMonth} {s.thisMonth === 1 ? "session" : "sessions"}
+        </Stat>
         <Stat label="Last report">
           {s.last ? <LocalTime iso={s.last} dateOnly /> : "None yet"}
         </Stat>

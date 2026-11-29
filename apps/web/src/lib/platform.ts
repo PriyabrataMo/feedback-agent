@@ -147,6 +147,26 @@ const MESSAGES: Record<string, string> = {
 export const messageFor = (code: string) =>
   MESSAGES[code] ?? "Something went wrong. Try again.";
 
+/** A wait in words, rounded up: "42 seconds", "42 minutes", "3 hours". */
+export function waitInWords(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds));
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (s < 60) return unit(s, "second");
+  const minutes = Math.ceil(s / 60);
+  if (minutes < 120) return unit(minutes, "minute");
+  return unit(Math.ceil(minutes / 60), "hour");
+}
+
+/**
+ * The message for an API error. A rate limit says how long to wait when the API said so (its Retry-After):
+ * the invite limits run up to an hour, which "wait a moment" does not cover.
+ */
+export function errorMessage(code: string, retryAfter?: number | null): string {
+  if (code === "rate_limited" && retryAfter && retryAfter > 0)
+    return `Too many requests. Try again in ${waitInWords(retryAfter)}.`;
+  return messageFor(code);
+}
+
 /** Only same-site paths are followed after sign-in, so a crafted link cannot bounce a user elsewhere. */
 export function safeNext(value: unknown, fallback = "/dashboard"): string {
   // URL parsers drop tabs and newlines and read a backslash as "/", so "/\t/evil.example" would leave the site.

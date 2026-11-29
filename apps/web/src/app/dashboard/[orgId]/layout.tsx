@@ -37,7 +37,7 @@ export default function OrgLayout({
       >
         {children}
       </Shell>
-      <Toaster position="bottom-right" />
+      <Toaster position="bottom-center" />
     </>
   );
 }

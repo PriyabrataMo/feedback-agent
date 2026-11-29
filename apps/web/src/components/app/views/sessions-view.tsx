@@ -15,6 +15,7 @@ import type { Project } from "@/lib/platform";
 import { useApiPages, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
 import {
+  forProjects,
   isNarrowed,
   parseFilter,
   type SessionFilter,
@@ -69,7 +70,13 @@ function Results({
               ? "Create a project and add the snippet to your site. Reports show up here as soon as someone records one."
               : "Reports show up here as soon as someone clicks “Report a problem” on a page with your snippet."
         }
-      />
+      >
+        {narrowed && (
+          <Button variant="outline" disabled={!ready} onClick={nav.clear}>
+            Clear filters
+          </Button>
+        )}
+      </EmptyState>
     );
   }
   return (
@@ -108,10 +115,10 @@ function Filtered({ orgId }: { orgId: string }) {
   const projects = useProjects(orgId);
   const params = useSearchParams();
   const nav = useSessionParams();
-  const { project, ...rest } = parseFilter((name) => params.get(name));
-  // Only a project of this org is asked for; anything else shows every project.
-  const picked = projects.find((p) => p.id === project);
-  const filter: SessionFilter = picked ? { ...rest, project: picked.id } : rest;
+  const filter = forProjects(
+    parseFilter((name) => params.get(name)),
+    projects,
+  );
   return (
     <>
       <SessionFilters

@@ -42,6 +42,20 @@ test("the landing page has a way in, and the sign-in page a way to the waitlist 
   await expect(password).toHaveAttribute("type", "password");
 });
 
+test("the icons browsers and phones ask for by name are there", async ({
+  request,
+}) => {
+  for (const [path, type] of [
+    ["/favicon.ico", /^image\/(x-icon|vnd\.microsoft\.icon)/],
+    ["/apple-touch-icon.png", /^image\/png/],
+  ] as const) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["content-type"], path).toMatch(type);
+    expect((await response.body()).length, path).toBeGreaterThan(100);
+  }
+});
+
 test("/dashboard opens the organisation you used last", async ({ owner }) => {
   const { page } = owner;
   const second = await createOrg(owner.user.token, `${owner.org.name}-second`);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -136,7 +137,10 @@ export function MembersTable({
                       <AvatarFallback>{shown[0]?.toUpperCase()}</AvatarFallback>
                     </Avatar>
                     <span className="min-w-0">
-                      <span className="block truncate font-medium">
+                      <span
+                        className="block truncate font-medium"
+                        title={shown}
+                      >
                         {shown}
                         {self && (
                           <span className="font-normal text-muted-foreground">
@@ -146,7 +150,10 @@ export function MembersTable({
                         )}
                       </span>
                       {member.name && (
-                        <span className="block truncate text-sm text-muted-foreground">
+                        <span
+                          className="block truncate text-sm text-muted-foreground"
+                          title={member.email}
+                        >
                           {member.email}
                         </span>
                       )}
@@ -235,7 +242,7 @@ function ResendButton({
         start(async () => {
           const result = await run(
             () => changes.resendInvite(orgId, invite.id),
-            `Invitation sent to ${invite.email}`,
+            `Invitation queued for ${invite.email}`,
           );
           if (result?.ok) onSent(result.data);
         })
@@ -243,6 +250,46 @@ function ResendButton({
     >
       {pending ? "Sending…" : retry ? "Retry" : "Resend"}
     </Button>
+  );
+}
+
+/**
+ * The link of an invite whose confirmation is gone. Showbug keeps only a hash of a link, so this replaces the
+ * invite with a new link (no email, no send limit) and the earlier link stops working; the dialog says so first.
+ */
+function CopyLinkButton({
+  orgId,
+  invite,
+  onRenewed,
+}: {
+  orgId: string;
+  invite: Invite;
+  onRenewed: (invite: CreatedInvite) => string;
+}) {
+  return (
+    <ConfirmButton
+      variant="ghost"
+      label={
+        <>
+          Copy link<span className="sr-only"> for {invite.email}</span>
+        </>
+      }
+      title="Make a new link for this invite?"
+      body={`Showbug keeps no copy of an invite link, so this makes a new one. The link emailed to ${invite.email} stops working, and an email not sent yet is dropped.`}
+      confirm="Make new link"
+      action={async () => {
+        const result = await changes.renewInviteLink(orgId, invite.id);
+        if (result.ok) {
+          const url = onRenewed(result.data);
+          // Copied at once where the browser allows it; the link is on the page either way.
+          navigator.clipboard.writeText(url).then(
+            () => toast.success("New link copied"),
+            () => {},
+          );
+        }
+        return result;
+      }}
+    />
   );
 }
 
@@ -261,7 +308,11 @@ export function InvitePanel({
   const [error, setError] = useState<{ code?: string; message: string } | null>(
     null,
   );
-  const [link, setLink] = useState<{ email: string; url: string } | null>(null);
+  const [link, setLink] = useState<{
+    email: string;
+    url: string;
+    renewed: boolean;
+  } | null>(null);
   const emailError = ["invalid_email", "already_member"].includes(
     error?.code ?? "",
   )
@@ -271,11 +322,10 @@ export function InvitePanel({
 
   // The link is the fallback for an email that does not arrive. Built from where this dashboard is
   // open, so it works wherever it is hosted.
-  function showLink(invite: CreatedInvite) {
-    setLink({
-      email: invite.email,
-      url: `${window.location.origin}/invite/${invite.token}`,
-    });
+  function showLink(invite: CreatedInvite, renewed = false) {
+    const url = `${window.location.origin}/invite/${invite.token}`;
+    setLink({ email: invite.email, url, renewed });
+    return url;
   }
 
   function submit() {
@@ -303,7 +353,7 @@ export function InvitePanel({
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="teammate@example.com"
-              className="w-64"
+              className="w-64 max-w-full"
             />
           )}
         </Field>
@@ -329,13 +379,22 @@ export function InvitePanel({
           role="status"
           className="space-y-2 rounded-md border-l-4 border-l-primary bg-accent p-4"
         >
-          <p className="text-body">
-            Invitation sent to <strong>{link.email}</strong>. It works once, for
-            that address only, and expires in 7 days.
-          </p>
+          {link.renewed ? (
+            <p className="text-body">
+              New link for <strong>{link.email}</strong>. The earlier links, the
+              emailed one too, no longer work. It works once, for that address
+              only.
+            </p>
+          ) : (
+            // Queued, not sent: the email goes out a moment later, and the list below says how that went.
+            <p className="text-body">
+              Invitation queued for <strong>{link.email}</strong>. It works
+              once, for that address only, and expires in 7 days.
+            </p>
+          )}
           <p className="text-sm text-muted-foreground">
             Not arrived? Copy the link and send it yourself. It is shown only
-            now.
+            now; Copy link in the list makes a new one.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="sb-code min-w-0 flex-1 truncate">{link.url}</code>
@@ -391,6 +450,14 @@ export function InvitePanel({
                             invite={invite}
                             onSent={showLink}
                           />
+                          {/* Only an owner may hand out an owner's invite, as only an owner may send one. */}
+                          {(invite.role !== "owner" || myRole === "owner") && (
+                            <CopyLinkButton
+                              orgId={orgId}
+                              invite={invite}
+                              onRenewed={(renewed) => showLink(renewed, true)}
+                            />
+                          )}
                           <ConfirmButton
                             label="Revoke"
                             title="Revoke this invite?"

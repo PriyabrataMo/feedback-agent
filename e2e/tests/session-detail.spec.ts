@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { call, createOrg, createProject, record, signIn } from "../support/api";
 import { act } from "../support/act";
 import type { TestDb } from "../support/db";
+import { consoleErrors } from "../support/console";
 import { CLIP } from "../support/env";
 import { expect, test, type Owner } from "../support/fixtures";
 import { replay } from "../support/rrweb";
@@ -155,6 +156,13 @@ test.describe("session detail", () => {
       controls.getByRole("button", { name: "Play replay" }),
     ).toBeVisible();
 
+    // The same button plays the recording when the Video tab is on, and is named for it.
+    await page.getByRole("button", { name: "Video", exact: true }).click();
+    await expect(
+      controls.getByRole("button", { name: "Play video" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Replay", exact: true }).click();
+
     const speeds = page.getByRole("group", { name: "Playback speed" });
     await speeds.getByRole("button", { name: "2×" }).click();
     await expect(speeds.getByRole("button", { name: "2×" })).toHaveAttribute(
@@ -302,6 +310,19 @@ test.describe("session detail", () => {
     await expect(
       page.getByText("A ticket is drafted when the recording ends."),
     ).toBeVisible();
+  });
+
+  test("a session that does not exist is not found, and nothing fails in the console", async ({
+    owner,
+  }) => {
+    const { page } = owner;
+    const errors = consoleErrors(page);
+    await page.goto(`${owner.dash}/sessions/ses_0000000000000000`);
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(errors).toEqual([]);
   });
 
   test("another organisation's session is not found @local", async ({

@@ -1,6 +1,6 @@
 "use server";
 
-import { messageFor } from "@/lib/platform";
+import { errorMessage } from "@/lib/platform";
 import { PlatformError, authed, seg } from "@/lib/server/session";
 
 export type Result<T = null> =
@@ -44,7 +44,8 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
     if (error instanceof PlatformError) {
       return {
         ok: false,
-        error: MESSAGES[error.code] ?? messageFor(error.code),
+        error:
+          MESSAGES[error.code] ?? errorMessage(error.code, error.retryAfter),
         code: error.code,
       };
     }

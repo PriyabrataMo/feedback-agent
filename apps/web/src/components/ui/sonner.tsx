@@ -13,7 +13,8 @@ import {
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
-      className="toaster group"
+      // Clicks go through everything but the toasts themselves (the gaps between them included).
+      className="toaster group pointer-events-none"
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,
@@ -29,7 +30,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
-      toastOptions={{ classNames: { toast: "cn-toast" } }}
+      toastOptions={{
+        classNames: {
+          toast: "cn-toast pointer-events-auto after:pointer-events-none",
+        },
+      }}
       {...props}
     />
   );
