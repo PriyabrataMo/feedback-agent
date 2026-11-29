@@ -43,7 +43,7 @@ import {
 import { buildCrumbs } from "@/lib/crumbs";
 import { LAST_ORG_COOKIE } from "@/lib/last-org";
 import type { OrgSummary, User } from "@/lib/platform";
-import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
+import { keepOnlyOrg, signingOut } from "@/lib/query/client";
 import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
 import { filterHref, parseFilter } from "@/lib/sessions-filter";
@@ -518,7 +518,7 @@ export function UserMenu({ user }: { user: User }) {
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {
-            clearQueries();
+            signingOut();
             void fresh(signOut)();
           }}
         >
