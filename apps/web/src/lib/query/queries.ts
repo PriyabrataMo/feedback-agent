@@ -22,6 +22,7 @@ import type {
   SessionDetail,
   TriageCounts,
 } from "@/lib/platform";
+import { atLeast } from "@/lib/platform";
 import {
   sessionsQuery,
   type SessionFilter,
@@ -237,6 +238,18 @@ export const pageQueries = {
   connections: (o: string) => [Q.me(), Q.projects(o), Q.connections(o)],
   tokens: (o: string) => [Q.me(), Q.tokens(o)],
 };
+
+/**
+ * Whether the server sends `q` with the page for this person (lib/server/prefetch.tsx): not a read of an
+ * organisation they are not in, nor one their role there may not read. The API refuses those after the page was
+ * sent, and the refusal streams to the browser as a logged server error; the browser asks itself if it shows them.
+ * `me` undefined: it could not be read, and only the role-gated reads are left out.
+ */
+export function prefetchable(q: Query<unknown>, me: Me | undefined): boolean {
+  if (!me || q.key[0] !== "org") return !q.minRole;
+  const role = me.orgs.find((org) => org.id === q.key[1])?.role;
+  return !!role && (!q.minRole || atLeast(role, q.minRole));
+}
 
 /** The page behind a dashboard link, for warming its data on hover or focus. Unknown links return nothing. */
 export function queriesForHref(href: string): Query<unknown>[] {
