@@ -34,6 +34,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, FastAPI
+from starlette.datastructures import State
 from tenancy_kit import NOW, ManualClock
 
 from app.config import Settings
@@ -334,7 +335,32 @@ def make_platform_app(services: Services) -> FastAPI:
     The management API as `create_app` assembles it in platform mode: every control-plane router, the OpenAPI
     document and `/mcp`, plus what those routes read from `app.state`. Integrations calls go to a fake
     provider that always answers 500, so a test that does not mean to reach one finds out.
+
+    A new app's first request makes FastAPI analyse every route, about 30 ms. So the routed app comes from a
+    pool: each call in a test gets an app of its own with a fresh `app.state`, and `return_platform_apps`
+    (run by conftest.py after every test) puts them back unless the test added routes or middleware.
     """
+    app = _platform_pool.pop() if _platform_pool else _route_platform_app()
+    _platform_lent.append(app)
+    app.state = State()
+    app.dependency_overrides.clear()
+    install(app, services)
+    app.state.settings = services.settings
+    app.state.local_storage = services.storage
+    app.state.reaper = CallReaper(services.realtime, logging.getLogger("test"))
+    app.state.ticket_http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(500))
+    )
+    return app
+
+
+_platform_pool: list[FastAPI] = []
+_platform_lent: list[FastAPI] = []
+_platform_routes = 0
+
+
+def _route_platform_app() -> FastAPI:
+    global _platform_routes
     from app.openapi import install_openapi
     from app.routes import (
         comments,
@@ -349,8 +375,8 @@ def make_platform_app(services: Services) -> FastAPI:
         views,
     )
 
-    app = make_app(
-        services,
+    app = FastAPI()
+    for router in (
         dashboard.router,
         device.router,
         tokens.router,
@@ -363,15 +389,18 @@ def make_platform_app(services: Services) -> FastAPI:
         integrations.public,
         views.router,
         mcp.router,
-    )
-    app.state.settings = services.settings
-    app.state.local_storage = services.storage
-    app.state.reaper = CallReaper(services.realtime, logging.getLogger("test"))
-    app.state.ticket_http = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda _request: httpx.Response(500))
-    )
+    ):
+        app.include_router(router)
     install_openapi(app)
+    _platform_routes = len(app.router.routes)
     return app
+
+
+def return_platform_apps() -> None:
+    while _platform_lent:
+        app = _platform_lent.pop()
+        if len(app.router.routes) == _platform_routes and not app.user_middleware:
+            _platform_pool.append(app)
 
 
 @asynccontextmanager

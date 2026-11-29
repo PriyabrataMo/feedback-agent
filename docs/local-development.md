@@ -35,3 +35,22 @@ Things to know:
 - **AWS profile.** The script clears `AWS_DEFAULT_PROFILE`: boto3 reads it before `AWS_PROFILE`, and a
   shell that carries an SSO profile there breaks every S3 call with an expired-token error.
 - **Secrets.** The script never prints a value and refuses to write an env file that is not gitignored.
+
+## API tests
+
+The suite runs against a real MongoDB replica set, in parallel (`-n auto --dist worksteal`, set in
+`apps/api/pyproject.toml`). Each xdist worker migrates a database of its own once and empties it between
+tests. About 25 s on a 15-core laptop, 3 min in one process.
+
+```bash
+docker run -d --name showbug-test-mongo -p 127.0.0.1:27571:27017 mongo:8.0 --replSet rs0 --bind_ip_all \
+  --wiredTigerCacheSizeGB 0.25
+docker exec showbug-test-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+cd apps/api
+TEST_MONGODB_URI='mongodb://127.0.0.1:27571/?replicaSet=rs0&directConnection=true' uv run pytest -q
+uv run pytest -n0 tests/test_api.py::test_auth_gates   # one process: for --pdb, or a single test
+```
+
+Without `TEST_MONGODB_URI`, set `MONGOD_BIN` and the run starts one throwaway mongod for all its workers.
+A small WiredTiger cache matters when Docker's VM is shared: every test database's collections and indexes
+hold server memory, and an out-of-memory kill shows up as tests stuck on server selection.

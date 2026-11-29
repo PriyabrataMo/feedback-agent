@@ -552,7 +552,7 @@ VALID: list[tuple[str, dict[str, Any]]] = [
 
 
 @pytest.mark.parametrize(
-    ("collection", "doc"), VALID, ids=[f"{c}: {d['_id']}"[:60] for c, d in VALID]
+    ("collection", "doc"), VALID, ids=[f"{i}-{c}" for i, (c, _) in enumerate(VALID)]
 )
 async def test_the_validator_accepts_a_well_formed_row(
     collection: str, doc: dict[str, Any], db: Mongo, raw: Any
