@@ -48,6 +48,12 @@ TTL: dict[str, tuple[str, int, dict[str, Any] | None]] = {
         {"status": {"$in": ["succeeded", "dead", "cancelled"]}},
     ),
     "idempotency_keys.expires_ttl": ("expires_at", 0, None),
+    # Background jobs (migration 0012): a finished job is kept 30 days, like an email job.
+    "jobs.done_ttl": (
+        "done_at",
+        THIRTY_DAYS,
+        {"status": {"$in": ["succeeded", "dead", "cancelled"]}},
+    ),
     "oauth_states.expires_ttl": ("expires_at", 0, None),
     "usage_counters.expires_ttl": ("expires_at", 0, None),
 }

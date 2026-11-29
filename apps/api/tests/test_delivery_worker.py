@@ -24,6 +24,7 @@ from mongo_harness import RunningMongo
 from pymongo import AsyncMongoClient
 from tenancy_kit import ManualClock, World
 
+from app import logs
 from app.integrations import manage, queue, webhook
 from app.integrations import worker as worker_mod
 from app.integrations.destinations import RATE_PER_MINUTE, seal, storable
@@ -1186,7 +1187,7 @@ def _record(message: str, *args: Any, exc_info: Any = None) -> logging.LogRecord
 
 
 def test_the_worker_logs_one_json_object_per_line() -> None:
-    fmt = entry.JsonFormatter()
+    fmt = logs.JsonFormatter()  # the worker uses the shared formatter in app/logs.py
     merged = json.loads(fmt.format(_record(json.dumps({"msg": "delivery", "outcome": "retry"}))))
     assert (merged["msg"], merged["outcome"]) == ("delivery", "retry")
     assert (merged["level"], merged["logger"]) == ("WARNING", "showbug.deliveries")

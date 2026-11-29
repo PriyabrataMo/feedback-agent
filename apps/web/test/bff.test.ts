@@ -338,7 +338,9 @@ test("the player's reads carry the user's token and the Range header, and nothin
     "if-none-match": '"x"',
   });
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.url).toBe(`${API}/api/v1/orgs/org_1/sessions/ses_1/media`);
+  expect(sent[0]!.url).toBe(
+    `${API}/api/v1/orgs/org_1/sessions/ses_1/media?redirect=true`,
+  );
   expect([...sent[0]!.headers.keys()].sort()).toEqual([
     "authorization",
     "range",
