@@ -1,5 +1,7 @@
 import json
+import re
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -122,13 +124,55 @@ def parse_json(raw: bytes):
         raise ValueError("too deeply nested") from None
 
 
+# JSON may escape half a UTF-16 surrogate pair ("\ud83d") and json.loads keeps it; no UTF-8 can encode one, so
+# MongoDB refuses a whole write that holds one, and a response that echoes one cannot be sent.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _mended(text: str) -> str:
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
+
+def mend_surrogates(value: Any) -> Any:
+    """
+    Parsed JSON with each lone surrogate, in a string or a key, replaced by U+FFFD; lists and objects are mended in
+    place. For bodies whose text is stored. Iterative, so a deeply nested body cannot exhaust the stack.
+    """
+    if isinstance(value, str):
+        return _mended(value)
+    todo = [value]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, list):
+            for i, item in enumerate(node):
+                if isinstance(item, str):
+                    node[i] = _mended(item)
+                elif isinstance(item, (list, dict)):
+                    todo.append(item)
+        elif isinstance(node, dict):
+            for key in list(node):
+                item = node[key]
+                if isinstance(item, str):
+                    item = _mended(item)
+                elif isinstance(item, (list, dict)):
+                    todo.append(item)
+                if isinstance(key, str) and _LONE_SURROGATE.search(key):
+                    del node[key]
+                    key = _mended(key)
+                node[key] = item
+    return value
+
+
 async def read_json(request: Request) -> dict:
-    """Lenient body parse: anything that isn't a JSON object becomes {} and fails field validation."""
+    """
+    Lenient body parse: anything that isn't a JSON object becomes {} and fails field validation. Its text is
+    mended (`mend_surrogates`), as what is read here gets stored.
+    """
     try:
         body = parse_json(await read_body(request, MAX_JSON_BODY_BYTES))
     except ValueError:
         return {}
-    return body if isinstance(body, dict) else {}
+    return mend_surrogates(body) if isinstance(body, dict) else {}
 
 
 def as_int(value: object) -> int | None:

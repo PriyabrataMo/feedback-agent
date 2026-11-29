@@ -95,8 +95,11 @@ class DeliveryWorker:
             else None
         )
         self._heartbeat = heartbeat
+        # The last heartbeat was written: a failure is logged when this turns False, not on every turn.
+        self._beating = True
         self._wake = asyncio.Event()
         self._stopping = False
+        self._parked = False  # the loop waits for a free slot, holding no claimed job
         self._loop_task: asyncio.Task | None = None
         self._running: dict[str, asyncio.Task] = {}
 
@@ -116,6 +119,8 @@ class DeliveryWorker:
             return
         self._stopping = True
         self._wake.set()
+        if self._parked:  # every slot is busy: waiting for one to free up would eat into the grace
+            self._loop_task.cancel()
         await asyncio.gather(self._loop_task, return_exceptions=True)
         self._loop_task = None
         if self._running:
@@ -136,10 +141,11 @@ class DeliveryWorker:
         slots = asyncio.Semaphore(self._concurrency)
         idle = IDLE_MIN
         while not self._stopping:
-            await slots.acquire()
-            if self._stopping:  # set by stop() while we waited
-                slots.release()  # type: ignore[unreachable]
-                break
+            self._parked = True
+            try:
+                await slots.acquire()
+            finally:
+                self._parked = False
             try:
                 claimed = await self._claim()
             except Exception:
@@ -196,9 +202,20 @@ class DeliveryWorker:
         self._wake.clear()
 
     async def _beat(self) -> None:
-        if self._heartbeat:
-            path = self._heartbeat
+        """The heartbeat only tells the host the loop is alive: a file it cannot write is logged, never fatal."""
+        if not self._heartbeat:
+            return
+        path = self._heartbeat
+        try:
             await asyncio.to_thread(lambda: open(path, "w").close())
+        except OSError as exc:
+            if self._beating:
+                log.warning(
+                    json.dumps({"msg": "heartbeat not written", "path": path, "error": str(exc)})
+                )
+            self._beating = False
+        else:
+            self._beating = True
 
     async def _job(self, doc: dict[str, Any], handler: Handler) -> None:
         try:
@@ -455,17 +472,19 @@ class DeliveryWorker:
         window = now.strftime("%Y%m%d%H%M")
         limit = RATE_PER_MINUTE[dest["kind"]]
         coll = views.coll("destinations")
-        same = await coll.update_one(
-            {"_id": dest["_id"], "rate.window": window, "rate.count": {"$lt": limit}},
-            {"$inc": {"rate.count": 1}},
-        )
+        room = {"_id": dest["_id"], "rate.window": window, "rate.count": {"$lt": limit}}
+        same = await coll.update_one(room, {"$inc": {"rate.count": 1}})
         if same.matched:
             return True
         fresh = await coll.update_one(
             {"_id": dest["_id"], "rate.window": {"$ne": window}},
             {"$set": {"rate": {"window": window, "count": 1}}},
         )
-        return fresh.matched > 0
+        if fresh.matched:
+            return True
+        # Another send opened this minute between the two updates: count this one in it, if there is room.
+        again = await coll.update_one(room, {"$inc": {"rate.count": 1}})
+        return again.matched > 0
 
     async def _fail(
         self, views: Any, doc: dict[str, Any], dest: dict[str, Any], exc: TicketError, latency: int

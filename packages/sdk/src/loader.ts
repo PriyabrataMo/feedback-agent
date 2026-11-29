@@ -1,5 +1,6 @@
 import { installContextCollector, subscribeDiagnostics } from "./context";
 import { subscribeNavigation } from "./nav";
+import { ownRequests } from "./own-requests";
 import { WIDGET_CLASS } from "./privacy";
 import { refusalMessage } from "./refusals";
 import { elapsedLabel, mediaMessage, parseAccent, sideOf } from "./widget-text";
@@ -46,11 +47,8 @@ if (!publicKey || !scriptUrl) {
     : "Form fields are covered in the video and hidden in the replay, passwords and card fields always. Other page text is recorded as shown.";
   const sessionModuleUrl = new URL("session.js", scriptUrl).href;
   // The SDK's own traffic (API calls, chunk uploads, the agent handshake) stays out of the customer's diagnostics.
-  const ownUrls = new Set<string>();
-  const getContext = installContextCollector(
-    (url) =>
-      url.startsWith(apiBase + "/api/v1") || ownUrls.has(url.split("?")[0]),
-  );
+  const own = ownRequests(apiBase);
+  const getContext = installContextCollector(own.isOwn);
 
   let user: EndUser | null = null;
   (window as any).Showbug = {
@@ -383,7 +381,7 @@ if (!publicKey || !scriptUrl) {
         environment: script?.dataset.environment,
         subscribeNavigation,
         subscribeDiagnostics,
-        markOwn: (url) => ownUrls.add(url.split("?")[0]),
+        markOwn: own.markOwn,
         onStatus: setStatus,
         onTranscript: addLine,
         onStarted: ({ maxSeconds }) => (limit = maxSeconds),

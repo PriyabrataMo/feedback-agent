@@ -29,6 +29,9 @@ from .queue import TRACKERS, new_delivery, wants
 from .ssrf import Resolver, UnsafeUrl, check_url, system_resolver, vetted_address
 
 ROTATION_OVERLAP: Final = timedelta(hours=24)
+# "Send test event" logs each try as a delivery marked `test`. A failed one is dead, which the done_at TTL never
+# expires, and a test is never retried, so a destination keeps only its newest few.
+TESTS_KEPT: Final = 10
 # What each kind of tracker destination lets the admin choose.
 TRACKER_FIELDS: Final = {
     "linear": {"teamId", "teamName", "labelIds", "linearProjectId"},
@@ -376,6 +379,7 @@ async def update(
     if not patch or set(patch) - (allowed[kind] | {"status"}):
         raise Invalid()
     sealed: dict[str, Any] = {}
+    moved: dict[str, Any] = {}
     if kind == "slack":
         if "url" in patch:
             sealed["secret_enc"] = seal(
@@ -387,6 +391,8 @@ async def update(
     elif kind == "webhook":
         if "url" in patch:
             config["url"] = await _check_hook_url(services, patch["url"], resolve)
+            # What the dashboard shows as "Connected as": the host it now sends to, as create_webhook sets it.
+            moved["account"] = {"name": httpx.URL(config["url"]).host}
         if "events" in patch:
             config["events"] = _events(patch["events"])
         ready = True
@@ -418,7 +424,15 @@ async def update(
         actor,
         scope,
         dest,
-        {"$set": {"config": config, "status": status, "health.open_until": None, **sealed}},
+        {
+            "$set": {
+                "config": config,
+                "status": status,
+                "health.open_until": None,
+                **sealed,
+                **moved,
+            }
+        },
         "integration.updated",
         {"fields": sorted(patch)},
         resume,
@@ -551,7 +565,18 @@ async def _log_test(
     }
     if issue:
         logged["test_kind"] = "issue"
-    await services.mongo.project(scope).coll("deliveries").insert_one(logged)
+    deliveries = services.mongo.project(scope).coll("deliveries")
+    await deliveries.insert_one(logged)
+    tests = {"destination_id": dest["_id"], "test": True}
+    kept = await deliveries.find(
+        tests,
+        sort=[("created_at", -1), ("_id", -1)],
+        limit=TESTS_KEPT,
+        projection={"created_at": 1},
+    )
+    if len(kept) == TESTS_KEPT:
+        # Only what is older than the oldest kept: a test logged meanwhile by another request stays.
+        await deliveries.delete_many({**tests, "created_at": {"$lt": kept[-1]["created_at"]}})
     await audit.record(
         services.mongo,
         scope,
@@ -681,6 +706,8 @@ async def retry_delivery(
             {"_id": delivery_id, "status": "pending", "test": {"$ne": True}}, {"$set": due}
         )
         if row is not None:
+            if row["kind"] in TRACKERS and row["event"] == "session.completed":
+                await _ticket_on_its_way(tx.project(scope), row["session_id"])
             await audit.record(
                 tx,
                 scope,
@@ -808,17 +835,19 @@ async def retry_session(services: Services, access: OrgAccess, session: Any) -> 
         except DuplicateKey:  # a second click got there first
             pass
     if any(r["kind"] in TRACKERS for r in dead) or any(d["kind"] in TRACKERS for d in first):
-        await views.coll("sessions").update_one(
-            {"_id": session.id, "ticket_status": {"$in": ["failed", "skipped"]}},
-            {
-                "$set": {
-                    "ticket_status": "pending",
-                    "ticket_error": None,
-                    "ticket_skip_reason": None,
-                }
-            },
-        )
+        await _ticket_on_its_way(views, session.id)
     return queued
+
+
+async def _ticket_on_its_way(views: Any, session_id: str) -> None:
+    """
+    A tracker delivery of the session is queued again (or for the first time), so a failed or skipped ticket is
+    pending: the session page stops showing the old error and its retry button. A created one stays created.
+    """
+    await views.coll("sessions").update_one(
+        {"_id": session_id, "ticket_status": {"$in": ["failed", "skipped"]}},
+        {"$set": {"ticket_status": "pending", "ticket_error": None, "ticket_skip_reason": None}},
+    )
 
 
 # --- operator migration from the old env-wide tracker -----------------------------------------------

@@ -77,7 +77,7 @@ export default function FaqPage() {
 
       <Section id="performance" title="Will it slow down our site?">
         <p>
-          The loader is about 7 KB compressed and loads asynchronously. The
+          The loader is about 8 KB compressed and loads asynchronously. The
           recorder downloads only after a click on Start recording. While a
           report runs, the tab is being recorded, which uses some CPU.
         </p>

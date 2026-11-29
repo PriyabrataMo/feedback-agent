@@ -75,7 +75,7 @@ def raised_codes() -> set[str]:
             name = _callee(node.func)
             if name in RAISED_BY and node.args:
                 codes |= _strings(node.args[0])
-            if name in ("_text", "required_text") and len(node.args) >= 3:
+            if name in ("_text", "required_text", "credential_text") and len(node.args) >= 3:
                 codes |= _strings(node.args[2])
             if (
                 name == "UnsafeUrl" and node.args
@@ -93,6 +93,7 @@ def test_the_scan_finds_the_codes_it_should():
     assert {"slug_taken", "owner_required", "org_suspended", "token_limit"} <= codes
     assert {"insufficient_scope", "session_required", "idempotency_key_reused"} <= codes
     assert {"invalid_cursor", "invalid_scopes", "invalid_expiry"} <= codes
+    assert {"invalid_api_key", "invalid_token"} <= codes  # credential_text(value, max_len, code)
 
 
 def test_every_code_the_application_raises_has_its_own_sentence():

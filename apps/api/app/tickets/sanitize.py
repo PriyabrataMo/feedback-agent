@@ -13,6 +13,9 @@ from ..urls import mask_url
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Zero-width, bidi override/isolate ("Trojan source") and BOM characters.
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
+# Half of a UTF-16 surrogate pair: JSON can escape one on its own ("\ud83d") and json.loads keeps it, but no
+# UTF-8 can encode it, so text that holds one can be neither stored nor sent. It becomes U+FFFD, as in a body.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 _BACKTICKS = re.compile(r"`+")
 # What a tracker makes live in prose: @mentions (people, teams), issue references, links, and bare domains (Linear
 # links those). The tail keeps a token that follows one of these in the same code span, where it cannot start a new one.
@@ -24,17 +27,17 @@ _LIVE = re.compile(
 
 
 def clean_block(value: object, max_len: int) -> str:
-    """Multi-line text: normalise newlines, drop control/invisible chars, truncate."""
+    """Multi-line text: normalise newlines, drop control/invisible chars, mend lone surrogates, truncate."""
     text = value if isinstance(value, str) else ("" if value is None else str(value))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = _INVISIBLE.sub("", _CONTROL.sub("", text)).strip()
+    text = _INVISIBLE.sub("", _CONTROL.sub("", _LONE_SURROGATE.sub("\ufffd", text))).strip()
     return text if len(text) <= max_len else text[: max(max_len - 1, 0)].rstrip() + "…"
 
 
 def clean_line(value: object, max_len: int) -> str:
     """Single-line text: like clean_block, with all whitespace runs collapsed."""
     text = value if isinstance(value, str) else ("" if value is None else str(value))
-    text = _INVISIBLE.sub("", _CONTROL.sub(" ", text))
+    text = _INVISIBLE.sub("", _CONTROL.sub(" ", _LONE_SURROGATE.sub("\ufffd", text)))
     text = " ".join(text.split())
     return text if len(text) <= max_len else text[: max(max_len - 1, 0)].rstrip() + "…"
 

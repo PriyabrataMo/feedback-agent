@@ -20,6 +20,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from ..http import mend_surrogates
 from ..openapi import API_VERSION, operation_name
 from ..state import ServicesDep
 from ..tenancy import scopes as token_scopes
@@ -311,7 +312,7 @@ async def mcp(request: Request, services: ServicesDep) -> Response:
         if len(raw) > MAX_MESSAGE_BYTES:
             raise DomainError("too_large", status=413)
     try:
-        message = json.loads(raw)
+        message = mend_surrogates(json.loads(raw))  # an id or an argument is echoed or stored
     except (ValueError, UnicodeDecodeError):
         return JSONResponse(_failure(None, -32700, "Parse error"), status_code=400)
     batch = isinstance(message, list)

@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Header, Query, Request, Response
 
 from .. import pagination
+from ..http import mend_surrogates
 from ..state import Services, ServicesDep
 from ..tenancy import idempotency
 from ..tenancy.dashboard_auth import Actor, OrgAccess, Role, authenticate, org_access
@@ -52,7 +53,9 @@ async def _body(request: Request) -> dict[str, Any]:
         raise Invalid() from error
     if not isinstance(parsed, dict):
         raise Invalid()
-    return parsed
+    return mend_surrogates(
+        parsed
+    )  # its text gets stored, and MongoDB cannot store half a surrogate pair
 
 
 Body = Annotated[dict[str, Any], Depends(_body)]

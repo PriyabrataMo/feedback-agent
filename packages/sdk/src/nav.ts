@@ -44,7 +44,9 @@ function onChange() {
   const at = Date.now();
   // Routers usually update document.title just after the URL changes.
   setTimeout(() => {
-    const entry = { from, to, title: document.title.slice(0, 120), at };
+    // Card numbers out, as from the page's text in the replay; before the cut, which would leave one's first digits.
+    const title = redactCardNumbers(document.title).slice(0, 120);
+    const entry = { from, to, title, at };
     for (const l of [...listeners]) l(entry);
   }, TITLE_SETTLE_MS);
 }

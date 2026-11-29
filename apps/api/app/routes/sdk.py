@@ -17,7 +17,7 @@ from ..http import (
 )
 from ..insights import facets, fingerprint
 from ..integrations import summary
-from ..privacy import redact_card_numbers
+from ..privacy import redact_then_cut
 from ..projects import Project
 from ..ratelimit import address_key, hash_ip
 from ..realtime import AGENT_INSTRUCTIONS
@@ -69,13 +69,10 @@ def clean_usage(value: object, depth: int = 0) -> dict | None:
         return None
     out: dict = {}
     for k, v in list(value.items())[:30]:
-        key = str(k)[:40]
-        if (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and v == v
-            and abs(v) != float("inf")
-        ):
+        key = str(k).replace("\x00", "")[:40]  # BSON keys cannot hold a NUL byte
+        if not key:
+            continue
+        if _storable_number(v):
             out[key] = v
         elif (child := clean_usage(v, depth + 1)) is not None:
             out[key] = child
@@ -323,7 +320,7 @@ async def end_session(session_id: str, request: Request):
     transcript = [
         {
             "role": "agent" if t.get("role") == "agent" else "user",
-            "text": redact_card_numbers(str(t.get("text") or "")[:4000]),
+            "text": redact_then_cut(str(t.get("text") or ""), 4000),
             "at": _number(t.get("at")),
         }
         for t in _clip(body.get("transcript"), 200)
@@ -386,7 +383,7 @@ def _clean_console_entries(value: object, limit: int) -> list[dict]:
             out.append(
                 {
                     "level": str(entry.get("level") or "log")[:20],
-                    "message": redact_card_numbers(str(entry.get("message") or "")[:1000]),
+                    "message": redact_then_cut(str(entry.get("message") or ""), 1000),
                     "at": _number(entry.get("at")),
                 }
             )
@@ -397,7 +394,7 @@ def _clean_clicks(value: object) -> list[dict]:
     return [
         {
             "selector": str(c.get("selector") or "")[:200],
-            "text": redact_card_numbers(str(c.get("text") or "")[:100]),
+            "text": redact_then_cut(str(c.get("text") or ""), 100),
             "at": _number(c.get("at")),
         }
         for c in _clip(value, 10)
@@ -413,9 +410,9 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
             continue
         status = as_int(entry.get("status"))
         duration = _number(entry.get("durationMs"))
-        # Defence in depth if a modified SDK submits a raw URL. Fragments never reach an HTTP server and
-        # query values commonly contain credentials or PII, so neither belongs in diagnostics.
-        url = str(entry.get("url") or "").split("#", 1)[0].split("?", 1)[0][:300]
+        # Defence in depth if a modified SDK submits a raw URL: masked like a page URL (no query, no
+        # credentials, no card numbers). Fragments never reach an HTTP server, so none is kept either.
+        url = mask_url(str(entry.get("url") or "").split("#", 1)[0], 300)
         out.append(
             {
                 "type": "xhr" if entry.get("type") == "xhr" else "fetch",
@@ -430,7 +427,10 @@ def _clean_network_entries(value: object, limit: int) -> list[dict]:
 
 
 def _clean_navigations(value: object) -> list[dict]:
-    """SPA route changes from the SDK (already URL-masked client-side); the client is untrusted, so re-shape, mask and clip."""
+    """
+    SPA route changes from the SDK (already URL-masked and card-redacted client-side); the client is untrusted,
+    so re-shape, mask, redact and clip.
+    """
     out = []
     for n in _clip(value, 30):
         if isinstance(n, dict):
@@ -438,13 +438,25 @@ def _clean_navigations(value: object) -> list[dict]:
                 {
                     "url": mask_url(n.get("url")),
                     "from": mask_url(n.get("from")),
-                    "title": str(n.get("title") or "")[:300],
+                    "title": redact_then_cut(str(n.get("title") or ""), 300),
                     "at": _number(n.get("at")),
                 }
             )
     return out
 
 
+# JSON has no integer limit; MongoDB stores at most 64 bits, and a bigger int fails the whole write.
+_INT64_LIMIT = 2**63
+
+
+def _storable_number(value: object) -> bool:
+    """A finite float, or an int that fits in 64 bits (`math.isfinite` itself overflows past ~1e308)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return -_INT64_LIMIT <= value < _INT64_LIMIT
+    return isinstance(value, float) and math.isfinite(value)
+
+
 def _number(value: object) -> float | int:
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    return value if ok else 0  # type: ignore[return-value]
+    return value if _storable_number(value) else 0  # type: ignore[return-value]

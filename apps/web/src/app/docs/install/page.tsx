@@ -129,7 +129,7 @@ export default function InstallPage() {
             client-side navigation.
           </li>
           <li>
-            The loader is about 7 KB compressed. The recorder (about 90 KB
+            The loader is about 8 KB compressed. The recorder (about 90 KB
             compressed) downloads only when someone clicks Start recording.
           </li>
           <li>
