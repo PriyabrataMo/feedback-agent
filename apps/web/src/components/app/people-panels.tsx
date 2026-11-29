@@ -27,6 +27,7 @@ import { FormError } from "./bits";
 import { ConfirmButton, run, selectClass } from "./confirm";
 import { CopyButton } from "./copy";
 import { Field } from "./field";
+import { useFocusError } from "./focus-error";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
 import { Form, useHydrated } from "./until-hydrated";
@@ -319,6 +320,7 @@ export function InvitePanel({
     ? error!.message
     : null;
   const roleError = error?.code === "invalid_role" ? error.message : null;
+  const form = useFocusError(error);
 
   // The link is the fallback for an email that does not arrive. Built from where this dashboard is
   // open, so it works wherever it is hosted.
@@ -343,7 +345,11 @@ export function InvitePanel({
 
   return (
     <div className="space-y-5">
-      <Form action={submit} className="flex flex-wrap items-start gap-2">
+      <Form
+        ref={form}
+        action={submit}
+        className="flex flex-wrap items-start gap-2"
+      >
         <Field id="invite-email" label="Email" error={emailError}>
           {(control) => (
             <Input

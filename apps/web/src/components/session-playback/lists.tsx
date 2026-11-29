@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Globe, TerminalSquare } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { cn } from "cn";
 import type { TranscriptSegment } from "@/lib/api";
 import {
@@ -43,6 +43,31 @@ const ROW =
 const TIME =
   "w-10 shrink-0 font-mono text-xs tabular-nums text-muted-foreground";
 
+const HINT: Record<TimelineKind | "transcript", string> = {
+  transcript: "Jump to this moment.",
+  navigation: "Page load. Jump to this moment.",
+  "console-log": "Console. Jump to this moment.",
+  "console-error": "Console. Jump to this moment.",
+  "network-request": "Request. Jump to this moment.",
+  "failed-request": "Failed request. Jump to this moment.",
+};
+
+/**
+ * A row is named by exactly what it shows, so speech input can say it (WCAG 2.5.3). What its icon or colour
+ * says, and what a click does, is its description, read from these hidden lines.
+ */
+function useHints() {
+  const id = useId();
+  return {
+    hint: (key: keyof typeof HINT) => `${id}-${key}`,
+    hints: Object.entries(HINT).map(([key, text]) => (
+      <span key={key} id={`${id}-${key}`} hidden>
+        {text}
+      </span>
+    )),
+  };
+}
+
 const Empty = ({ children }: { children: React.ReactNode }) => (
   <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
 );
@@ -52,6 +77,7 @@ export function TranscriptList({
   ...head
 }: { transcript: TranscriptSegment[] } & Playhead) {
   const list = useRef<HTMLOListElement>(null);
+  const { hint, hints } = useHints();
   const active = activeIndex(
     transcript.map((t) => t.at),
     head.currentMs,
@@ -59,25 +85,29 @@ export function TranscriptList({
   useFollow(list, active, head.playing);
   if (transcript.length === 0) return <Empty>No transcript captured.</Empty>;
   return (
-    <ol ref={list} className={LIST} aria-label="Transcript">
-      {transcript.map((t, i) => (
-        <li key={i}>
-          <button
-            type="button"
-            disabled={!head.canSeek}
-            onClick={() => head.onJump(t.at, true)}
-            aria-current={i === active ? "true" : undefined}
-            aria-label={`${t.role === "agent" ? "Agent" : "User"} at ${formatTime(t.at)}: ${t.text}. Jump to this moment.`}
-            className={cn(ROW, i === active && "bg-muted")}
-          >
-            <span className={TIME}>{formatTime(t.at)}</span>
-            <span>
-              <strong>{t.role === "agent" ? "Agent" : "User"}</strong> {t.text}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ol>
+    <>
+      {hints}
+      <ol ref={list} className={LIST} aria-label="Transcript">
+        {transcript.map((t, i) => (
+          <li key={i}>
+            <button
+              type="button"
+              disabled={!head.canSeek}
+              onClick={() => head.onJump(t.at, true)}
+              aria-current={i === active ? "true" : undefined}
+              aria-describedby={hint("transcript")}
+              className={cn(ROW, i === active && "bg-muted")}
+            >
+              <span className={TIME}>{formatTime(t.at)}</span>
+              <span>
+                <strong>{t.role === "agent" ? "Agent" : "User"}</strong>{" "}
+                {t.text}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -131,6 +161,7 @@ export function ConsoleList({
   onErrorsOnly: (on: boolean) => void;
 } & Playhead) {
   const list = useRef<HTMLOListElement>(null);
+  const { hint, hints } = useHints();
   const items = useMemo(
     () =>
       timeline.filter((item) =>
@@ -147,6 +178,7 @@ export function ConsoleList({
   useFollow(list, active, head.playing);
   return (
     <div className="space-y-3">
+      {hints}
       <ErrorsOnly checked={errorsOnly} onChange={onErrorsOnly} />
       {items.length === 0 ? (
         <Empty>
@@ -165,7 +197,7 @@ export function ConsoleList({
                   disabled={!head.canSeek}
                   onClick={() => head.onJump(item.offset, false)}
                   aria-current={i === active ? "true" : undefined}
-                  aria-label={`${item.kind === "navigation" ? "Page" : "Console"} at ${formatTime(item.offset)}: ${item.title}. Jump to this moment.`}
+                  aria-describedby={hint(item.kind)}
                   className={cn(ROW, "items-start", i === active && "bg-muted")}
                 >
                   <span className={cn(TIME, "pt-0.5")}>
@@ -216,6 +248,7 @@ export function NetworkList({
   onErrorsOnly: (on: boolean) => void;
 } & Playhead) {
   const list = useRef<HTMLOListElement>(null);
+  const { hint, hints } = useHints();
   const items = useMemo(
     () =>
       timeline.filter((item) =>
@@ -233,6 +266,7 @@ export function NetworkList({
   const grid = "grid grid-cols-[2.5rem_3.25rem_minmax(0,1fr)_3rem_4rem] gap-2";
   return (
     <div className="space-y-3">
+      {hints}
       <ErrorsOnly checked={errorsOnly} onChange={onErrorsOnly} />
       {items.length === 0 ? (
         <Empty>
@@ -265,7 +299,7 @@ export function NetworkList({
                     disabled={!head.canSeek}
                     onClick={() => head.onJump(item.offset, false)}
                     aria-current={i === active ? "true" : undefined}
-                    aria-label={`Request at ${formatTime(item.offset)}: ${item.title}, status ${statusText(item)}. Jump to this moment.`}
+                    aria-describedby={hint(item.kind)}
                     className={cn(
                       ROW,
                       grid,

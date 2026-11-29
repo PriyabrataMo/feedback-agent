@@ -26,6 +26,7 @@ import { ConfirmButton, selectClass } from "./confirm";
 import { CodeBlock, CopyButton } from "./copy";
 import { LocalTime } from "./local-time";
 import { time, useSort } from "./sort";
+import { useFocusError } from "./focus-error";
 import { Form } from "./until-hydrated";
 
 const EXPIRY_DAYS = [7, 30, 90, 180, 365];
@@ -34,6 +35,7 @@ const DEFAULT_DAYS = 30;
 const SHOWN = 3;
 
 const resourceOf = (scope: string) => scope.split(":")[0];
+const NO_SCOPES = "Choose at least one permission.";
 
 /** The form's groups, in this order. The API's catalogue decides which scopes exist. */
 const RESOURCES: Record<string, string> = {
@@ -165,8 +167,11 @@ export function NewTokenForm({
   const [name, setName] = useState("");
   const [days, setDays] = useState(DEFAULT_DAYS);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string } | null>(null);
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
+  const form = useFocusError(error);
+  // The one error about the permissions: said under them, and the boxes are marked.
+  const noScopes = error?.message === NO_SCOPES;
 
   function toggle(scope: string, on: boolean) {
     setPicked((prev) => {
@@ -181,7 +186,7 @@ export function NewTokenForm({
     event.preventDefault();
     const granted = [...picked].filter((scope) => !included(scope, picked));
     if (granted.length === 0) {
-      return setError("Choose at least one permission.");
+      return setError({ message: NO_SCOPES });
     }
     setError(null);
     start(async () => {
@@ -191,7 +196,7 @@ export function NewTokenForm({
         granted,
         days,
       );
-      if (!result.ok) return setError(result.error);
+      if (!result.ok) return setError({ message: result.error });
       setCreated(result.data);
       setName("");
       setPicked(new Set());
@@ -211,7 +216,7 @@ export function NewTokenForm({
           onDone={() => setCreated(null)}
         />
       )}
-      <Form onSubmit={submit} className="max-w-[45rem] space-y-5">
+      <Form ref={form} onSubmit={submit} className="max-w-[45rem] space-y-5">
         <div className="flex flex-wrap items-start gap-4">
           <div className="max-w-md min-w-64 flex-1 space-y-1.5">
             <Label htmlFor="token-name">Name</Label>
@@ -247,7 +252,11 @@ export function NewTokenForm({
 
         <fieldset
           className="min-w-0 space-y-3"
-          aria-describedby="token-scopes-hint"
+          aria-describedby={
+            noScopes
+              ? "token-scopes-hint token-scopes-error"
+              : "token-scopes-hint"
+          }
         >
           <legend className="text-sm font-semibold">Permissions</legend>
           <p id="token-scopes-hint" className="text-sm text-muted-foreground">
@@ -298,6 +307,7 @@ export function NewTokenForm({
                           className="mt-1 size-4 shrink-0 accent-primary"
                           checked={implied || picked.has(scope)}
                           disabled={implied}
+                          aria-invalid={noScopes || undefined}
                           onChange={(event) =>
                             toggle(scope, event.target.checked)
                           }
@@ -325,7 +335,7 @@ export function NewTokenForm({
           </div>
         </fieldset>
 
-        <FormError message={error} />
+        <FormError id="token-scopes-error" message={error?.message} />
         <Button type="submit" disabled={pending}>
           <Plus aria-hidden="true" />
           {pending ? "Creating…" : "Create token"}

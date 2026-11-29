@@ -39,10 +39,34 @@ function DialogOverlay({
   );
 }
 
+const TABBABLE =
+  'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Tab and Shift+Tab wrap around inside the dialog here, so the focus never stops on the invisible guards that
+ * Base UI puts at each end (they hand it back only on the next frame, and a quick second Tab reached the page).
+ */
+function wrapTab(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab" || event.defaultPrevented) return;
+  const popup = event.currentTarget;
+  const stops = [...popup.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (el) => !el.matches(":disabled") && el.checkVisibility(),
+  );
+  if (stops.length === 0) return;
+  const first = stops[0]!;
+  const last = stops[stops.length - 1]!;
+  const active = document.activeElement;
+  if (event.shiftKey ? active === first || active === popup : active === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onKeyDown,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
@@ -56,6 +80,10 @@ function DialogContent({
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-card bg-popover p-6 text-body text-popover-foreground shadow-xl ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-[30rem] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          wrapTab(event);
+        }}
         {...props}
       >
         {children}

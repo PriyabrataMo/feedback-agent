@@ -25,7 +25,7 @@ test.describe("settings", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("button", {
-        name: `Organisation: ${org.name}-renamed. Switch organisation`,
+        name: `${org.name}-renamed owner`,
       }),
     ).toBeVisible();
 

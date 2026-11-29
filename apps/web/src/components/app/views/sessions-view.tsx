@@ -3,6 +3,7 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PlayCircle } from "lucide-react";
+import { cn } from "cn";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/bits";
 import {
   SessionFilters,
@@ -35,6 +36,28 @@ function summary(
   return `Showing ${number(shown)}${of} sessions`;
 }
 
+/**
+ * How many sessions the filters match, in a live region that stays mounted while they change (a filter change
+ * is a transition, so this keeps its node), so a screen reader hears the new count or that nothing matches.
+ */
+function Count({ orgId, filter }: { orgId: string; filter: SessionFilter }) {
+  const { data, hasNextPage } = useApiPages(Q.sessionList(orgId, filter));
+  const shown = data.pages.reduce((n, page) => n + page.sessions.length, 0);
+  const { total, totalCapped } = data.pages[0]!;
+  return (
+    <p
+      role="status"
+      className={cn("text-sm text-muted-foreground", shown === 0 && "sr-only")}
+    >
+      {shown === 0
+        ? isNarrowed(filter)
+          ? "No sessions match these filters"
+          : "No sessions yet"
+        : summary(shown, total, totalCapped, hasNextPage)}
+    </p>
+  );
+}
+
 function Results({
   orgId,
   filter,
@@ -55,7 +78,6 @@ function Results({
   } = useApiPages(Q.sessionList(orgId, filter));
   const ready = useHydrated();
   const sessions = data.pages.flatMap((page) => page.sessions);
-  const { total, totalCapped } = data.pages[0]!;
 
   if (sessions.length === 0) {
     const narrowed = isNarrowed(filter);
@@ -81,9 +103,6 @@ function Results({
   }
   return (
     <>
-      <p className="text-sm text-muted-foreground" aria-live="polite">
-        {summary(sessions.length, total, totalCapped, hasNextPage)}
-      </p>
       <SessionsTable
         orgId={orgId}
         sessions={sessions}
@@ -127,6 +146,7 @@ function Filtered({ orgId }: { orgId: string }) {
       />
       {/* A change to the filters loads here, without blanking the page. */}
       <Suspense fallback={<ListSkeleton />}>
+        <Count orgId={orgId} filter={filter} />
         <Results orgId={orgId} filter={filter} projects={projects} nav={nav} />
       </Suspense>
     </>

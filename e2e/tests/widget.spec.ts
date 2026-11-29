@@ -1,5 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { call, createProject } from "../support/api";
+import { expectAccessible } from "../support/axe";
 import { expect, test } from "../support/fixtures";
 import { CARD } from "../support/site";
 
@@ -86,15 +87,13 @@ test("a report made from a customer's page shows up in the dashboard @local", as
     await page.getByRole("tab", { name: /^Console/ }).click();
     await expect(
       page.getByRole("list", { name: "Console" }).getByRole("button", {
-        name: /Console at .*TypeError: total is undefined/,
+        name: /TypeError: total is undefined/,
       }),
     ).toBeVisible();
     await page.getByRole("tab", { name: /^Network/ }).click();
     await expect(
       page.getByRole("list", { name: "Network" }).getByRole("button", {
-        name: new RegExp(
-          `Request at .*POST ${site.origin}/api/pay, status 500`,
-        ),
+        name: new RegExp(`POST ${site.origin}/api/pay 500`),
       }),
     ).toBeVisible();
   });
@@ -197,3 +196,144 @@ test("a key that does not exist turns the widget off with a reason @local", asyn
     reporter.getByText("Reporting is turned off on this site right now."),
   ).toBeVisible();
 });
+
+test.describe("the widget by keyboard", () => {
+  /** Opens the widget on the customer's page, by keyboard, and returns its parts. */
+  async function open(
+    owner: { user: { token: string }; org: { id: string } },
+    page: Page,
+    site: { origin: string; key: string },
+  ) {
+    const project = await createProject(
+      owner.user.token,
+      owner.org.id,
+      "Acme",
+      [site.origin],
+    );
+    site.key = project.publicKey;
+    await page.goto(site.origin);
+    const launcher = page.getByRole("button", { name: "Report a problem" });
+    await launcher.focus();
+    await page.keyboard.press("Enter");
+    const panel = dialog(page);
+    await expect(panel).toBeVisible();
+    return { launcher, panel };
+  }
+  /** Whether the focus is inside the widget (its host holds it; the launcher is hidden while it is open). */
+  const inWidget = (page: Page) =>
+    page.evaluate(
+      () =>
+        document.activeElement?.classList.contains("showbug-widget") ?? false,
+    );
+
+  test("Start takes the keyboard to Done, Done to Close, and Close back to the button @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    const { launcher, panel } = await open(owner, reporter, site);
+    await expect(
+      panel.getByRole("button", { name: "Start recording" }),
+    ).toBeFocused();
+    await reporter.keyboard.press("Enter");
+    const done = panel.getByRole("button", { name: "Done" });
+    await expect(
+      reporter.getByText("Recording. Describe the problem."),
+    ).toBeVisible();
+    await expect(done).toBeFocused();
+
+    await reporter.keyboard.press("Enter");
+    const close = panel.getByRole("button", { name: "Close" });
+    await expect(close).toBeFocused();
+    await reporter.keyboard.press("Enter");
+    await expect(launcher).toBeFocused();
+  });
+
+  test("the sent screen closes by itself and gives the keyboard back to the button @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    const { launcher, panel } = await open(owner, reporter, site);
+    await reporter.keyboard.press("Enter");
+    const done = panel.getByRole("button", { name: "Done" });
+    await expect(done).toBeEnabled();
+    await done.press("Enter");
+    await expect(
+      panel
+        .getByRole("status")
+        .filter({ hasText: "Thanks, your report was sent" }),
+    ).toBeVisible();
+    await expect(launcher).toBeFocused({ timeout: 10_000 });
+  });
+
+  test("the open widget is modal: Tab stays in it, and Escape closes it from anywhere @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    const { launcher, panel } = await open(owner, reporter, site);
+    await expect(panel).toHaveAttribute("aria-modal", "true");
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 6; i++) {
+        await reporter.keyboard.press(key);
+        expect(await inWidget(reporter), `${key} #${i + 1}`).toBe(true);
+      }
+    }
+
+    // A click on the page takes the focus out of it; Escape still closes it.
+    await reporter.getByRole("heading", { name: "Acme checkout" }).click();
+    expect(await inWidget(reporter)).toBe(false);
+    await reporter.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(launcher).toBeFocused();
+  });
+
+  test("while recording the page stays usable, and Escape brings the keyboard back to Done @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    const { panel } = await open(owner, reporter, site);
+    await reporter.keyboard.press("Enter");
+    const done = panel.getByRole("button", { name: "Done" });
+    await expect(done).toBeFocused();
+    // The visitor shows the problem on the page itself, so the panel lets the keyboard out while it records.
+    await expect(panel).toHaveAttribute("aria-modal", "false");
+    const pay = reporter.getByRole("button", { name: "Pay now" });
+    await tabUntil(reporter, pay);
+    await reporter.keyboard.press("Escape");
+    await expect(done).toBeFocused();
+    await expect(panel).toBeVisible(); // still recording: Escape does not throw the report away
+  });
+
+  test("at 320 px the open widget fits on the screen @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    await reporter.setViewportSize({ width: 320, height: 640 });
+    const { panel } = await open(owner, reporter, site);
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  });
+
+  test("axe finds nothing serious in the open widget @local", async ({
+    owner,
+    reporter,
+    site,
+  }) => {
+    const { panel } = await open(owner, reporter, site);
+    await panel.getByText("What is recorded?").click();
+    await expectAccessible(reporter, "the open widget");
+  });
+});
+
+async function tabUntil(page: Page, target: Locator, max = 20) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+  }
+  throw new Error("Tab never reached the target");
+}

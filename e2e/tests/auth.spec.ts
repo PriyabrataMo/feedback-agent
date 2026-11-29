@@ -28,7 +28,7 @@ test.describe("sign-in", () => {
       page.getByRole("heading", { level: 1, name: "Projects" }),
     ).toBeVisible();
 
-    await act.click(page.getByRole("button", { name: /^Account menu for/ }));
+    await act.click(page.getByRole("button", { name: /account menu for/i }));
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login$/);
 
@@ -68,7 +68,7 @@ test("the organisation switcher moves between organisations and starts a new one
   await page.goto(owner.dash);
   const switcher = (name: string) =>
     page.getByRole("button", {
-      name: `Organisation: ${name}. Switch organisation`,
+      name: `${name} owner`,
     });
   const item = (name: string) =>
     page.getByRole("menuitem", { name, exact: true });
