@@ -17,7 +17,7 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/quick-start",
         title: "Quick start",
         description:
-          "From sign-in to your first recorded report in about five minutes.",
+          "From sign-in to your first report in Linear or GitHub in about five minutes.",
       },
       {
         href: "/docs/install",
@@ -120,13 +120,18 @@ export const DOC_SECTIONS: { title: string; pages: DocLink[] }[] = [
         href: "/docs/troubleshooting",
         title: "Troubleshooting",
         description:
-          "The button does not appear, CORS errors, microphone and tab-sharing problems.",
+          "The button does not appear, reports or tickets do not arrive, webhooks fail, sign-in and invite problems.",
       },
       {
         href: "/docs/faq",
         title: "FAQ",
         description:
           "Where data is stored, how long it is kept, and other common questions.",
+      },
+      {
+        href: "/docs/changelog",
+        title: "Changelog",
+        description: "What changed in each release, from GitHub Releases.",
       },
     ],
   },

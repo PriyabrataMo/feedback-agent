@@ -13,6 +13,7 @@ const TOC = [
   ["payload", "Events and payload"],
   ["verify", "Verifying the signature"],
   ["retries", "Retries and limits"],
+  ["slack-email", "Slack and email"],
 ] as const;
 
 const PAYLOAD = `{
@@ -77,6 +78,27 @@ def verify_showbug(raw_body: bytes, header: str, secret: str) -> bool:
     mac = hmac.new(secret.encode(), t.encode() + b"." + raw_body, hashlib.sha256)
     # After a secret rotation the header carries two v1 values: either may match.
     return any(k == "v1" and hmac.compare_digest(v, mac.hexdigest()) for k, v in parts)`;
+
+const SLACK_RELAY = `// A Showbug webhook in, a Slack message out. verifyShowbug is the function above.
+export async function POST(request) {
+  const raw = Buffer.from(await request.arrayBuffer());
+  const header = request.headers.get("showbug-signature") ?? "";
+  if (!verifyShowbug(raw, header, process.env.SHOWBUG_WEBHOOK_SECRET))
+    return new Response("bad signature", { status: 401 });
+
+  const event = JSON.parse(raw.toString("utf8"));
+  if (event.type === "session.completed") {
+    const { report, session } = event.data;
+    await fetch(process.env.SLACK_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: \`New report: \${report.title}\\n\${session.recording_url}\`,
+      }),
+    });
+  }
+  return new Response(null, { status: 204 });
+}`;
 
 export default function IntegrationsPage() {
   return (
@@ -307,6 +329,33 @@ export default function IntegrationsPage() {
             <A href="/docs/tickets">Tickets</A> for what a ticket contains.
           </p>
         </Callout>
+      </Section>
+
+      <Section id="slack-email" title="Slack and email">
+        <p>
+          Showbug has no Slack integration of its own. Two ways to see reports
+          in Slack:
+        </p>
+        <Ul>
+          <li>
+            Install Linear’s or GitHub’s own Slack app and follow the team or
+            repository Showbug sends to. Each new issue is posted there, with
+            its link.
+          </li>
+          <li>
+            Add a webhook that points at a small relay of yours, which checks
+            the signature and posts to a Slack incoming webhook. Slack expects
+            its own message shape, so a Slack URL cannot be the webhook itself.
+          </li>
+        </Ul>
+        <CodeBlock code={SLACK_RELAY} />
+        <p>
+          Showbug sends email only for invitations: when someone is invited, and
+          when an invite is resent. It does not email anyone about new reports
+          or failed deliveries. For that, use your tracker’s own notifications
+          (Linear and GitHub email the people who follow a team or repository)
+          or a webhook.
+        </p>
       </Section>
     </DocPage>
   );

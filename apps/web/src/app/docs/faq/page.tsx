@@ -14,6 +14,8 @@ const TOC = [
   ["performance", "Will it slow down our site?"],
   ["browsers", "Which browsers work?"],
   ["customise", "Can we change the button?"],
+  ["slack", "Does it post to Slack or send email?"],
+  ["automate", "Can we set it up from code or an AI agent?"],
 ] as const;
 
 export default function FaqPage() {
@@ -95,6 +97,25 @@ export default function FaqPage() {
           <C>data-label</C>), its colour (<C>data-color</C>) and the side it
           sits on (<C>data-position</C>). See{" "}
           <A href="/docs/configuration#script">Configuration</A>.
+        </p>
+      </Section>
+
+      <Section id="slack" title="Does it post to Slack or send email?">
+        <p>
+          Not directly. There is no Slack integration, and the only email
+          Showbug sends is an invitation. Use Linear’s or GitHub’s Slack app, or
+          a webhook relay; see{" "}
+          <A href="/docs/integrations#slack-email">Slack and email</A>.
+        </p>
+      </Section>
+
+      <Section id="automate" title="Can we set it up from code or an AI agent?">
+        <p>
+          Yes. An <A href="/docs/api-tokens">API token</A> works with the{" "}
+          <A href="/docs/rest-api">REST API</A>, the <A href="/docs/cli">CLI</A>{" "}
+          (<C>showbug init</C> installs the widget in an app’s folder) and the{" "}
+          <A href="/docs/mcp">MCP server</A>. Making tokens and creating an
+          organisation stay with a signed-in person.
         </p>
       </Section>
     </DocPage>

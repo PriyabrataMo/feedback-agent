@@ -1,5 +1,5 @@
 import { DocPage } from "../_components/doc-page";
-import { A, C, Ol, Section, Ul } from "../_components/prose";
+import { A, C, Ol, RefTable, Section, Ul } from "../_components/prose";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/troubleshooting");
@@ -8,8 +8,12 @@ const TOC = [
   ["no-button", "The button does not appear"],
   ["cors", "CORS errors"],
   ["messages", "Messages in the widget"],
+  ["no-reports", "Reports do not arrive"],
   ["mic", "Microphone and tab sharing"],
   ["incomplete", "A session is incomplete"],
+  ["tickets", "No ticket in Linear or GitHub"],
+  ["webhooks", "Webhook deliveries fail"],
+  ["sign-in", "Sign-in and invites"],
 ] as const;
 
 function Problem({
@@ -156,6 +160,41 @@ export default function TroubleshootingPage() {
         </Problem>
       </Section>
 
+      <Section id="no-reports" title="Reports do not arrive">
+        <p>
+          The button works and the report ends, but nothing new is in{" "}
+          <strong>Sessions</strong>. Check, in this order:
+        </p>
+        <Ol>
+          <li>
+            <strong>The filters.</strong> The list keeps its filters in the
+            address. Choose <strong>Clear filters</strong> to see every session,
+            or open the project’s <strong>View sessions</strong>.
+          </li>
+          <li>
+            <strong>The project.</strong> A paused project refuses new reports:
+            the widget says “Reporting is turned off on this site right now.”
+            Resume it on the project page.
+          </li>
+          <li>
+            <strong>The origin and the key.</strong> The page’s exact origin
+            must be in the project’s allowed origins, and the snippet’s key must
+            be one of its active keys. See <A href="#cors">CORS errors</A>.
+          </li>
+          <li>
+            <strong>The limits.</strong> Every report started counts, finished
+            or not. Testing it yourself, the limit per visitor address (10 an
+            hour by default) is easy to reach. See{" "}
+            <A href="/docs/limits">Limits</A>.
+          </li>
+        </Ol>
+        <p>
+          A report reaches the list as soon as it starts recording, with the
+          status <strong>Recording</strong>. If it never appears, the widget was
+          refused before it started: the console says why.
+        </p>
+      </Section>
+
       <Section id="mic" title="Microphone and tab sharing">
         <Problem title="“You didn't share the tab. Click Start recording and choose “This tab”.”">
           <p>
@@ -228,6 +267,171 @@ export default function TroubleshootingPage() {
             page; see <A href="/docs/sessions#ticket-status">Ticket status</A>.
           </li>
         </Ul>
+      </Section>
+
+      <Section id="tickets" title="No ticket in Linear or GitHub">
+        <p>
+          A session’s page says what happened to its ticket, and the project’s{" "}
+          <strong>Integrations</strong> page lists every delivery with its
+          error. Expand a row for the HTTP status and the raw message.
+        </p>
+        <Problem title="The ticket says No tracker">
+          <p>
+            No Linear or GitHub destination was set up for the project when the
+            report ended. Add one on the project’s Integrations page, then
+            choose <strong>Send to connected trackers</strong> on the session’s
+            page to send that report too.
+          </p>
+        </Problem>
+        <Problem title={<>“GitHub issue create: HTTP 403”</>}>
+          <p>
+            The token can read the repository but may not write issues.{" "}
+            <C>Test connection</C> only reads the repository’s labels, so it
+            passes while every report fails.
+          </p>
+          <Ul>
+            <li>
+              A fine-grained token needs <strong>Issues: Read and write</strong>
+              , and the repository in its <strong>Repository access</strong>.
+              Edit the token on GitHub (Settings → Developer settings), or make
+              a new one and reconnect.
+            </li>
+            <li>
+              With the GitHub App, check on GitHub that its installation
+              includes the repository and that an owner accepted its Issues
+              permission.
+            </li>
+            <li>
+              Then choose <strong>Retry</strong> on the failed delivery.
+            </li>
+          </Ul>
+          <p>
+            A 403 from GitHub’s rate limit is not this: it is retried by itself.
+          </p>
+        </Problem>
+        <Problem title={<>“GitHub issue create: HTTP 404” or “HTTP 410”</>}>
+          <p>
+            404: the repository was renamed or deleted, or the token cannot see
+            it. 410: issues are turned off in the repository’s settings. Pick
+            the repository again in the destination, or turn issues on.
+          </p>
+        </Problem>
+        <Problem
+          title={
+            <>
+              “Linear rejected the API key (HTTP 401)”, or a connection that
+              reads Needs reconnecting
+            </>
+          }
+        >
+          <p>
+            The provider refused the connection’s credentials: a Linear key was
+            revoked, the Linear app was removed from the workspace, or a GitHub
+            token expired or the App was uninstalled. Every destination using
+            the connection stops and reads <C>Reconnect</C>, and reports wait.
+            An admin reconnects it under Settings → Integrations; then retry the
+            failed deliveries.
+          </p>
+        </Problem>
+        <Problem title={<>“Linear error (HTTP 400): …”</>}>
+          <p>
+            Linear accepted the key but refused the issue, with its own reason
+            after the colon: usually a team, label or Linear project that was
+            archived or deleted, or one the key’s user cannot reach. Edit the
+            destination and pick them again.
+          </p>
+        </Problem>
+        <Problem title="Connecting fails">
+          <RefTable
+            head={["Message", "What to do"]}
+            rows={[
+              [
+                "The provider rejected the credentials.",
+                "The key or token is wrong, expired or revoked. Make a new one from the link in the dialog.",
+              ],
+              [
+                "The provider could not be reached. Try again shortly.",
+                "Linear or GitHub did not answer. Try again in a minute.",
+              ],
+              [
+                "The GitHub App installation is waiting for an owner’s approval.",
+                "An owner of the GitHub organisation must approve the install on GitHub first.",
+              ],
+              [
+                "Linear sign-in is not configured on this server. / The GitHub App is not configured on this server.",
+                "This server offers only the key or token method. Use that.",
+              ],
+            ]}
+          />
+        </Problem>
+        <p>
+          Failures that may pass (a timeout, a 5xx, a rate limit) are retried by
+          themselves for many hours. See{" "}
+          <A href="/docs/integrations#retries">Retries and limits</A>.
+        </p>
+      </Section>
+
+      <Section id="webhooks" title="Webhook deliveries fail">
+        <RefTable
+          head={["In the delivery log", "Cause"]}
+          rows={[
+            [
+              "The endpoint did not answer in time.",
+              "No answer within 10 seconds. Answer 2xx at once and do the work afterwards.",
+            ],
+            [
+              "Showbug could not reach the endpoint.",
+              "DNS, TLS or the connection failed. The URL must be https and public.",
+            ],
+            [
+              "The endpoint answered with an error (HTTP …).",
+              "Your endpoint refused it. A 4xx other than 408, 425 or 429 stops after 3 tries; a 3xx is not followed.",
+            ],
+          ]}
+        />
+        <p>
+          <strong>Your endpoint rejects the signature.</strong> Sign the raw
+          bytes you received, not re-serialised JSON; use the newest secret
+          after a rotation (both are sent for 24 hours); and keep your server’s
+          clock right, as a timestamp over 5 minutes old should be refused. See{" "}
+          <A href="/docs/integrations#verify">Verifying the signature</A>.
+        </p>
+        <p>
+          <strong>Adding the webhook fails.</strong> The URL must use https and
+          resolve only to public addresses: <C>localhost</C> and private
+          networks are refused. To test locally, use a tunnel.
+        </p>
+      </Section>
+
+      <Section id="sign-in" title="Sign-in and invites">
+        <RefTable
+          head={["Message", "What to do"]}
+          rows={[
+            [
+              "The sign-in attempt expired or was opened in another browser. Try again.",
+              "Start the sign-in again in the same browser, within a few minutes.",
+            ],
+            [
+              "That email or password is not right.",
+              "The demo account’s email or password. Check them with whoever gave you the account.",
+            ],
+            [
+              "This invite was sent to a different email address. Sign in with that account.",
+              "Sign out, then open the link again and sign in with the address the invite was sent to.",
+            ],
+            [
+              "It may have expired, been revoked or already been used.",
+              "An invite link works once, for 7 days. Ask an admin to resend it.",
+            ],
+          ]}
+        />
+        <p>
+          <strong>The invite email does not arrive.</strong> Look in spam first.
+          On the Members page the invite reads Sent, Failed or Accepted; an
+          admin can choose Resend (or Retry), at most once a minute and five
+          times an hour per address, or copy the link and send it another way.
+          See <A href="/docs/team#invite">Team</A>.
+        </p>
       </Section>
     </DocPage>
   );
