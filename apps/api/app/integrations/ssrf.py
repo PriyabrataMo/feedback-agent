@@ -54,9 +54,16 @@ def check_url(url: object, *, production: bool) -> str:
     return urlunsplit(parts._replace(fragment=""))
 
 
+# IPv6 forms with an IPv4 address in the last 32 bits, which is what they reach: IPv4-mapped,
+# IPv4-translated, IPv4-compatible and NAT64 (RFC 6052).
+_EMBEDS_IPV4 = [
+    ipaddress.IPv6Network(n) for n in ("::ffff:0:0/96", "::ffff:0:0:0/96", "::/96", "64:ff9b::/96")
+]
+
+
 def is_public(ip: Address) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address) and any(ip in net for net in _EMBEDS_IPV4):
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     # is_global is False for private, loopback, link-local, CGNAT (100.64/10), reserved and unspecified.
     return ip.is_global and not ip.is_multicast
 
