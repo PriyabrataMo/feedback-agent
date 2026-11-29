@@ -71,6 +71,8 @@ class Session(BaseModel):
     expected: str | None = None
     actual: str | None = None
     missing_info: list[str] | None = None
+    # Where it was reported from (app/insights/facets.py).
+    env: dict | None = None
     # ready: drafted. pending: ended and waiting for it. None: still recording, or abandoned.
     summary_status: Literal["ready", "pending"] | None = None
     triage: TriageState = "new"

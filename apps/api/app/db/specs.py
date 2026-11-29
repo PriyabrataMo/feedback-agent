@@ -153,6 +153,15 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             immutable=("user_id", "provider", "expires_at"),
             project_aware=True,
         ),
+        # A comment on a session, optionally pinned to a moment of its recording (app/tenancy/comments.py).
+        _spec(
+            "comments",
+            Kind.ORG,
+            immutable=("session_id", "author_id", "created_at"),
+            project_aware=True,
+        ),
+        # Which emails one member wants from one organisation (app/notifications). One row per member.
+        _spec("notification_prefs", Kind.ORG, immutable=("user_id",)),
         _spec(
             "usage_counters",
             Kind.PROJECT,

@@ -13,7 +13,8 @@ from ..tenancy.secretbox import SecretBox
 SECRETS: Final = ("secret_enc", "refresh_enc", "previous_secret_enc")
 MAX_PER_PROJECT: Final = 10
 # Deliveries per destination per minute. GitHub's secondary limit for content creation is 80/min.
-RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120}
+# Slack allows about one message per second per incoming webhook.
+RATE_PER_MINUTE: Final = {"linear": 60, "github": 30, "webhook": 120, "slack": 60}
 
 
 def context(row: Mapping[str, Any], purpose: str) -> str:

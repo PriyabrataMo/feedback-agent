@@ -195,6 +195,12 @@
           "destructive": false
         },
         {
+          "name": "create_slack_integration",
+          "does": "Post a project's reports to Slack",
+          "scope": "integrations:write",
+          "destructive": false
+        },
+        {
           "name": "update_integration",
           "does": "Update an integration",
           "scope": "integrations:write",
@@ -340,6 +346,69 @@
           "does": "Delete a saved view",
           "scope": "sessions:write",
           "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Comments",
+      "tools": [
+        {
+          "name": "list_session_comments",
+          "does": "List a session's comments",
+          "scope": "comments:read",
+          "destructive": false
+        },
+        {
+          "name": "create_session_comment",
+          "does": "Comment on a session",
+          "scope": "comments:write",
+          "destructive": false
+        },
+        {
+          "name": "update_session_comment",
+          "does": "Edit a comment",
+          "scope": "comments:write",
+          "destructive": false
+        },
+        {
+          "name": "delete_session_comment",
+          "does": "Delete a comment",
+          "scope": "comments:write",
+          "destructive": true
+        }
+      ]
+    },
+    {
+      "title": "Insights",
+      "tools": [
+        {
+          "name": "list_session_facets",
+          "does": "Count sessions by environment",
+          "scope": "sessions:read",
+          "destructive": false
+        },
+        {
+          "name": "get_org_stats",
+          "does": "Get the organisation's trends",
+          "scope": "sessions:read",
+          "destructive": false
+        }
+      ]
+    },
+    {
+      "title": "Notifications",
+      "tools": [
+        {
+          "name": "get_notification_preferences",
+          "does": "Get your notification preferences",
+          "scope": "notifications:read",
+          "destructive": false
+        },
+        {
+          "name": "update_notification_preferences",
+          "does": "Change your notification preferences",
+          "scope": "notifications:write",
+          "destructive": false
         }
       ]
     }

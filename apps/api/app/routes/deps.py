@@ -119,6 +119,11 @@ IntegrationsWrite = Annotated[OrgAccess, _needs("integrations:write", "admin")]
 SessionsRead = Annotated[OrgAccess, _needs("sessions:read", "viewer")]
 # Triage and saved views: the day-to-day work of a member, not of a viewer.
 SessionsWrite = Annotated[OrgAccess, _needs("sessions:write", "member")]
+CommentsRead = Annotated[OrgAccess, _needs("comments:read", "viewer")]
+CommentsWrite = Annotated[OrgAccess, _needs("comments:write", "member")]
+# Each member's own preferences, so a viewer may change theirs.
+NotificationsRead = Annotated[OrgAccess, _needs("notifications:read", "viewer")]
+NotificationsWrite = Annotated[OrgAccess, _needs("notifications:write", "viewer")]
 # Erasing a recording is for signed-in admins and owners. No scope exists for it, so no API token can.
 SessionsDelete = Annotated[OrgAccess, _needs(None, "admin")]
 TokensAdmin = Annotated[OrgAccess, _needs(None, "admin")]

@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from .. import notifications
 from ..tenancy.recordings import session_of
 from ..tenancy.scope import ProjectScope
 from ..tickets import TicketDraft
@@ -69,11 +70,12 @@ async def ensure_draft(
     client: httpx.AsyncClient,
     *,
     last_try: bool = False,
+    on_new: Callable[[TicketDraft], Awaitable[None]] | None = None,
 ) -> TicketDraft:
     """
     Summarise once per session; every destination, retry and reader reuses the stored draft. A model failure
     that may pass raises SummaryUnavailable and stores nothing, unless this is the `last_try`: then the
-    fallback is stored, so a ticket still goes out.
+    fallback is stored, so a ticket still goes out. `on_new` runs once, for whoever stored the draft.
     """
     stored = row.get("ticket_draft")
     if stored and _is_whole(stored):
@@ -116,6 +118,8 @@ async def ensure_draft(
             if _is_whole(theirs):
                 return TicketDraft.from_dict(theirs)
             return await _complete(views, row["_id"], theirs, draft)
+    elif on_new is not None:
+        await on_new(draft)
     return draft
 
 
@@ -149,7 +153,13 @@ async def _run(state: Any, scope: ProjectScope, session_id: str) -> None:
             TicketSettings.from_env(openai_api_key=settings.openai_api_key),
             dashboard_base_url=settings.dashboard_base_url,
         )
-        await ensure_draft(views, row, tickets, state.ticket_http)
+        await ensure_draft(
+            views,
+            row,
+            tickets,
+            state.ticket_http,
+            on_new=lambda draft: notifications.report_ready(services, row, draft),
+        )
     except SummaryUnavailable as exc:  # it stays pending, and the next read of it tries again
         log.warning("summary for %s not drafted yet: %s", session_id, exc.message)
     except Exception:

@@ -18,7 +18,20 @@ from .realtime import RealtimeProvider
 from .realtime.calls import CallReaper
 from .realtime.mock import MockProvider
 from .realtime.openai import OpenAIProvider
-from .routes import dashboard, device, integrations, mcp, org_sessions, sdk, storage, tokens, views
+from .routes import (
+    comments,
+    dashboard,
+    device,
+    insights,
+    integrations,
+    mcp,
+    notifications,
+    org_sessions,
+    sdk,
+    storage,
+    tokens,
+    views,
+)
 from .sessions import SessionStore
 from .state import open_services
 from .storage import LocalStorage
@@ -147,6 +160,9 @@ def create_app(
         install_error_handlers(app)
         app.include_router(dashboard.router)
         app.include_router(org_sessions.router)
+        app.include_router(comments.router)
+        app.include_router(insights.router)
+        app.include_router(notifications.router)
         app.include_router(integrations.router)
         app.include_router(integrations.connections)
         app.include_router(integrations.public)

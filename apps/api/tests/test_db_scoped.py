@@ -779,6 +779,8 @@ async def test_a_purge_needs_the_deleting_mark_and_removes_everything_the_org_ow
     assert alpha_before == {
         "usage_counters": 1,
         "email_jobs": 0,
+        "notification_prefs": 0,
+        "comments": 0,
         "idempotency_keys": 0,
         "api_tokens": 0,
         "deliveries": 0,
