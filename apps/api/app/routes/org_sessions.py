@@ -404,8 +404,11 @@ async def session_detail(
 ) -> dict[str, Any]:
     session = await _owned(services, access, session_id)
     detail = await detail_of(request, session)
+    # Counted before the issues are listed: a tracker that lands in between is then in both, never in neither.
+    # In neither, the page would see nothing left to wait for and stop looking with that issue missing.
+    pending = await tickets_on_the_way(services, access, session)
     detail["tickets"] = await tickets_of(services, access, session)
-    detail["ticketsPending"] = await tickets_on_the_way(services, access, session)
+    detail["ticketsPending"] = pending
     if session.summary_status == "pending":
         # Ended without a draft (a restart lost it, or it predates this): make it now and say so.
         summary.start(

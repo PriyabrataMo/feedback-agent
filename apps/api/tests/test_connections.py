@@ -740,6 +740,67 @@ async def test_a_session_says_while_a_second_tracker_is_still_on_its_way(
     assert await manage.tickets_on_the_way(services, access, session) == 0
 
 
+async def test_a_tracker_that_lands_while_the_session_is_read_is_never_lost(
+    services: Services, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    The session page stops looking once nothing is on its way. A tracker that lands between listing the issues
+    and counting what is still to go must be in one of the two, or the page stops with its issue missing until a
+    reload (seen on preprod: Linear and GitHub landed a second apart, right as the page read the session).
+    """
+    from app.routes import org_sessions
+
+    await _destination(services, world, "linear", team_id="team-1")
+    await _destination(services, world, "github", repo="acme/shop", labels=[])
+    session_id = await _ended_session(services, world)
+    await world.raw["sessions"].update_one(
+        {"_id": session_id}, {"$set": {"summary_status": "ready"}}
+    )
+
+    def providers(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            if request.method == "GET":
+                return httpx.Response(200, json=[])
+            return httpx.Response(
+                201, json={"number": 7, "html_url": "https://github.com/acme/shop/issues/7"}
+            )
+        return linear_provider()(request)
+
+    worker = _worker(services, providers)
+    assert await worker.run_once()  # the first tracker's issue; the other is still on its way
+    landed = False
+
+    def then_the_other_lands(read: Any) -> Any:
+        """The first of the two reads, after which the worker sends the other tracker's issue."""
+
+        async def reading(*args: Any) -> Any:
+            nonlocal landed
+            found = await read(*args)
+            if not landed:
+                landed = True
+                assert await worker.run_once()
+            return found
+
+        return reading
+
+    monkeypatch.setattr(org_sessions, "tickets_of", then_the_other_lands(manage.tickets_of))
+    monkeypatch.setattr(
+        org_sessions, "tickets_on_the_way", then_the_other_lands(manage.tickets_on_the_way)
+    )
+    async with api_client(make_platform_app(services)) as client:
+        got = await client.get(
+            f"/api/v1/orgs/{world.a.org_id}/sessions/{session_id}", headers=bearer(world.a.token)
+        )
+    assert got.status_code == 200, got.text
+    assert landed
+    detail = got.json()
+    # Both trackers made an issue: each is listed, or still counted, so the page looks again.
+    assert len(detail["tickets"]) + detail["ticketsPending"] >= 2, (
+        detail["tickets"],
+        detail["ticketsPending"],
+    )
+
+
 # --- small things the QA found -----------------------------------------------------------------------
 
 
