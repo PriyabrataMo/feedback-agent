@@ -29,6 +29,9 @@ from .queue import TRACKERS, new_delivery, wants
 from .ssrf import Resolver, UnsafeUrl, check_url, system_resolver, vetted_address
 
 ROTATION_OVERLAP: Final = timedelta(hours=24)
+# "Send test event" logs each try as a delivery marked `test`. A failed one is dead, which the done_at TTL never
+# expires, and a test is never retried, so a destination keeps only its newest few.
+TESTS_KEPT: Final = 10
 # What each kind of tracker destination lets the admin choose.
 TRACKER_FIELDS: Final = {
     "linear": {"teamId", "teamName", "labelIds", "linearProjectId"},
@@ -551,7 +554,18 @@ async def _log_test(
     }
     if issue:
         logged["test_kind"] = "issue"
-    await services.mongo.project(scope).coll("deliveries").insert_one(logged)
+    deliveries = services.mongo.project(scope).coll("deliveries")
+    await deliveries.insert_one(logged)
+    tests = {"destination_id": dest["_id"], "test": True}
+    kept = await deliveries.find(
+        tests,
+        sort=[("created_at", -1), ("_id", -1)],
+        limit=TESTS_KEPT,
+        projection={"created_at": 1},
+    )
+    if len(kept) == TESTS_KEPT:
+        # Only what is older than the oldest kept: a test logged meanwhile by another request stays.
+        await deliveries.delete_many({**tests, "created_at": {"$lt": kept[-1]["created_at"]}})
     await audit.record(
         services.mongo,
         scope,
