@@ -56,7 +56,9 @@ cat >> "$ETC/web.env" <<VARS
 MONGODB_DB=$WAITLIST_DB
 SHOWBUG_API_URL=http://api-$ENV:8000
 VARS
+# The public URLs: the web image bakes in none (one image serves every environment), the server reads these at run time.
 default "$ETC/web.env" APP_URL "https://$WEB_HOST"
+default "$ETC/web.env" SITE_URL "https://$WEB_HOST"
 default "$ETC/web.env" PUBLIC_API_URL "https://$API_HOST"
 
 # --- MongoDB: an external cluster (e.g. Atlas). Each env's secrets carry its MONGODB_URI. -------------

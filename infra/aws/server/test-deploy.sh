@@ -127,6 +127,9 @@ check "api, worker, web and Caddy all rotate their logs" logopts_ok 4
 check "api.env and web.env are root-only" [ "$(mode_of "$W/etc/dev/api.env")$(mode_of "$W/etc/dev/web.env")" = 600600 ]
 check "api.env holds the secret's values" grep -q 'CANARY-DB-PASSWORD' "$W/etc/dev/api.env"
 check "a fixed name in the secret does not win" not grep -q 'must-not-reach' "$W/etc/dev/api.env" "$W/etc/dev/web.env"
+check "web.env gives the web its public URLs at run time (the image bakes in none)" \
+  grep -qxF -e 'SITE_URL=https://dev.showbugai.com' "$W/etc/dev/web.env"
+check "and the API's, as browsers reach it" grep -qxF -e 'PUBLIC_API_URL=https://dev-api.showbugai.com' "$W/etc/dev/web.env"
 check "no secret value is printed or on a command line" no_secret
 S1="$(snap)"
 deploy

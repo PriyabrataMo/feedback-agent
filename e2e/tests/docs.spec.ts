@@ -1,4 +1,3 @@
-import { API_URL, BASE_URL } from "../support/env";
 import { expect, test } from "../support/fixtures";
 
 test("every page in the docs navigation loads", async ({ page }) => {
@@ -75,7 +74,11 @@ test("the logo takes a visitor who is not signed in to the sign-in page", async 
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard$/);
 });
 
-test("the docs' code is in the page as served, with this environment's addresses", async ({
+// The docs print production's addresses in every environment (apps/web/src/app/docs/_lib/origins.ts).
+const API_URL = "https://api.showbugai.com";
+const LOADER_ORIGIN = "https://showbugai.com";
+
+test("the docs' code is in the page as served, with production's addresses", async ({
   browser,
 }) => {
   // No script runs, as for curl or an agent reading the HTML: code that arrives only by script stays hidden.
@@ -86,7 +89,9 @@ test("the docs' code is in the page as served, with this environment's addresses
   await page.goto("/docs/install");
   await expect(page.getByText("Loading…")).toHaveCount(0);
   await expect(code.first()).toBeVisible();
-  await expect(code.first()).toContainText(`src="${BASE_URL}/sdk/loader.js"`);
+  await expect(code.first()).toContainText(
+    `src="${LOADER_ORIGIN}/sdk/loader.js"`,
+  );
   await expect(code.first()).toContainText(`data-api="${API_URL}"`);
   await expect(code.filter({ hasText: "connect-src" })).toContainText(API_URL);
 

@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
 import {
   CANONICAL_URL,
-  INDEXABLE,
   SITE_DESCRIPTION,
   SITE_NAME,
   SITE_TITLE,
@@ -35,13 +34,9 @@ export const metadata: Metadata = {
   applicationName: SITE_NAME,
   category: "technology",
   // Canonical links are per page: one here would point every page at the home page.
-  robots: INDEXABLE
-    ? {
-        index: true,
-        follow: true,
-        googleBot: { index: true, follow: true, "max-image-preview": "large" },
-      }
-    : { index: false, follow: false },
+  // No index/follow here: this metadata is prerendered, so it cannot know the host. Hosts other than the
+  // canonical one send X-Robots-Tag: noindex (src/proxy.ts), which wins over anything less strict.
+  robots: { googleBot: { "max-image-preview": "large" } },
   openGraph: {
     type: "website",
     siteName: SITE_NAME,

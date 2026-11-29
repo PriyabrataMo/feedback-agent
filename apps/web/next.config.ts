@@ -1,6 +1,5 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-import { INDEXABLE } from "./src/lib/site";
 
 // The apex (showbugai.com, on Vercel) serves the marketing site and docs only: it has no Google OAuth
 // client or API URL, so sign-in there shows "not configured". Send every signed-in surface to the
@@ -52,8 +51,8 @@ const nextConfig: NextConfig = {
             key: "Permissions-Policy",
             value: "camera=(), geolocation=(), payment=(), usb=()",
           },
-          // app., dev. and preprod. duplicate the public site: keep them out of search results.
-          ...(INDEXABLE ? [] : [{ key: "X-Robots-Tag", value: "noindex" }]),
+          // X-Robots-Tag is set in src/proxy.ts: these headers are fixed at build time, and the host's
+          // indexability is known only from the server's env at run time.
         ],
       },
       {

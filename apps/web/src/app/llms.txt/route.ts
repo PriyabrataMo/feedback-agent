@@ -1,20 +1,10 @@
 import { connection } from "next/server";
+import { apiOrigin } from "@/app/docs/_lib/origins";
 import { DOC_SECTIONS } from "@/app/docs/_lib/pages";
 import { POSTS } from "@/content/blog";
 import { COMPARISONS } from "@/content/compare";
 import { USE_CASES } from "@/content/use-cases";
-import { publicApiUrl, publicOrigin } from "@/lib/server/data";
-
-const PRODUCTION_API = "https://api.showbugai.com";
-
-/** The API origin that customers call. Production's when this environment does not set one. */
-function apiOrigin(): string {
-  try {
-    return publicApiUrl();
-  } catch {
-    return PRODUCTION_API;
-  }
-}
+import { publicOrigin } from "@/lib/server/data";
 
 /**
  * /llms.txt (llmstxt.org): a Markdown index of Showbug for AI agents. It is built per request, so each

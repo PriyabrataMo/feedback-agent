@@ -25,7 +25,7 @@ export function envUrl(...names: string[]): string {
 
 /** Where this server reaches the API. */
 export const apiBase = () =>
-  `${envUrl("SHOWBUG_API_URL", "PUBLIC_API_URL", "NEXT_PUBLIC_API_URL")}/api/v1`;
+  `${envUrl("SHOWBUG_API_URL", "PUBLIC_API_URL")}/api/v1`;
 
 export class PlatformError extends Error {
   constructor(

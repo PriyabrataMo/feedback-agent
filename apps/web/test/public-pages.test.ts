@@ -8,10 +8,11 @@ import { POSTS } from "../src/content/blog";
 import { COMPARISONS } from "../src/content/compare";
 import { USE_CASES } from "../src/content/use-cases";
 import {
+  CANONICAL_URL as SITE_URL,
   SITE_DESCRIPTION,
   SITE_TITLE,
   SITE_UPDATED,
-  SITE_URL,
+  siteUrl,
 } from "../src/lib/site";
 import { snippets } from "../src/lib/snippets";
 
@@ -109,8 +110,9 @@ test("any key the API issues and any origin give working install code with exact
   }
 });
 
-test("search engines are kept out of the app and given every public page once", () => {
-  const { rules, sitemap: map } = robots() as {
+test("search engines are kept out of the app and given every public page once", async () => {
+  setEnv({ SITE_URL: "https://showbugai.com" });
+  const { rules, sitemap: map } = (await robots()) as {
     rules: { userAgent: string; allow: string; disallow: string[] };
     sitemap?: string;
   };
@@ -143,6 +145,20 @@ test("search engines are kept out of the app and given every public page once", 
   }
   for (const { lastModified } of sitemap())
     expect(Number.isNaN(new Date(lastModified!).getTime())).toBe(false);
+});
+
+test("robots.txt lists no sitemap on a host that is not the canonical one", async () => {
+  setEnv({ SITE_URL: "https://preprod.showbugai.com" });
+  expect((await robots()).sitemap).toBeUndefined();
+});
+
+test("the site's own address is read at run time, with a default per mode", () => {
+  setEnv({ SITE_URL: " https://dev.showbugai.com// " });
+  expect(siteUrl()).toBe("https://dev.showbugai.com");
+  setEnv({ SITE_URL: undefined, NODE_ENV: "production" });
+  expect(siteUrl()).toBe("https://showbugai.com");
+  setEnv({ NODE_ENV: "development" });
+  expect(siteUrl()).toBe("http://localhost:3000");
 });
 
 test("the site's title and description fit a search result, and its date is a real day", () => {
@@ -183,7 +199,6 @@ test("/llms.txt without an API address: production's in production, the local on
   setEnv({
     APP_URL: "https://app.example",
     PUBLIC_API_URL: undefined,
-    NEXT_PUBLIC_API_URL: undefined,
     NODE_ENV: "production",
   });
   expect(await (await llms.GET()).text()).toContain(

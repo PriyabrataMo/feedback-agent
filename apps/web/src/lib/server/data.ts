@@ -21,5 +21,4 @@ export async function publicOrigin(): Promise<string> {
 }
 
 /** The API origin the SDK talks to from a customer's page (must be reachable from browsers). */
-export const publicApiUrl = () =>
-  envUrl("PUBLIC_API_URL", "NEXT_PUBLIC_API_URL");
+export const publicApiUrl = () => envUrl("PUBLIC_API_URL");

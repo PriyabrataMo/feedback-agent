@@ -31,7 +31,7 @@ Web (`apps/web/.env.local`, or Vercel environment variables):
 | `GOOGLE_CLIENT_ID` | the client ID |
 | `GOOGLE_CLIENT_SECRET` | the client secret. Server only; never prefix it with `NEXT_PUBLIC_` |
 | `APP_URL` | the public origin of the web app, e.g. `https://showbugai.com`. It builds the redirect URI. Optional locally (the request's origin is used) |
-| `SHOWBUG_API_URL` | where the Next server reaches the API. Optional; falls back to `NEXT_PUBLIC_API_URL`, then `http://localhost:8000` |
+| `SHOWBUG_API_URL` | where the Next server reaches the API. Optional; falls back to `PUBLIC_API_URL`, then `http://localhost:8000` |
 
 API (`apps/api/.env`, or Fly secrets):
 

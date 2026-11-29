@@ -1,7 +1,8 @@
 import { CodeBlock } from "@/components/app/copy";
 import { DocPage } from "../_components/doc-page";
 import { A, C, Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
-import { API_ORIGIN } from "../_lib/origins";
+import { OriginCode } from "../_components/with-origins";
+import type { Origins } from "../_lib/origins";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/api-tokens");
@@ -67,7 +68,8 @@ const JOBS = [
   ["A report on who changed what", "audit:read"],
 ] as const;
 
-const CHECK = `curl ${API_ORIGIN}/api/v1/me \\
+const CHECK = ({ api }: Origins) =>
+  `curl ${api}/api/v1/me \\
   -H "Authorization: Bearer $SHOWBUG_TOKEN"`;
 
 const ME = `{
@@ -170,7 +172,7 @@ export default function ApiTokensPage() {
           one fails until you revoke another.
         </p>
         <p>Check that the token works:</p>
-        <CodeBlock code={CHECK} />
+        <OriginCode code={CHECK} />
         <CodeBlock code={ME} />
         <p>
           The answer names the token’s organisation. Its id is the{" "}

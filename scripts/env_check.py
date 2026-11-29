@@ -493,17 +493,20 @@ def check_web(
             found.warn("has surrounding whitespace or quotes")
     report.emit(scope, "WAITLIST_IP_SALT", found, ok)
 
-    api_url = web.get("NEXT_PUBLIC_API_URL")
-    if api_url:
+    for name, use in (
+        ("PUBLIC_API_URL", "the API as a browser reaches it (snippet, /demo, docs)"),
+        ("SITE_URL", "this site's public origin (docs, indexing)"),
+    ):
+        url = web.get(name)
+        if url:
+            found = Findings()
+            if not is_http_url(url):
+                found.warn("is not an http(s) URL")
+            report.emit(scope, name, found, f"an http(s) URL: {use}")
+    if web.get("NEXT_PUBLIC_API_URL") or web.get("NEXT_PUBLIC_SITE_URL"):
         found = Findings()
-        if not is_http_url(api_url):
-            found.warn("is not an http(s) URL")
-        report.emit(
-            scope,
-            "NEXT_PUBLIC_API_URL",
-            found,
-            "an http(s) URL (only the local demo and dashboard use it)",
-        )
+        found.warn("is no longer read: use PUBLIC_API_URL and SITE_URL (read at run time)")
+        report.emit(scope, "NEXT_PUBLIC_API_URL / NEXT_PUBLIC_SITE_URL", found, "")
 
 
 # ---------------------------------------------------------------------------------------------
