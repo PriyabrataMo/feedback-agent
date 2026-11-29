@@ -21,6 +21,15 @@ COPY apps/web apps/web
 COPY packages packages
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN cd apps/web && bun run build
+# The standalone output carries sharp's musl (Alpine) builds next to the glibc ones (~18 MB). Both images are Debian
+# (glibc), so the musl ones can never load: delete them here, before the COPY below, so they never reach the image (an
+# `rm` in the final stage would not shrink it). The globs take out the package folders and Bun's symlinks to them, and
+# keep working across version bumps. Then load sharp (this stage is the same node:22-slim, arch and libc as the final
+# one) so the build fails if the glibc build ever goes missing. sharp is the only native package in the output.
+RUN cd apps/web/.next/standalone/node_modules/.bun \
+    && rm -rf @img+sharp-libvips-linuxmusl-* @img+sharp-linuxmusl-* \
+        node_modules/@img/sharp-*linuxmusl-* sharp@*/node_modules/@img/sharp-*linuxmusl-* \
+    && node -e "require('./node_modules/sharp')({create:{width:1,height:1,channels:3,background:'#000'}}).png().toBuffer()"
 
 FROM node:22-slim
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
