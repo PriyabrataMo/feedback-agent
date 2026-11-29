@@ -85,7 +85,7 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
       await expect(
         add.getByRole("button", { name: "Add destination" }),
       ).toBeDisabled(); // nothing chosen yet: no half-made destination
-      await act.select(add.getByLabel("Team"), { label: "Engineering" });
+      await act.pick(add.getByLabel("Team"), "Engineering");
       await add.getByRole("button", { name: "Add destination" }).click();
       await expect(add).toBeHidden();
       const card = destinationsOf(page);
@@ -126,8 +126,10 @@ test("connect Linear once, send two projects through it, deliver, retry and disc
   await test.step("a destination's test is kept on its card", async () => {
     await page.goto(`${owner.dash}/projects/${shop.id}/integrations`);
     const card = destinationsOf(page);
-    await act.click(card.getByRole("button", { name: "Test connection" }));
-    await expect(card.getByRole("status")).toContainText("Last test passed");
+    await act.click(card.getByRole("button", { name: "Check access" }));
+    await expect(card.getByRole("status").first()).toContainText(
+      "Can reach the Engineering team.",
+    );
     const delivered = page.getByRole("row").filter({ hasText: "ENG-1" });
     await expect(delivered).toContainText("Delivered");
     await expect(delivered).toContainText("Linear");
@@ -220,11 +222,8 @@ test("connect GitHub from a project's page, pick a repository and labels, and se
   });
 
   await test.step("a repository and a label, then it is added", async () => {
-    await act.select(add.getByLabel("Repository"), {
-      label: `${github.name}/shop`,
-    });
-    await expect(add.getByLabel("Labels (optional)")).toContainText("showbug");
-    await add.getByLabel("Labels (optional)").selectOption("showbug");
+    await act.pick(add.getByLabel("Repository"), `${github.name}/shop`);
+    await act.pick(add.getByLabel("Labels (optional)"), "showbug");
     await add.getByRole("button", { name: "Add destination" }).click();
     await expect(add).toBeHidden();
     await expect(destinationsOf(page)).toContainText("Active");
@@ -287,7 +286,7 @@ test("a session lists every issue it made, and one that ended before anything wa
     const lin = page.getByRole("dialog", { name: "Send reports to Linear" });
     await act.fill(lin.getByLabel("API key"), linear.credential);
     await lin.getByRole("button", { name: "Connect", exact: true }).click();
-    await act.select(lin.getByLabel("Team"), { label: "Operations" });
+    await act.pick(lin.getByLabel("Team"), "Operations");
     await lin.getByRole("button", { name: "Add destination" }).click();
     await expect(lin).toBeHidden();
 
@@ -299,9 +298,7 @@ test("a session lists every issue it made, and one that ended before anything wa
     });
     await act.fill(gh.getByLabel("Token"), github.credential);
     await gh.getByRole("button", { name: "Connect", exact: true }).click();
-    await act.select(gh.getByLabel("Repository"), {
-      label: `${github.name}/api`,
-    });
+    await act.pick(gh.getByLabel("Repository"), `${github.name}/api`);
     await gh.getByRole("button", { name: "Add destination" }).click();
     await expect(gh).toBeHidden();
     await expect(destinationsOf(page).getByText("Active")).toHaveCount(2);

@@ -122,7 +122,7 @@ test("connect Linear with OAuth: the grant is exchanged, an expired token is ref
     await expect(add.getByLabel("Connection")).toContainText(
       `${linear.name} · OAuth`,
     );
-    await act.select(add.getByLabel("Team"), { label: "Engineering" });
+    await act.pick(add.getByLabel("Team"), "Engineering");
     await add.getByRole("button", { name: "Add destination" }).click();
     await expect(add).toBeHidden();
 
@@ -163,7 +163,11 @@ test("connect Linear with OAuth: the grant is exchanged, an expired token is ref
       page.getByRole("button", { name: "Add Linear destination" }),
     );
     const add = page.getByRole("dialog", { name: "Send reports to Linear" });
-    await expect(add.getByLabel("Team")).toContainText("Operations"); // listed by Linear, after a refresh
+    await act.click(add.getByLabel("Team"));
+    await expect(
+      page.getByRole("option", { name: "Operations" }),
+    ).toBeVisible(); // listed by Linear, after a refresh
+    await page.keyboard.press("Escape");
     await add.getByRole("button", { name: "Cancel" }).click();
     expect((await linear.oauth()).refreshes).toBe(2);
   });

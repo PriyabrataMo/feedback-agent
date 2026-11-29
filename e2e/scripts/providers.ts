@@ -5,9 +5,14 @@
  *
  *   a Linear key `lin_api_<name>` is the workspace `<name>`; a GitHub token `github_pat_<name>` is the user `<name>`.
  *   Anything containing `revoked` is refused with 401.
- *   POST /__fail      {credential, status, times}  answer the next `times` issue creations with `status` (and `Retry-After: 1`)
+ *   POST /__fail      {credential, status, times, retryAfter?, message?}  answer the next `times` issue creations with
+ *                     `status` and `Retry-After: <retryAfter>` (default 1; null sends none)
  *   POST /__hold      {credential, hold}           while `hold` is true, issue creations wait (unanswered) until it is false
- *   GET  /__issues?credential=...                  the issues created with that credential
+ *   GET  /__issues?credential=...                  the issues created with that credential (with `closed`)
+ *
+ * GitHub `/user/repos` is paged (`page`, `per_page`) and lists, besides `<user>/shop` and `<user>/api`, a repository the
+ * token may only read (`permissions.push` false). A user whose name contains `many` also has 150 `<user>/lib-NNN`;
+ * one whose name contains `noaccess` has only the read-only one.
  *
  * Linear OAuth: `POST /oauth/token` and `/oauth/revoke` answer as Linear's token endpoint does. The code `code_<name>`
  * grants the workspace `<name>`; each access token is `lin_api_<name>~<n>` (the `~<n>` only tells grants apart, the
@@ -32,10 +37,15 @@ type Issue = {
   body: string;
   labels: string[];
   target: string;
+  /** GitHub: the issue was closed. Linear: it was archived. */
+  closed: boolean;
 };
 const issues = new Map<string, Issue[]>();
 const slackPosts = new Map<string, unknown[]>();
-const failing = new Map<string, { status: number; times: number }>();
+const failing = new Map<
+  string,
+  { status: number; times: number; retryAfter: string | null; message: string }
+>();
 const holds = new Map<string, { until: Promise<void>; release: () => void }>();
 
 type Grant = {
@@ -96,8 +106,8 @@ function failure(credential: string, response: http.ServerResponse) {
   send(
     response,
     next.status,
-    { message: "scripted failure" },
-    { "retry-after": "1" },
+    { message: next.message },
+    next.retryAfter === null ? {} : { "retry-after": next.retryAfter },
   );
   return true;
 }
@@ -111,8 +121,15 @@ async function control(
   if (url.pathname === "/health")
     return (send(response, 200, { ok: true }), true);
   if (url.pathname === "/__fail" && request.method === "POST") {
-    const { credential, status, times } = JSON.parse(await read(request));
-    failing.set(credential, { status, times });
+    const { credential, status, times, retryAfter, message } = JSON.parse(
+      await read(request),
+    );
+    failing.set(credential, {
+      status,
+      times,
+      retryAfter: retryAfter === undefined ? "1" : retryAfter,
+      message: message ?? "scripted failure",
+    });
     return (send(response, 204, undefined), true);
   }
   if (url.pathname === "/__hold" && request.method === "POST") {
@@ -297,6 +314,7 @@ async function linear(
         body: input.description,
         labels: input.labelIds ?? [],
         target: input.teamId,
+        closed: false,
       };
       issues.set(credential, [...mine, issue]);
     }
@@ -311,6 +329,13 @@ async function linear(
           },
         },
       },
+    });
+  }
+  if (query.includes("issueArchive")) {
+    const issue = mine.find((i) => i.id === variables.id);
+    if (issue) issue.closed = true;
+    return send(response, 200, {
+      data: { issueArchive: { success: Boolean(issue) } },
     });
   }
   if (query.includes("IssueLookup")) {
@@ -446,15 +471,59 @@ async function github(
   const mine = issues.get(credential) ?? [];
   if (url.pathname === "/user")
     return send(response, 200, { login: user, id: 1 });
-  if (url.pathname === "/user/repos")
-    return send(response, 200, [
-      { id: 11, full_name: `${user}/shop`, has_issues: true },
-      { id: 12, full_name: `${user}/api`, has_issues: true },
-    ]);
+  if (url.pathname === "/user/repos") {
+    const push = { admin: false, push: true, pull: true };
+    const all = [
+      {
+        id: 11,
+        full_name: `${user}/shop`,
+        has_issues: true,
+        permissions: push,
+      },
+      {
+        id: 13,
+        full_name: `${user}/zz-readonly`,
+        has_issues: true,
+        permissions: { admin: false, push: false, pull: true },
+      },
+      { id: 12, full_name: `${user}/api`, has_issues: true, permissions: push },
+      ...(user.includes("many")
+        ? Array.from({ length: 150 }, (_, i) => ({
+            id: 1000 + i,
+            full_name: `${user}/lib-${String(149 - i).padStart(3, "0")}`,
+            has_issues: true,
+            permissions: push,
+          }))
+        : []),
+    ];
+    // A token that may push nowhere: only the read-only repository.
+    if (user.includes("noaccess")) all.splice(0, all.length, all[1]!);
+    const per = Number(url.searchParams.get("per_page") ?? 30);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    return send(response, 200, all.slice((page - 1) * per, page * per));
+  }
+  const closing = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(url.pathname);
+  if (closing && request.method === "PATCH") {
+    const issue = mine.find(
+      (i) => i.target === closing[1] && i.key === closing[2],
+    );
+    if (!issue) return send(response, 404, { message: "Not Found" });
+    issue.closed = JSON.parse(await read(request)).state === "closed";
+    return send(response, 200, {
+      number: Number(issue.key),
+      state: issue.closed ? "closed" : "open",
+      html_url: `https://github.test/${closing[1]}/issues/${issue.key}`,
+    });
+  }
   const repo = /^\/repos\/([^/]+\/[^/]+)\/(labels|issues)$/.exec(url.pathname);
   if (!repo) return send(response, 404, { message: "Not Found" });
   if (repo[2] === "labels")
-    return send(response, 200, [{ name: "bug" }, { name: "showbug" }]);
+    return send(response, 200, [
+      { name: "bug" },
+      { name: "needs-triage" },
+      { name: "showbug" },
+      { name: "ux" },
+    ]);
   if (request.method === "GET")
     return send(
       response,
@@ -480,6 +549,7 @@ async function github(
       body: input.body,
       labels: input.labels ?? [],
       target: repo[1],
+      closed: false,
     },
   ]);
   send(response, 201, {
