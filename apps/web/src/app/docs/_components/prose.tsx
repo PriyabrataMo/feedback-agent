@@ -44,7 +44,7 @@ export function H3({ children }: { children: React.ReactNode }) {
 /** Inline code. */
 export function C({ children }: { children: React.ReactNode }) {
   return (
-    <code className="sb-code rounded bg-muted px-1.5 py-0.5 text-[0.875em]">
+    <code className="sb-code rounded bg-muted px-1.5 py-0.5 text-[0.875em] [overflow-wrap:anywhere]">
       {children}
     </code>
   );

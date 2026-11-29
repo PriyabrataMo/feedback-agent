@@ -57,6 +57,18 @@ export function parseFilter(read: Read): SessionFilter {
   };
 }
 
+/**
+ * Only one of the organisation's own projects narrows the list; any other is left out, so the list and the
+ * select both say "all projects". The server and the browser both apply it, so they ask for the same list.
+ */
+export function forProjects(
+  filter: SessionFilter,
+  projects: readonly { id: string }[],
+): SessionFilter {
+  const { project, ...rest } = filter;
+  return !project || projects.some((p) => p.id === project) ? filter : rest;
+}
+
 /** Whether anything but the order narrows the list: "No sessions yet" and "None match" are different answers. */
 export const isNarrowed = (f: SessionFilter) =>
   Boolean(f.project || f.status || f.range || f.q);

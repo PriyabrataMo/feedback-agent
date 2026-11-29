@@ -27,7 +27,7 @@ export function Field({
   children: (control: Control) => React.ReactNode;
 }) {
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("max-w-full space-y-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
       {children({
         id,

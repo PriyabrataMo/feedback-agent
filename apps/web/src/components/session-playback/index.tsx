@@ -521,7 +521,8 @@ export function SessionPlayback({
                 size="sm"
                 onClick={togglePlay}
                 disabled={!hasReplay}
-                aria-label={playing ? "Pause replay" : "Play replay"}
+                // Named for what it plays: the replay, or the recording when the Video tab is on.
+                aria-label={`${playing ? "Pause" : "Play"} ${shown}`}
               >
                 {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
                 {playing ? "Pause" : "Play"}

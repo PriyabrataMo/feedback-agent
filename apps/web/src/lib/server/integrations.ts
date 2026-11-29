@@ -1,6 +1,6 @@
 import "server-only";
 
-import { messageFor } from "@/lib/platform";
+import { errorMessage } from "@/lib/platform";
 import { PlatformError } from "@/lib/server/session";
 
 /** What a server action answers: the data, or why not (with the API's code, for the form to place). */
@@ -41,7 +41,8 @@ export async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
     if (error instanceof PlatformError) {
       return {
         ok: false,
-        error: MESSAGES[error.code] ?? messageFor(error.code),
+        error:
+          MESSAGES[error.code] ?? errorMessage(error.code, error.retryAfter),
         code: error.code,
       };
     }

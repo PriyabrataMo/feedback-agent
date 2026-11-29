@@ -1,4 +1,6 @@
 import { cn } from "cn";
+import { LinkButton } from "@/components/app/link-button";
+import { messageFor } from "@/lib/platform";
 
 /** Small presentational pieces shared by the dashboard pages. */
 export function PageHeader({
@@ -100,6 +102,15 @@ export function EmptyState({
       <p className="max-w-md text-body-lg text-muted-foreground">{body}</p>
       {children && <div className="mt-2">{children}</div>}
     </div>
+  );
+}
+
+/** A page about one thing that is not there, or not the reader's to see (as the org's error.tsx says for a 404). */
+export function NotFoundState() {
+  return (
+    <EmptyState title="Not found" body={messageFor("not_found")}>
+      <LinkButton href="/dashboard">Back to the dashboard</LinkButton>
+    </EmptyState>
   );
 }
 

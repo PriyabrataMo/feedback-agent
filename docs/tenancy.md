@@ -316,6 +316,7 @@ role gets `403`.
 | `DELETE …/members/{user}` | admin, or self | a member may leave; the last owner cannot |
 | `GET/POST /api/v1/orgs/{org}/invites`, `DELETE …/invites/{id}` | admin | the link is emailed (the request only queues the email, in the invite's transaction: `app/mail`, `docs/deploy.md` "Email") and also returned once, on creation. Each invite lists its `emailStatus` (`queued`, `sent`, `failed`); accepted ones stay listed for a week |
 | `POST …/invites/{id}/resend` | admin | a new invite for the same address and role, and so a new link and email; the old link stops working. At most one email per address a minute and five an hour, 50 an hour per org (`429 rate_limited`) |
+| `POST …/invites/{id}/link` | admin, signed in (no API token) | the dashboard's "Copy link": a new invite for the same address, role and expiry, with no email and no send limit; the old link (the emailed one too) stops working, and an email not sent yet is dropped. Audited as `invite.link_renewed`. Not in the OpenAPI document |
 | `GET /api/v1/invites/{token}` | none | preview: organisation name, invited address, role, expiry |
 | `POST /api/v1/invites/{token}/accept` | any | the signed-in address must equal the invited one (`invite_email_mismatch`) |
 | `GET /api/v1/orgs/{org}/audit` | admin | newest first, 100 |

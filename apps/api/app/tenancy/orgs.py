@@ -397,6 +397,58 @@ async def resend_invite(
     )
 
 
+async def renew_invite_link(
+    services: Services, actor: Actor, access: OrgAccess, invite_id: object
+) -> dict[str, Any]:
+    """
+    A new link for a pending invite, for an admin to send by hand. Only a link's hash is kept, so the one made
+    earlier cannot be shown again. Like a resend, this replaces the invite with one for the same address, role
+    and expiry, and the earlier link (the emailed one too) stops working; unlike it, nothing is emailed, so the
+    send limits do not apply. An email still waiting to go out is dropped with the old invite (it would carry a
+    dead link), and the new invite then says "link only".
+    """
+    if not is_id(invite_id):
+        raise NotFound()
+    now = services.clock.now()
+    old = (
+        await services.mongo.org(access.scope)
+        .coll("invites")
+        .find_one({"_id": invite_id, "status": "pending", "expires_at": {"$gt": now}})
+    )
+    if old is None:
+        raise NotFound()
+    if old["role"] == "owner" and access.role != "owner":
+        raise Forbidden("owner_required")
+    token = tokens.new_token(tokens.INVITE)
+    kept = ("email_lc", "role", "invited_by", "created_at", "expires_at")
+    row: dict[str, Any] = {k: old[k] for k in kept if k in old}
+    row.update(_id=new_id("inv"), token_hash=tokens.hash_token(token), status="pending")
+    if old.get("email_status") in ("sent", "failed"):
+        row["email_status"] = old["email_status"]  # what became of the email still holds
+
+    async def body(tx: Tx) -> None:
+        invites = tx.org(access.scope).coll("invites")
+        replaced = await invites.update_one(
+            {"_id": invite_id, "status": "pending"}, {"$set": {"status": "revoked"}}
+        )
+        if replaced.matched == 0:
+            raise NotFound()  # accepted or revoked meanwhile
+        await invites.insert_one(row)
+        await audit.record(
+            tx,
+            access.scope,
+            actor_id=actor.user_id,
+            via=actor.via,
+            action="invite.link_renewed",
+            at=now,
+            target={"invite_id": row["_id"]},
+            meta={"email": row["email_lc"], "replaces": invite_id},
+        )
+
+    await services.mongo.transaction(body)
+    return {**_invite_view(row), "token": token, "url": invite_url(services, token)}
+
+
 async def revoke_invite(
     services: Services, actor: Actor, access: OrgAccess, invite_id: object
 ) -> None:
@@ -511,6 +563,7 @@ __all__ = [
     "list_members",
     "org_view",
     "preview_invite",
+    "renew_invite_link",
     "rank",
     "remove_member",
     "rename_org",

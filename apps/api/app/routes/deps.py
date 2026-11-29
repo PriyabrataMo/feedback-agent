@@ -120,6 +120,8 @@ SessionsRead = Annotated[OrgAccess, _needs("sessions:read", "viewer")]
 # Erasing a recording is for signed-in admins and owners. No scope exists for it, so no API token can.
 SessionsDelete = Annotated[OrgAccess, _needs(None, "admin")]
 TokensAdmin = Annotated[OrgAccess, _needs(None, "admin")]
+# A new invite link is a credential shown on screen: signed-in admins and owners only, never an API token.
+InviteLinkAdmin = Annotated[OrgAccess, _needs(None, "admin")]
 
 
 # --- idempotency ------------------------------------------------------------------------------------

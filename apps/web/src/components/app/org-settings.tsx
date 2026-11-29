@@ -49,7 +49,7 @@ export function RenameOrg({
             maxLength={80}
             defaultValue={name}
             disabled={!canEdit || pending}
-            className="w-72"
+            className="w-72 max-w-full"
           />
         )}
       </Field>

@@ -6,7 +6,7 @@ import { connection } from "next/server";
 import { HydrationBoundary, dehydrate, hashKey } from "@tanstack/react-query";
 import { makeQueryClient } from "@/lib/query/client";
 import { pageUrl, type Paged, type Query } from "@/lib/query/queries";
-import { call, readToken } from "./session";
+import { PlatformError, call, readToken } from "./session";
 
 /** One QueryClient per request, so a layout and a page that want the same answer ask the API once. */
 const requestClient = cache(makeQueryClient);
@@ -59,4 +59,34 @@ export async function Hydrate({
       {children}
     </HydrationBoundary>
   );
+}
+
+/**
+ * One read, waited for, from the same per-request cache `Hydrate` fills (so it is asked once). For a page that
+ * must know an answer before it draws: which projects a filter may name, whether a session is there.
+ */
+export async function read<T>(q: Query<T>): Promise<T> {
+  await connection();
+  const token = await readToken();
+  if (!token) redirect("/login");
+  return requestClient().fetchQuery({
+    queryKey: q.key,
+    staleTime: q.staleTime,
+    queryFn: () => call<T>(q.path, { token }),
+  });
+}
+
+/**
+ * Whether what `q` reads is there: false only for a 404, which the page then shows itself. Left to the client,
+ * the page would fail as it renders on the server and the browser would ask again for what is not there, an
+ * error in the console both times. Any other failure is the page's to show, as before.
+ */
+export async function found(q: Query<unknown>): Promise<boolean> {
+  try {
+    await read(q);
+    return true;
+  } catch (error) {
+    if (error instanceof PlatformError) return error.status !== 404;
+    throw error; // a redirect to the sign-in page, for one
+  }
 }

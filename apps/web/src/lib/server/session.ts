@@ -31,6 +31,8 @@ export class PlatformError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** Seconds to wait before trying again, when the API said (Retry-After). */
+    readonly retryAfter: number | null = null,
   ) {
     super(`API ${status} ${code}`);
   }
@@ -118,7 +120,12 @@ export async function call<T>(path: string, init: Call = {}): Promise<T> {
     const body = (await res.json().catch(() => null)) as {
       error?: unknown;
     } | null;
-    throw new PlatformError(res.status, errorCode(body?.error));
+    const wait = Number(res.headers.get("retry-after"));
+    throw new PlatformError(
+      res.status,
+      errorCode(body?.error),
+      Number.isFinite(wait) && wait > 0 ? wait : null,
+    );
   }
   return (await res.json()) as T;
 }

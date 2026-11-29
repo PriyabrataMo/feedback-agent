@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import {
+  errorMessage,
   messageFor,
   safeNext,
   type CreatedInvite,
@@ -36,7 +37,11 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   } catch (error) {
     // A redirect (an ended session) is not a PlatformError and passes straight through.
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code), code: error.code };
+      return {
+        ok: false,
+        error: errorMessage(error.code, error.retryAfter),
+        code: error.code,
+      };
     }
     throw error;
   }
@@ -75,7 +80,11 @@ export async function devSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code), code: error.code };
+      return {
+        ok: false,
+        error: errorMessage(error.code, error.retryAfter),
+        code: error.code,
+      };
     }
     throw error;
   }
@@ -100,7 +109,11 @@ export async function demoSignIn(
     });
   } catch (error) {
     if (error instanceof PlatformError) {
-      return { ok: false, error: messageFor(error.code), code: error.code };
+      return {
+        ok: false,
+        error: errorMessage(error.code, error.retryAfter),
+        code: error.code,
+      };
     }
     throw error;
   }
@@ -172,6 +185,19 @@ export async function resendInvite(orgId: string, inviteId: string) {
       `/orgs/${seg(orgId)}/invites/${seg(inviteId)}/resend`,
       { method: "POST", body: {} },
     ),
+  );
+}
+
+/**
+ * A new link for a pending invite, for an admin to send by hand. Showbug keeps only a hash of a link, so the
+ * earlier one cannot be shown again: it stops working, the emailed one included.
+ */
+export async function renewInviteLink(orgId: string, inviteId: string) {
+  return attempt(() =>
+    authed<CreatedInvite>(`/orgs/${seg(orgId)}/invites/${seg(inviteId)}/link`, {
+      method: "POST",
+      body: {},
+    }),
   );
 }
 

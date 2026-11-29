@@ -15,7 +15,13 @@ import {
 } from "@/components/ui/table";
 import type { Session } from "@/lib/platform";
 import { usePrefetchHref } from "@/lib/query/hooks";
-import { RANGES, STATUSES } from "@/lib/sessions-filter";
+import {
+  RANGES,
+  STATUSES,
+  forProjects,
+  isNarrowed,
+  parseFilter,
+} from "@/lib/sessions-filter";
 import { summarising, titleOf } from "@/lib/session-text";
 import { SessionStatusDot, TicketStatus, duration } from "./bits";
 import { selectClass } from "./confirm";
@@ -66,13 +72,20 @@ export function useSessionParams() {
       window.history.pushState(null, "", qs ? `${pathname}?${qs}` : pathname);
     });
   }
-  return { params: new URLSearchParams(shown), set, pending };
+  /** Every filter, the search and the order back to their defaults. */
+  function clear() {
+    start(() => {
+      show("");
+      window.history.pushState(null, "", pathname);
+    });
+  }
+  return { params: new URLSearchParams(shown), set, clear, pending };
 }
 
 /** Project, status and date filters. Each change rewrites the query string. */
 export function SessionFilters({
   projects,
-  nav: { params, set, pending },
+  nav: { params, set, clear, pending },
 }: {
   projects: { id: string; name: string }[];
   nav: ReturnType<typeof useSessionParams>;
@@ -80,6 +93,12 @@ export function SessionFilters({
   // Chosen before React attaches, a value would be dropped: the controls wait for it.
   const ready = useHydrated();
   const q = params.get("q");
+  const narrowed = isNarrowed(
+    forProjects(
+      parseFilter((name) => params.get(name)),
+      projects,
+    ),
+  );
 
   const select = (
     id: string,
@@ -87,13 +106,14 @@ export function SessionFilters({
     key: string,
     options: readonly (readonly [string, string])[],
   ) => (
-    <div className="flex max-w-full min-w-0 flex-col gap-1">
+    // One under another on the narrowest screens, each the full width.
+    <div className="flex max-w-full min-w-0 flex-col gap-1 max-[25rem]:w-full">
       <label htmlFor={id} className="text-sm font-semibold">
         {label}
       </label>
       <select
         id={id}
-        className={`${selectClass} min-w-44 max-w-full`}
+        className={`${selectClass} min-w-44 max-w-full max-[25rem]:w-full`}
         value={params.get(key) ?? ""}
         disabled={!ready}
         onChange={(event) => set(key, event.target.value)}
@@ -124,6 +144,11 @@ export function SessionFilters({
         >
           <X aria-hidden="true" />
           Clear “{q}”
+        </Button>
+      )}
+      {narrowed && (
+        <Button variant="outline" disabled={!ready} onClick={clear}>
+          Clear filters
         </Button>
       )}
       {pending && (
@@ -252,10 +277,16 @@ export function SessionsTable({
                   <TableCell>
                     <SeverityLozenge severity={s.severity} />
                   </TableCell>
-                  <TableCell className="max-w-44 truncate">
+                  <TableCell
+                    className="max-w-44 truncate"
+                    title={projectNames[s.projectId] ?? s.projectId}
+                  >
                     {projectNames[s.projectId] ?? s.projectId}
                   </TableCell>
-                  <TableCell className="max-w-36 truncate">
+                  <TableCell
+                    className="max-w-36 truncate"
+                    title={s.endUser?.userId}
+                  >
                     {s.endUser?.userId ?? (
                       <span className="text-muted-foreground">Anonymous</span>
                     )}

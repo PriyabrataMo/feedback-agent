@@ -9,6 +9,7 @@ import {
 import {
   MAX_SEARCH,
   PAGE_SIZE,
+  forProjects,
   isNarrowed,
   parseFilter,
   sessionsQuery,
@@ -18,6 +19,18 @@ const read = (query: string) => {
   const params = new URLSearchParams(query);
   return (name: string) => params.get(name);
 };
+
+test("only a project of the organisation narrows the list; any other is left out", () => {
+  const mine = [{ id: "prj_1" }, { id: "prj_2" }];
+  expect(forProjects({ project: "prj_2", status: "ended" }, mine)).toEqual({
+    project: "prj_2",
+    status: "ended",
+  });
+  expect(forProjects({ project: "prj_nope", status: "ended" }, mine)).toEqual({
+    status: "ended",
+  });
+  expect(forProjects({ q: "cart" }, [])).toEqual({ q: "cart" });
+});
 
 test("an address means a filter, and anything unknown or malformed is left out", () => {
   expect(

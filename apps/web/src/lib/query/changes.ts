@@ -6,6 +6,7 @@ import {
   deleteSession,
   removeMember,
   renameOrg,
+  renewInviteLink,
   resendInvite,
   retryTicket,
   revokeInvite,
@@ -103,6 +104,12 @@ export const changes = {
       name: "resendInvite",
       work: () => resendInvite(o, inviteId),
       invalidate: [Q.invites(o).key],
+    }),
+  renewInviteLink: (o: string, inviteId: string) =>
+    change({
+      name: "renewInviteLink",
+      work: () => renewInviteLink(o, inviteId),
+      invalidate: [Q.invites(o).key, audit(o)],
     }),
   revokeInvite: (o: string, inviteId: string) =>
     change({

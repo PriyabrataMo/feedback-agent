@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createProject, record } from "../support/api";
 import { act } from "../support/act";
+import { consoleErrors } from "../support/console";
 import type { TestDb } from "../support/db";
 import { expect, test, type Owner } from "../support/fixtures";
 import { expectRows, inOrder, query } from "../support/sessions";
@@ -183,6 +184,64 @@ test.describe("sessions list", () => {
     await page.goto(`${owner.dash}/sessions?project=prj_someone_elses`);
     await expectRows(page, ALL);
     await expect(project).toHaveValue("");
+  });
+
+  test("a link with junk filters shows the whole list, and nothing fails in the console @local", async ({
+    owner,
+    db,
+  }) => {
+    await seed(owner, db);
+    const { page } = owner;
+    const errors = consoleErrors(page);
+    await page.goto(
+      `${owner.dash}/sessions?status=bogus&project=prj_nope&range=zzz&order=sideways`,
+    );
+    await expectRows(page, ALL);
+    const { project, status, range } = controls(page);
+    await expect(project).toHaveValue("");
+    await expect(status).toHaveValue("");
+    await expect(range).toHaveValue("");
+    await page.waitForLoadState("networkidle");
+    expect(errors).toEqual([]);
+  });
+
+  test("Clear filters takes every filter, the search and the order off in one go @local", async ({
+    owner,
+    db,
+  }) => {
+    const { beta } = await seed(owner, db);
+    const { page } = owner;
+    const clear = page.getByRole("button", { name: "Clear filters" });
+    await open(page, `${owner.dash}/sessions`);
+    await expect(clear).toHaveCount(0); // nothing to clear
+
+    await page.goto(
+      `${owner.dash}/sessions?project=${beta.id}&status=ended&range=30&q=pay&order=asc`,
+    );
+    await expectRows(page, ["bob"]);
+    await act.click(clear);
+    await expectRows(page, ALL);
+    await expect.poll(query(page)).toEqual({});
+    const { project, status, range } = controls(page);
+    await expect(project).toHaveValue("");
+    await expect(status).toHaveValue("");
+    await expect(range).toHaveValue("");
+    await expect(clear).toHaveCount(0);
+
+    // An empty result offers it too.
+    await status.selectOption("active");
+    await range.selectOption("1");
+    await project.selectOption({ label: "Alpha" });
+    await expect(
+      page.getByRole("heading", { name: "No sessions match these filters" }),
+    ).toBeVisible();
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "Clear filters" })
+      .last()
+      .click();
+    await expectRows(page, ALL);
+    await expect.poll(query(page)).toEqual({});
   });
 
   test("an empty result explains itself @local", async ({ owner, db }) => {
