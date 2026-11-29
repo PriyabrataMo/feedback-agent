@@ -97,6 +97,7 @@ class DeliveryWorker:
         self._heartbeat = heartbeat
         self._wake = asyncio.Event()
         self._stopping = False
+        self._parked = False  # the loop waits for a free slot, holding no claimed job
         self._loop_task: asyncio.Task | None = None
         self._running: dict[str, asyncio.Task] = {}
 
@@ -116,6 +117,8 @@ class DeliveryWorker:
             return
         self._stopping = True
         self._wake.set()
+        if self._parked:  # every slot is busy: waiting for one to free up would eat into the grace
+            self._loop_task.cancel()
         await asyncio.gather(self._loop_task, return_exceptions=True)
         self._loop_task = None
         if self._running:
@@ -136,10 +139,11 @@ class DeliveryWorker:
         slots = asyncio.Semaphore(self._concurrency)
         idle = IDLE_MIN
         while not self._stopping:
-            await slots.acquire()
-            if self._stopping:  # set by stop() while we waited
-                slots.release()  # type: ignore[unreachable]
-                break
+            self._parked = True
+            try:
+                await slots.acquire()
+            finally:
+                self._parked = False
             try:
                 claimed = await self._claim()
             except Exception:
