@@ -527,8 +527,9 @@ async def create_key(
         tag=docs.KEYS,
         ok=ProjectKey,
         destructive=True,
-        description="Stops the key at once: widgets that still use it can no longer record. Revoking a "
-        "key that is already revoked changes nothing.",
+        description="Stops the key within 30 seconds: widgets that still use it can no longer record "
+        "once each server's short-lived key cache lets it go. Revoking a key that is already revoked "
+        "changes nothing.",
     ),
 )
 async def revoke_key(

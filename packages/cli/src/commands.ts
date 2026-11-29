@@ -250,7 +250,7 @@ const DEFS: Def[] = [
   }),
   DELETE(
     "keys revoke <project> <key>",
-    "Revoke an SDK key; widgets using it stop at once",
+    "Revoke an SDK key; widgets using it stop within 30 seconds",
     `${P}/keys/{key}`,
     {
       destructive: true,
