@@ -91,8 +91,9 @@ async def test_several_app_instances_starting_at_once_apply_each_migration_once(
     finally:
         for m in others:
             await m.close()
-    # Exactly one instance won the claim; the rest waited for it and applied nothing.
-    assert sorted(len(r) for r in results) == [0, 0, 0, 0, 0, len(MIGRATIONS)]
+    # Each migration is claimed on its own, so different instances may apply different ones,
+    # but every migration is applied by exactly one of them.
+    assert sorted(v for r in results for v in r) == [m.version for m in MIGRATIONS]
     assert await first.migrate() == []
 
 
