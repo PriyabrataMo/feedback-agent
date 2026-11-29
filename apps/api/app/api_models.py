@@ -11,8 +11,9 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
-from .sessions import Session
+from .sessions import Priority, Session, TriageState
 
 Role = Literal["viewer", "member", "admin", "owner"]
 Cursor = Field(
@@ -449,6 +450,62 @@ class TicketRetry(Model):
     )
 
 
+class SessionTriage(Model):
+    """Where a session stands after a triage change."""
+
+    id: str = Field(examples=["ses_0123456789abcdef"])
+    triage: TriageState
+    assigneeId: str | None = Field(description="A member's user id; null when nobody has it.")
+    priority: Priority | None = Field(description="Null when none was set.")
+
+
+class BulkUpdated(Model):
+    updated: int = Field(description="How many sessions were changed.")
+    unchanged: int = Field(description="How many already had the values asked for.")
+    missing: list[str] = Field(
+        description="Ids that name no session of this organisation. Nothing is done for them."
+    )
+
+
+class TriageCounts(Model):
+    new: int = Field(description="Sessions still in `new`, counted up to 1,000.")
+    mine: int = Field(
+        description="Open sessions (new, triaged, in_progress) assigned to the caller, counted up to 1,000."
+    )
+    capped: bool = Field(description="True when either count stopped at 1,000.")
+
+
+# --- saved views --------------------------------------------------------------------------------------
+
+_VIEW_FILTER = (
+    "A sessions-list filter: any of `project` (a project id), `status` (`active`, `ended`, `abandoned`), "
+    "`triage` (`new`, `triaged`, `in_progress`, `resolved`, `ignored`, or `open` for the first three), "
+    "`assignee` (`me`, `none` or a member's user id), `priority` (`urgent`, `high`, `medium`, `low`, `none`), "
+    "`range` (`1`, `7` or `30`: started within that many days), `q` (search text, at most 100 characters) and "
+    "`order` (`asc` for oldest first). `me` means whoever opens the view."
+)
+
+
+class SavedView(Model):
+    id: str = Field(examples=["viw_0123456789abcdef"])
+    name: str
+    shared: bool = Field(description="True: everyone in the organisation sees it.")
+    filter: dict[str, Any] = Field(description=_VIEW_FILTER)
+    ownerId: str
+    ownerName: str | None = Field(
+        description="The owner's name, or their email address when they have no name; null if the account is gone."
+    )
+    mine: bool = Field(description="Whether the caller made it.")
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class SavedViews(Model):
+    views: list[SavedView] = Field(
+        description="The caller's own views first, then the ones shared by others, each by name."
+    )
+
+
 # --- request bodies -----------------------------------------------------------------------------------
 
 
@@ -566,6 +623,46 @@ class UpdateIntegrationBody(Model):
     )
 
 
+class UpdateSessionBody(Model):
+    """Send only what changes. At least one field is required; `null` clears the assignee or the priority."""
+
+    # `| SkipJsonSchema[None]`: optional, but never null (the schema says so; the route refuses a null).
+    triage: TriageState | SkipJsonSchema[None] = None
+    assigneeId: str | None = Field(
+        default=None,
+        description="A member's user id, or `null` to take the session off whoever has it.",
+    )
+    priority: Priority | None = Field(default=None, description="Or `null` to clear it.")
+
+
+class BulkUpdateSessionsBody(UpdateSessionBody):
+    """The same change for up to 100 sessions at once."""
+
+    ids: list[str] = Field(min_length=1, max_length=100, examples=[["ses_0123456789abcdef"]])
+
+
+class CreateViewBody(Model):
+    name: str = Field(min_length=1, max_length=60, examples=["Urgent, still new"])
+    filter: dict[str, Any] = Field(description=_VIEW_FILTER)
+    shared: bool = Field(
+        default=False, description="True shares it with everyone in the organisation."
+    )
+
+
+class UpdateViewBody(Model):
+    """Send only what changes. At least one field is required. Only the owner changes a view."""
+
+    name: str | SkipJsonSchema[None] = Field(default=None, min_length=1, max_length=60)
+    filter: dict[str, Any] | SkipJsonSchema[None] = Field(
+        default=None, description=f"Replaces the whole filter. {_VIEW_FILTER}"
+    )
+    shared: bool | SkipJsonSchema[None] = Field(
+        default=None,
+        description="Share it with the organisation, or take it back. An admin may also take someone "
+        "else's shared view off the shared list (`false`); the owner then has it as a personal one.",
+    )
+
+
 REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     CreateOrgBody,
     RenameOrgBody,
@@ -582,4 +679,8 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     CreateIntegrationBody,
     CreateWebhookBody,
     UpdateIntegrationBody,
+    UpdateSessionBody,
+    BulkUpdateSessionsBody,
+    CreateViewBody,
+    UpdateViewBody,
 )

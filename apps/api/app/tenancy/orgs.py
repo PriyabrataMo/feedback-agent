@@ -247,6 +247,12 @@ async def remove_member(
                 {"$set": {"status": "revoked", "revoked_at": now, "revoked_by": actor.user_id}},
             )
         )
+        # Their personal saved views nobody else can ever open; their shared ones stay for the team.
+        await (
+            tx.org(access.scope)
+            .coll("saved_views")
+            .delete_many({"owner_id": user_id, "shared": False})
+        )
         await audit.record(
             tx,
             access.scope,

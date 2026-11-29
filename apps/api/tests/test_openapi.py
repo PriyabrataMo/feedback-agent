@@ -102,6 +102,13 @@ CONTRACT = {
     ("GET", f"{ORG}/sessions/{{session_id}}/media", "getSessionMedia"),
     ("POST", f"{ORG}/sessions/{{session_id}}/ticket/retry", "retrySessionTickets"),
     ("DELETE", f"{ORG}/sessions/{{session_id}}", "deleteSession"),
+    ("GET", f"{ORG}/sessions/counts", "getSessionTriageCounts"),
+    ("POST", f"{ORG}/sessions/bulk", "bulkUpdateSessions"),
+    ("PATCH", f"{ORG}/sessions/{{session_id}}", "updateSession"),
+    ("GET", f"{ORG}/views", "listSavedViews"),
+    ("POST", f"{ORG}/views", "createSavedView"),
+    ("PATCH", f"{ORG}/views/{{view_id}}", "updateSavedView"),
+    ("DELETE", f"{ORG}/views/{{view_id}}", "deleteSavedView"),
 }
 DESTRUCTIVE = {
     "removeMember",
@@ -113,6 +120,7 @@ DESTRUCTIVE = {
     "disconnectConnection",
     "rotateWebhookSecret",
     "deleteSession",
+    "deleteSavedView",
 }
 
 
@@ -199,6 +207,10 @@ BODY_OPERATIONS = {
     "createIntegration",
     "createWebhook",
     "updateIntegration",
+    "updateSession",
+    "bulkUpdateSessions",
+    "createSavedView",
+    "updateSavedView",
 }
 
 
@@ -274,6 +286,7 @@ async def test_creates_document_the_idempotency_header(client: httpx.AsyncClient
         "createIntegration",
         "connectLinearApiKey",
         "connectGithubToken",
+        "createSavedView",
     } <= takes_key
     assert not {"listProjects", "getProject", "updateProject", "createApiToken"} & takes_key
 

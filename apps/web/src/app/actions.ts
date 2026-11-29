@@ -11,8 +11,12 @@ import {
   type Org,
   type ProjectKey,
   type Role,
+  type SavedView,
+  type TriagePatch,
+  type BulkUpdated,
   type User,
 } from "@/lib/platform";
+import type { SessionFilter } from "@/lib/sessions-filter";
 import {
   PlatformError,
   authed,
@@ -299,6 +303,72 @@ export async function retryTicket(orgId: string, sessionId: string) {
 export async function deleteSession(orgId: string, sessionId: string) {
   return attempt(async () => {
     await authed(`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, {
+      method: "DELETE",
+    });
+    return null;
+  });
+}
+
+// ---- Triage and saved views ---------------------------------------------------------------------
+
+/** Where a session stands, who has it, how urgent it is. Members and up (the API refuses a viewer). */
+export async function updateSession(
+  orgId: string,
+  sessionId: string,
+  patch: TriagePatch,
+) {
+  return attempt(() =>
+    authed<TriagePatch & { id: string }>(
+      `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`,
+      { method: "PATCH", body: patch },
+    ),
+  );
+}
+
+/** The same triage change for up to 100 sessions. */
+export async function bulkUpdateSessions(
+  orgId: string,
+  ids: string[],
+  patch: TriagePatch,
+) {
+  return attempt(() =>
+    authed<BulkUpdated>(`/orgs/${seg(orgId)}/sessions/bulk`, {
+      method: "POST",
+      body: { ids, ...patch },
+    }),
+  );
+}
+
+export async function createView(
+  orgId: string,
+  name: string,
+  filter: SessionFilter,
+  shared: boolean,
+) {
+  return attempt(() =>
+    authed<SavedView>(`/orgs/${seg(orgId)}/views`, {
+      method: "POST",
+      body: { name, filter, shared },
+    }),
+  );
+}
+
+export async function updateView(
+  orgId: string,
+  viewId: string,
+  patch: { name?: string; shared?: boolean; filter?: SessionFilter },
+) {
+  return attempt(() =>
+    authed<SavedView>(`/orgs/${seg(orgId)}/views/${seg(viewId)}`, {
+      method: "PATCH",
+      body: patch,
+    }),
+  );
+}
+
+export async function deleteView(orgId: string, viewId: string) {
+  return attempt(async () => {
+    await authed(`/orgs/${seg(orgId)}/views/${seg(viewId)}`, {
       method: "DELETE",
     });
     return null;

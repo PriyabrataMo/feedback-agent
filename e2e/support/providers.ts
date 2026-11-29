@@ -38,6 +38,34 @@ export function provider(kind: "linear" | "github") {
         body: JSON.stringify({ credential, status, times }),
       });
     },
+    /** GitHub App: the code on the setup redirect for this account's installation `id`. */
+    installCode: (id: string) => `code_${name}~${id}`,
+    /** GitHub App: how many installation tokens were minted for it, and which App id signed the requests. */
+    async installation(
+      id: string,
+    ): Promise<{ login: string; mints: number; appIds: string[] }> {
+      const res = await fetch(`${base(kind)}/__app?installation=${id}`);
+      return res.json();
+    },
+    /** Linear OAuth: the code the authorize step hands back (the workspace it grants is this test's). */
+    code: `code_${name}`,
+    /** The workspace's current access token has run out: the provider refuses it until it is refreshed. */
+    async expire() {
+      await fetch(`${base(kind)}/__expire`, {
+        method: "POST",
+        body: JSON.stringify({ credential }),
+      });
+    },
+    /** What the token endpoint was asked and handed out for this workspace. */
+    async oauth(): Promise<{
+      exchanges: { verifier: string; clientId: string; redirectUri: string }[];
+      refreshes: number;
+      access: string;
+      revoked: string[];
+    }> {
+      const res = await fetch(`${base(kind)}/__oauth?credential=${credential}`);
+      return res.json();
+    },
     /** Issue creations wait, unanswered, until `hold(false)`: what is sent meanwhile is still on its way. */
     async hold(hold: boolean) {
       await fetch(`${base(kind)}/__hold`, {

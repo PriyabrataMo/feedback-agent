@@ -472,6 +472,7 @@ def _fill(path: str, world: World) -> str:
         "connection_id": "con_nobody",
         "delivery_id": "dlv_nobody",
         "session_id": "ses_nobody",
+        "view_id": "viw_nobody",
         "provider": "linear",
     }
     return path.format(**values)

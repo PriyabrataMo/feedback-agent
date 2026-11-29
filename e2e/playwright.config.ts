@@ -8,7 +8,10 @@ import {
   DATA_DIR,
   DB_NAME,
   DEMO,
+  GITHUB_APP,
   GITHUB_PORT,
+  LINEAR_CLIENT_ID,
+  LINEAR_CLIENT_SECRET,
   LINEAR_PORT,
   LOCAL,
   MONGODB_URI,
@@ -58,7 +61,22 @@ const api = {
   PROVIDER_URLS: JSON.stringify({
     "api.linear.app": `http://127.0.0.1:${LINEAR_PORT}`,
     "api.github.com": `http://127.0.0.1:${GITHUB_PORT}`,
+    "github.com": `http://127.0.0.1:${GITHUB_PORT}`, // the App's user-token exchange
   }),
+  // Linear's OAuth app, so "Connect Linear" is offered; its token endpoint is the fake's (PROVIDER_URLS above).
+  LINEAR_OAUTH_CLIENT_ID: LINEAR_CLIENT_ID,
+  LINEAR_OAUTH_CLIENT_SECRET: LINEAR_CLIENT_SECRET,
+  // A GitHub App of the suite's own, with a key made for this run: "Install GitHub App" is offered, and the App's
+  // webhook is checked against this secret.
+  GITHUB_APP_ID: GITHUB_APP.id,
+  GITHUB_APP_SLUG: GITHUB_APP.slug,
+  GITHUB_APP_PRIVATE_KEY: crypto
+    .generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" })
+    .toString(),
+  GITHUB_APP_CLIENT_ID: GITHUB_APP.clientId,
+  GITHUB_APP_CLIENT_SECRET: GITHUB_APP.clientSecret,
+  GITHUB_APP_WEBHOOK_SECRET: GITHUB_APP.webhookSecret,
   E2E_API_PORT: String(API_PORT),
   E2E_MONGO_PORT: String(MONGO_PORT),
   E2E_MONGODB_DB: DB_NAME,
@@ -73,7 +91,11 @@ const web = {
   GOOGLE_CLIENT_ID: "",
   GOOGLE_CLIENT_SECRET: "",
   DEMO_PUBLIC_KEY: "",
-  MONGODB_URI: "",
+  // The landing page's waitlist route writes to MongoDB itself, into the database the API's waitlist uses.
+  MONGODB_URI: MONGODB_URI ?? "",
+  MONGODB_DB: `${DB_NAME}_waitlist`,
+  // A production build refuses to hash a visitor's address without one. Not a secret: it salts throwaway data.
+  WAITLIST_IP_SALT: "e2e-waitlist-salt",
 };
 
 export default defineConfig({

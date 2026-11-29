@@ -32,7 +32,8 @@ jobs:
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
-    # Binding the job to the environment is what the AWS role trusts (sub = repo:<owner>/<repo>:environment:<name>).
+    # Binding the job to the environment is what the AWS role trusts. Each environment has its own role, and that role's
+    # trust accepts only this environment's sub claim (infra/aws/github-deploy.cfn.yaml).
     environment:
       name: ${{ inputs.environment }}
       url: https://${{ inputs.environment == 'prod' && 'app' || inputs.environment }}.showbugai.com
@@ -58,9 +59,14 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] \
             || { echo "::error::$DEPLOY_REF is not the commit this run started on ($GITHUB_SHA)."; exit 1; }
 
+      # The role of this environment: repository variable AWS_DEPLOY_ROLE_ARN_DEV, _PREPROD or _PROD. A variable that is
+      # not set makes the step fail. There is no fallback to another environment's role.
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: >-
+            ${{ inputs.environment == 'dev' && vars.AWS_DEPLOY_ROLE_ARN_DEV
+            || inputs.environment == 'preprod' && vars.AWS_DEPLOY_ROLE_ARN_PREPROD
+            || inputs.environment == 'prod' && vars.AWS_DEPLOY_ROLE_ARN_PROD }}
           aws-region: ${{ vars.AWS_REGION }}
 
       # Builds the web image, ships both bundles to S3 and runs the deploy on the machine through SSM.
