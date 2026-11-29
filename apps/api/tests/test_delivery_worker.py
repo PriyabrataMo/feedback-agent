@@ -833,6 +833,49 @@ async def test_stop_keeps_to_its_grace_even_when_every_slot_is_busy(
     )
 
 
+async def test_a_heartbeat_that_cannot_be_written_is_reported_and_the_worker_keeps_working(
+    services: Services,
+    world: World,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    fast_loop: None,
+) -> None:
+    """
+    The heartbeat only tells the host the loop is alive. A path that cannot be written (a WORKER_HEARTBEAT in a
+    directory that does not exist) must be logged, not end the loop silently with a claimed job in hand.
+    """
+    await _hook(services, world)
+    first = await _ended_session(services, world)
+    heartbeat = tmp_path / "missing" / "alive"
+    worker = _worker(services, lambda _r: httpx.Response(204), heartbeat=str(heartbeat))
+    caplog.set_level(logging.WARNING, logger="showbug.deliveries")
+    await worker.start()
+    try:
+        await _until(_status_is(world, None, "succeeded", session_id=first), timeout=2)
+        second = await _ended_session(services, world)
+        worker.wake()
+        await _until(_status_is(world, None, "succeeded", session_id=second), timeout=2)
+        assert worker._loop_task is not None and not worker._loop_task.done()
+    finally:
+        await worker.stop(grace=0.1)
+        await _shut(worker)
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "heartbeat not written" in r.getMessage()]
+
+    [warned] = warnings()  # once, not on every turn of the loop
+    assert json.loads(warned)["path"] == str(heartbeat)
+
+    # Once the path can be written again the heartbeat resumes, and a later failure is reported again.
+    await asyncio.to_thread(heartbeat.parent.mkdir)
+    await worker._beat()
+    assert await asyncio.to_thread(heartbeat.exists)
+    await asyncio.to_thread(lambda: (heartbeat.unlink(), heartbeat.parent.rmdir()))
+    await worker._beat()
+    await worker._beat()
+    assert len(warnings()) == 2
+
+
 async def test_a_nap_ends_at_once_when_woken_and_otherwise_when_it_runs_out(
     services: Services,
 ) -> None:
