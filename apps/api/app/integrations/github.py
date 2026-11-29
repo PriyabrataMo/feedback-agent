@@ -43,29 +43,56 @@ def app_jwt(app_id: str, private_key: str, now: float | None = None) -> str:
     )
 
 
-def _error(response: httpx.Response, what: str) -> TicketError:
+def _refusal(status: int, what: str, repo: str | None) -> str | None:
+    """What a refusal that trying again cannot fix means, for the person who can fix it."""
+    where = repo or "this repository"
+    if status == 401:
+        return "GitHub refused the token. Reconnect GitHub with a token that works"
+    if status == 403:
+        if what.startswith("issue"):
+            return f"The token can't create issues in {where}. Give it Issues: Read and write."
+        return f"The token can't read {where}"
+    if status == 404:
+        return f"Repository {where} not found or not visible to this token"
+    if status == 422:
+        return "GitHub refused the issue (check that the labels exist)"
+    return None
+
+
+def _error(response: httpx.Response, what: str, repo: str | None = None) -> TicketError:
+    """
+    A rate limit (429; a 403 with no requests left, a Retry-After or GitHub's "secondary rate limit") or a 5xx is
+    tried again, when GitHub says. Any other 401, 403, 404 or 422 is final. Every answer carries
+    x-ratelimit-reset, so it is a wait only when the limit is spent.
+    """
     status = response.status_code
-    limited = status == 429 or (
-        status == 403
-        and (
-            response.headers.get("x-ratelimit-remaining") == "0"
-            or "retry-after" in response.headers
-        )
-    )
+    spent = response.headers.get("x-ratelimit-remaining") == "0"
+    secondary = status == 403 and "secondary rate limit" in response.text.lower()
     retry_after = parse_retry_after(response)
-    if retry_after is None and response.headers.get("x-ratelimit-reset", "").isdigit():
+    if spent and retry_after is None and response.headers.get("x-ratelimit-reset", "").isdigit():
         retry_after = max(0.0, float(response.headers["x-ratelimit-reset"]) - time.time())
+    limited = status == 429 or retry_after is not None or (status == 403 and (spent or secondary))
     if limited or is_retryable_status(status):
         return TicketError(
             f"GitHub {what}: HTTP {status}", retryable=True, retry_after=retry_after, status=status
         )
+    words = _refusal(status, what, repo)
     return TicketError(
-        f"GitHub {what}: HTTP {status}", auth=status == 401, retry_after=retry_after, status=status
+        f"{words} (HTTP {status})" if words else f"GitHub {what}: HTTP {status}",
+        auth=status == 401,
+        status=status,
+        final=words is not None,
     )
 
 
 async def _call(
-    client: httpx.AsyncClient, method: str, url: str, token: str, what: str, **kw: Any
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    token: str,
+    what: str,
+    repo: str | None = None,
+    **kw: Any,
 ) -> Any:
     try:
         response = await client.request(
@@ -74,7 +101,7 @@ async def _call(
     except httpx.HTTPError as exc:
         raise TicketError(f"GitHub {what} failed: {type(exc).__name__}", retryable=True) from None
     if response.status_code >= 400:
-        raise _error(response, what)
+        raise _error(response, what, repo)
     return response.json() if response.content else None
 
 
@@ -158,7 +185,7 @@ async def list_repos(client: httpx.AsyncClient, token: str, *, app: bool) -> lis
 
 async def list_labels(client: httpx.AsyncClient, token: str, repo: str) -> list[dict[str, str]]:
     data = await _call(
-        client, "GET", f"{API}/repos/{repo}/labels", token, "labels", params={"per_page": 100}
+        client, "GET", f"{API}/repos/{repo}/labels", token, "labels", repo, params={"per_page": 100}
     )
     return [{"id": str(x["name"]), "name": str(x["name"])} for x in data or []]
 
@@ -185,6 +212,7 @@ class GitHubSink:
                 f"{API}/repos/{self.repo}/issues",
                 self.token,
                 "issue lookup",
+                repo=self.repo,
                 params={
                     "state": "all",
                     "sort": "created",
@@ -217,6 +245,7 @@ class GitHubSink:
             f"{API}/repos/{self.repo}/issues",
             self.token,
             "issue create",
+            repo=self.repo,
             json=payload,
         )
         return _result(self.repo, issue)

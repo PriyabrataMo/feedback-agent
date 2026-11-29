@@ -182,8 +182,9 @@ class LinearSink:
 
         if response.status_code in (401, 403):
             raise TicketError(
-                f"Linear rejected the API key (HTTP {response.status_code})",
+                f"Linear refused the credentials (HTTP {response.status_code}). Reconnect Linear",
                 auth=True,
+                final=True,
                 status=response.status_code,
             )
         if rate_limited or is_retryable_status(response.status_code):

@@ -280,8 +280,10 @@ export default function IntegrationsPage() {
           <li>
             A timeout, a network error, 408, 425, 429 or a 5xx is retried, up to
             12 times, with a growing wait (between 30 seconds and up to 6 hours;{" "}
-            <C>Retry-After</C> is respected). Any other 4xx, or a redirect, is
-            permanent and stops after 3 tries.
+            <C>Retry-After</C> is respected), and so is a GitHub rate limit.
+            Refused credentials, and a GitHub 403, 404 or 422 that is not a rate
+            limit, fail at once with what to fix. Any other 4xx, or a redirect,
+            is permanent and stops after 3 tries.
           </li>
           <li>
             After 5 failures in a row a destination backs off for a while (1

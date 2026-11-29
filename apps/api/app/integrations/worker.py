@@ -472,8 +472,10 @@ class DeliveryWorker:
     ) -> None:
         now = self._clock.now()
         attempts = doc["attempts"]
-        dead = attempts >= doc["max_attempts"] or (
-            not exc.retryable and attempts >= PERMANENT_ATTEMPTS
+        dead = (
+            exc.final
+            or attempts >= doc["max_attempts"]
+            or (not exc.retryable and attempts >= PERMANENT_ATTEMPTS)
         )
         message = clean_line(exc.message, 300)
         fields: dict[str, Any] = {
