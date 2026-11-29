@@ -105,3 +105,22 @@ async def test_network_urls_are_stored_without_credentials_or_card_numbers(
         "https://api.example/cards/[REDACTED]/charge",
     ]
     assert urls == [entry["url"] for entry in row["context"]["failedRequests"]]
+
+
+async def test_a_usage_key_mongodb_cannot_store_does_not_stop_the_session_ending(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    """BSON keys cannot hold a NUL byte; usage keys come from the client, so one must not fail the write."""
+    session_id = await _started(client, world)
+    ended = await client.post(
+        f"/api/v1/sessions/{session_id}/end",
+        json={
+            "transcript": [{"role": "user", "text": "Paying fails", "at": 1}],
+            "usage": {"in\x00put": 5, "\x00": 1, "nested": {"\x00deep": 2, "ok": 3}, "seconds": 4},
+        },
+        headers=sdk_headers(world.a.public_key, origin=world.a.origin),
+    )
+    assert ended.status_code == 200, ended.text
+    row = await world.raw["sessions"].find_one({"_id": session_id})
+    assert row["status"] == "ended"
+    assert row["usage"] == {"input": 5, "nested": {"deep": 2, "ok": 3}, "seconds": 4}
