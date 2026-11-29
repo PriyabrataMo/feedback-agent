@@ -104,7 +104,7 @@ export function IntegrationsView({
           <div className="space-y-4">
             {overview.destinations.map((dest) => (
               <DestinationCard
-                key={`${dest.id}:${dest.updatedAt ?? ""}`}
+                key={dest.id}
                 ids={ids}
                 dest={dest}
                 canEdit={canEdit}

@@ -260,7 +260,7 @@ export function DeliveryLog({
                         <span className="inline-flex items-center gap-2">
                           <Lozenge>Test</Lozenge>
                           <span className="text-muted-foreground">
-                            Test event
+                            {d.testIssue ? "Test issue" : "Test event"}
                           </span>
                         </span>
                       ) : (

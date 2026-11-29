@@ -4,6 +4,8 @@ export type Auth = "oauth" | "api_key" | "app" | "pat" | "secret";
 
 /** How the last test of a connection or a destination went. */
 export type TestOutcome = {
+  /** What a destination's test reached: its repository or Linear team. */
+  target?: string | null;
   at: string;
   ok: boolean;
   code: number | null;
@@ -92,6 +94,8 @@ export type Delivery = {
   updatedAt: string | null;
   /** A test event made from the dashboard, not a report. */
   test: boolean;
+  /** Made by "Send test issue": the issue it opened, then closed. */
+  testIssue?: boolean;
   /** What the session is called; null for a test or a session with no summary. */
   sessionTitle: string | null;
 };

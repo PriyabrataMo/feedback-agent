@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Lozenge } from "@/components/app/bits";
@@ -25,6 +25,7 @@ import { EVENT_LABEL, SecretOnce } from "./connect";
 import {
   TargetPicker,
   hasTarget,
+  sameTarget,
   targetBody,
   type Target,
 } from "./target-picker";
@@ -53,16 +54,27 @@ function TrackerSettings({
   canEdit: boolean;
 }) {
   const [pending, start] = useTransition();
-  const linear = dest.kind === "linear";
+  const kind = dest.kind as "linear" | "github";
   const connection = dest.connection;
-  const [target, setTarget] = useState<Target>({
+  const stored: Target = {
     team: dest.config.team_id ?? "",
     teamName: dest.config.team_name ?? "",
     repo: dest.config.repo ?? "",
     repoId: dest.config.repo_id ?? null,
-    labels: (linear ? dest.config.label_ids : dest.config.labels) ?? [],
+    labels:
+      (kind === "linear" ? dest.config.label_ids : dest.config.labels) ?? [],
     project: dest.config.linear_project_id ?? "",
-  });
+  };
+  // Unchanged, the form shows what is stored, so a save (or anyone else's) shows as soon as the refetch lands.
+  const [draft, setDraft] = useState<Target | null>(null);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(false), 4000);
+    return () => clearTimeout(timer);
+  }, [saved]);
+  const target = draft ?? stored;
+  const dirty = draft !== null && !sameTarget(kind, draft, stored);
   if (!connection) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -77,32 +89,44 @@ function TrackerSettings({
         idPrefix={dest.id}
         orgId={ids.orgId}
         connectionId={connection.id}
-        kind={dest.kind as "linear" | "github"}
+        kind={kind}
         value={target}
-        onChange={setTarget}
+        onChange={(next) => {
+          setDraft(next);
+          setSaved(false);
+        }}
         disabled={!canEdit || pending}
       />
       {canEdit && (
-        <Button
-          size="sm"
-          disabled={
-            pending || !hasTarget(dest.kind as "linear" | "github", target)
-          }
-          onClick={() =>
-            start(async () => {
-              const result = await changes.updateDestination(
-                ids.orgId,
-                ids.projectId,
-                dest.id,
-                targetBody(dest.kind as "linear" | "github", target),
-              );
-              if (result.ok) toast.success("Saved");
-              else toast.error(result.error);
-            })
-          }
-        >
-          {pending ? "Saving…" : "Save"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={pending || !dirty || !hasTarget(kind, target)}
+            onClick={() =>
+              start(async () => {
+                const result = await changes.updateDestination(
+                  ids.orgId,
+                  ids.projectId,
+                  dest.id,
+                  targetBody(kind, target),
+                );
+                if (!result.ok) return void toast.error(result.error);
+                // The change has been refetched by now: the form goes back to showing what is stored.
+                setDraft(null);
+                setSaved(true);
+                toast.success("Saved");
+              })
+            }
+          >
+            {pending ? "Saving…" : "Save"}
+          </Button>
+          {saved && (
+            <span role="status" className="text-sm text-muted-foreground">
+              Saved
+            </span>
+          )}
+          <TestIssueButton ids={ids} dest={dest} disabled={dirty} />
+        </div>
       )}
     </div>
   );
@@ -410,8 +434,92 @@ function WebhookSettings({
   );
 }
 
+type TestIssue = {
+  ok: boolean;
+  error: string | null;
+  externalId: string | null;
+  url: string | null;
+  closed: boolean;
+  closeError: string | null;
+};
+
+/** What "Send test issue" did, with a link to the issue it opened. */
+function TestIssueLine({ kind, result }: { kind: string; result: TestIssue }) {
+  if (!result.ok)
+    return (
+      <span className="text-destructive">
+        Test issue not created: {friendlyError(result.error) || "no answer"}
+      </span>
+    );
+  const issue = result.url ? (
+    <a
+      href={result.url}
+      target="_blank"
+      rel="noreferrer"
+      className="font-medium text-primary underline-offset-2 hover:underline"
+    >
+      {result.externalId}
+    </a>
+  ) : (
+    <span className="font-medium text-foreground">{result.externalId}</span>
+  );
+  return result.closed ? (
+    <>
+      Test issue {issue} created and {kind === "linear" ? "archived" : "closed"}
+      .
+    </>
+  ) : (
+    <>
+      Test issue {issue} created, but not closed:{" "}
+      {friendlyError(result.closeError)}
+    </>
+  );
+}
+
+/** Opens a real issue with the destination's labels and closes it again: what a report will do, end to end. */
+function TestIssueButton({
+  ids,
+  dest,
+  disabled,
+}: {
+  ids: Ids;
+  dest: Destination;
+  disabled: boolean;
+}) {
+  const [pending, start] = useTransition();
+  const [result, setResult] = useState<TestIssue | null>(null);
+  if (dest.status === "setup") return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={pending || disabled}
+        title={disabled ? "Save first: the test uses the saved settings" : ""}
+        onClick={() =>
+          start(async () => {
+            const answer = await changes.sendTestIssue(
+              ids.orgId,
+              ids.projectId,
+              dest.id,
+            );
+            if (!answer.ok) return void toast.error(answer.error);
+            setResult(answer.data);
+          })
+        }
+      >
+        {pending ? "Sending…" : "Send test issue"}
+      </Button>
+      <span role="status" className="text-sm text-muted-foreground">
+        {result && <TestIssueLine kind={dest.kind} result={result} />}
+      </span>
+    </>
+  );
+}
+
 function TestButton({ ids, dest }: { ids: Ids; dest: Destination }) {
   const [pending, start] = useTransition();
+  const tracker = dest.kind === "linear" || dest.kind === "github";
   return (
     <Button
       size="sm"
@@ -427,19 +535,26 @@ function TestButton({ ids, dest }: { ids: Ids; dest: Destination }) {
           if (!result.ok) toast.error(result.error);
           else if (result.data.ok)
             toast.success(
-              `Test passed${result.data.code ? ` (HTTP ${result.data.code})` : ""} in ${result.data.latencyMs} ms`,
+              tracker
+                ? "Access checked"
+                : `Test passed${result.data.code ? ` (HTTP ${result.data.code})` : ""} in ${result.data.latencyMs} ms`,
             );
-          else toast.error(`Test failed: ${result.data.error ?? "no answer"}`);
+          else
+            toast.error(
+              `${tracker ? "Check failed" : "Test failed"}: ${result.data.error ?? "no answer"}`,
+            );
         })
       }
     >
       {pending
-        ? "Testing…"
-        : dest.kind === "webhook"
-          ? "Send test event"
+        ? tracker
+          ? "Checking…"
+          : "Testing…"
+        : tracker
+          ? "Check access"
           : dest.kind === "slack"
             ? "Send test message"
-            : "Test connection"}
+            : "Send test event"}
     </Button>
   );
 }
@@ -487,7 +602,10 @@ export function DestinationCard({
   const connection = dest.connection;
   const settings = `/dashboard/${ids.orgId}/settings/integrations`;
   return (
-    <div className="space-y-4 rounded-card border border-border p-4">
+    <div
+      data-destination={dest.kind}
+      className="space-y-4 rounded-card border border-border p-4"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -547,7 +665,9 @@ export function DestinationCard({
               {friendlyError(health.lastError)}
             </p>
           )}
-          {dest.status !== "setup" && <TestLine test={health.lastTest} />}
+          {dest.status !== "setup" && (
+            <TestLine test={health.lastTest} kind={dest.kind} />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {canEdit && dest.status !== "setup" && (
@@ -574,9 +694,20 @@ export function DestinationCard({
         </div>
       </div>
       {dest.kind === "webhook" ? (
-        <WebhookSettings ids={ids} dest={dest} canEdit={canEdit} />
+        // Its fields start from what is stored: a change (anyone's) starts them again.
+        <WebhookSettings
+          key={dest.updatedAt ?? ""}
+          ids={ids}
+          dest={dest}
+          canEdit={canEdit}
+        />
       ) : dest.kind === "slack" ? (
-        <SlackSettings ids={ids} dest={dest} canEdit={canEdit} />
+        <SlackSettings
+          key={dest.updatedAt ?? ""}
+          ids={ids}
+          dest={dest}
+          canEdit={canEdit}
+        />
       ) : (
         <TrackerSettings ids={ids} dest={dest} canEdit={canEdit} />
       )}

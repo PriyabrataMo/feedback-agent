@@ -80,6 +80,27 @@ export async function testDestination(
   );
 }
 
+export async function sendTestIssue(
+  orgId: string,
+  projectId: string,
+  destinationId: string,
+) {
+  return attempt(() =>
+    authed<{
+      ok: boolean;
+      code: number | null;
+      latencyMs: number;
+      error: string | null;
+      externalId: string | null;
+      url: string | null;
+      closed: boolean;
+      closeError: string | null;
+    }>(`${base(orgId, projectId)}/${seg(destinationId)}/test-issue`, {
+      method: "POST",
+    }),
+  );
+}
+
 export async function rotateSecret(
   orgId: string,
   projectId: string,
