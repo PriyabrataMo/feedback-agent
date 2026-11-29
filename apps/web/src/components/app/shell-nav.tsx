@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -28,7 +22,14 @@ import {
 import { cn } from "cn";
 import { signOut } from "@/app/actions";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
+import {
+  plainKey,
+  setOneKeyShortcuts,
+  useOneKeyShortcuts,
+} from "@/components/app/keys";
+import { CommandCenter } from "@/components/app/command-palette";
 import { PrefetchLink } from "@/components/app/prefetch-link";
+import { INBOX, ViewsNav } from "@/components/app/saved-views";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -43,8 +44,9 @@ import { buildCrumbs } from "@/lib/crumbs";
 import { LAST_ORG_COOKIE } from "@/lib/last-org";
 import type { OrgSummary, User } from "@/lib/platform";
 import { clearQueries, keepOnlyOrg } from "@/lib/query/client";
-import { useOrg, useProjects } from "@/lib/query/hooks";
-import { parseFilter } from "@/lib/sessions-filter";
+import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
+import { Q } from "@/lib/query/queries";
+import { filterHref, parseFilter } from "@/lib/sessions-filter";
 import { fresh } from "@/lib/stale-build";
 
 type ProjectLink = { id: string; name: string };
@@ -218,6 +220,7 @@ export function SideNav({
           </li>
         ))}
       </ul>
+      <ViewsNav orgId={orgId} />
       {projects.length > 0 && (
         <div>
           <h2 className="px-2.5 pb-1.5 text-caption font-semibold tracking-wide text-muted-foreground uppercase">
@@ -264,6 +267,11 @@ export function MobileNav({
   projects: ProjectLink[];
 }) {
   const { base, links } = useNav(orgId);
+  const { views } = useApi(Q.views(orgId));
+  const triage = [
+    ...INBOX.map(({ label, filter }) => ({ id: label, name: label, filter })),
+    ...views,
+  ];
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -282,6 +290,18 @@ export function MobileNav({
             {label}
           </DropdownMenuItem>
         ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Triage and views</DropdownMenuLabel>
+          {triage.map((view) => (
+            <DropdownMenuItem
+              key={view.id}
+              render={<Link href={filterHref(orgId, view.filter)} />}
+            >
+              <span className="truncate">{view.name}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
         {projects.length > 0 && (
           <>
             <DropdownMenuSeparator />
@@ -354,40 +374,6 @@ export function Breadcrumbs({
   );
 }
 
-const typing = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-
-const SLASH_KEY = "showbug:slash-shortcut";
-const slashListeners = new Set<() => void>();
-const slashOn = () => {
-  try {
-    return localStorage.getItem(SLASH_KEY) !== "off";
-  } catch {
-    return true;
-  }
-};
-function setSlash(on: boolean) {
-  try {
-    if (on) localStorage.removeItem(SLASH_KEY);
-    else localStorage.setItem(SLASH_KEY, "off");
-  } catch {
-    // Storage blocked: the choice lasts until the page is left.
-  }
-  slashListeners.forEach((listener) => listener());
-}
-/** Whether "/" focuses the search. A one-key shortcut can be turned off, in the account menu (WCAG 2.1.4). */
-const useSlashShortcut = () =>
-  useSyncExternalStore(
-    (listener) => {
-      slashListeners.add(listener);
-      return () => slashListeners.delete(listener);
-    },
-    slashOn,
-    () => true,
-  );
-
 /**
  * Searches the sessions list (a plain GET form, so it works before hydration too). It shows what the address
  * holds, takes the "/" key, and below the lg breakpoint is an icon that opens the box over the top bar.
@@ -402,7 +388,7 @@ export function SearchBox({ orgId }: { orgId: string }) {
   );
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const slash = useSlashShortcut();
+  const slash = useOneKeyShortcuts();
 
   useEffect(() => {
     if (open) input.current?.focus();
@@ -410,14 +396,7 @@ export function SearchBox({ orgId }: { orgId: string }) {
   useEffect(() => {
     if (!slash) return;
     function onKey(event: KeyboardEvent) {
-      if (
-        event.key !== "/" ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        typing(event.target)
-      )
-        return;
+      if (event.key !== "/" || !plainKey(event)) return;
       event.preventDefault();
       setOpen(true);
       input.current?.focus();
@@ -496,7 +475,7 @@ export function SearchBox({ orgId }: { orgId: string }) {
 
 export function UserMenu({ user }: { user: User }) {
   const shown = user.name || user.email;
-  const slash = useSlashShortcut();
+  const oneKey = useOneKeyShortcuts();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -531,9 +510,11 @@ export function UserMenu({ user }: { user: User }) {
           )}
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => setSlash(!slash)}>
+        <DropdownMenuItem onClick={() => setOneKeyShortcuts(!oneKey)}>
           <Keyboard aria-hidden="true" />
-          {slash ? "Turn off the / shortcut" : "Turn on the / shortcut"}
+          {oneKey
+            ? "Turn off single-key shortcuts"
+            : "Turn on single-key shortcuts"}
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {
@@ -588,6 +569,7 @@ export function TopBar({ orgId }: { orgId: string }) {
       <Breadcrumbs org={org} projects={projects} />
       <div className="ml-auto flex items-center gap-2">
         <SearchBox orgId={org.id} />
+        <CommandCenter orgId={org.id} />
         <ThemeToggle className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]" />
         <UserMenu user={me.user} />
       </div>
