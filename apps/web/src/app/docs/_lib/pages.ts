@@ -148,9 +148,12 @@ export function docPage(href: string): DocLink {
 
 export function docMetadata(href: string): Metadata {
   const { title, description } = docPage(href);
+  const social = { title: `${title} · Showbug docs`, description };
   return {
     title: `${title} · Docs`,
     description,
     alternates: { canonical: href },
+    openGraph: { ...social, type: "article", url: href },
+    twitter: { ...social, card: "summary_large_image" },
   };
 }
