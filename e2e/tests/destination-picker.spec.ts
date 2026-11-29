@@ -1,8 +1,9 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { call, createProject } from "../support/api";
 import { act } from "../support/act";
 import { expectAccessible } from "../support/axe";
 import { expect, test } from "../support/fixtures";
+import { expectChips } from "../support/pickers";
 import { provider } from "../support/providers";
 
 const ORIGIN = "https://shop.test";
@@ -11,13 +12,6 @@ const destinationsOf = (page: Page) =>
   page.locator("section").filter({
     has: page.getByRole("heading", { name: "Destinations", exact: true }),
   });
-
-/** The chosen labels, as the removable chips under the picker show them. */
-const chips = (scope: Locator) =>
-  scope
-    .getByRole("list", { name: "Chosen labels" })
-    .getByRole("listitem")
-    .allInnerTexts();
 
 test("GitHub: search hundreds of repositories, pick labels as chips, change repository, save and reopen @local", async ({
   owner,
@@ -53,6 +47,15 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
     await expect(list).toBeHidden();
     await expect(repo).toHaveText(`${github.name}/lib-149`);
     await expect(add).toBeVisible(); // choosing did not close the dialog
+    // Opened again, the list starts on the chosen repository, far down it, not at the top.
+    await act.click(repo);
+    const chosen = list.getByRole("option", {
+      name: `${github.name}/lib-149`,
+    });
+    await expect(chosen).toHaveAttribute("aria-selected", "true");
+    await expect(chosen).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
   });
 
   await test.step("one label, then a second: each is a chip, and the list stays open until it is closed", async () => {
@@ -63,22 +66,22 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
     await expect(
       list.getByRole("option", { name: "bug", exact: true }),
     ).toHaveAttribute("aria-checked", "true");
-    expect(await chips(add)).toEqual(["bug"]);
+    await expectChips(add, ["bug"]);
     await list.getByRole("option", { name: "ux", exact: true }).click();
-    expect(await chips(add)).toEqual(["bug", "ux"]);
+    await expectChips(add, ["bug", "ux"]);
     await page.keyboard.press("Escape");
     await expect(list).toBeHidden();
     await expect(add).toBeVisible();
     await add.getByRole("button", { name: "Remove bug" }).click();
-    expect(await chips(add)).toEqual(["ux"]);
+    await expectChips(add, ["ux"]);
   });
 
   await test.step("another repository keeps the choice and starts its labels afresh", async () => {
     await act.pick(repo, `${github.name}/shop`);
     await expect(repo).toHaveText(`${github.name}/shop`);
-    expect(await chips(add)).toEqual([]);
+    await expectChips(add, []);
     await act.pick(labels, "showbug", "needs-triage");
-    expect(await chips(add)).toEqual(["showbug", "needs-triage"]);
+    await expectChips(add, ["showbug", "needs-triage"]);
     await add.getByRole("button", { name: "Add destination" }).click();
     await expect(add).toBeHidden();
   });
@@ -89,7 +92,7 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
     await expect(card.getByLabel("Repository")).toHaveText(
       `${github.name}/shop`,
     );
-    expect(await chips(card)).toEqual(["showbug", "needs-triage"]);
+    await expectChips(card, ["showbug", "needs-triage"]);
     await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
@@ -106,7 +109,7 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
       card.getByRole("status").filter({ hasText: "Saved" }),
     ).toBeVisible();
     await expect(save).toBeDisabled();
-    expect(await chips(card)).toEqual(["showbug"]);
+    await expectChips(card, ["showbug"]);
     const { destinations } = await call<{
       destinations: { config: { repo: string; labels: string[] } }[];
     }>(`/orgs/${org.id}/projects/${project.id}/integrations`, {
@@ -129,7 +132,7 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
     await expect(page.getByRole("listbox")).toBeHidden();
     await expect(picker).toHaveText(`${github.name}/api`);
     await expect(picker).toBeFocused(); // focus goes back to the picker
-    expect(await chips(card)).toEqual([]);
+    await expectChips(card, []);
     await card.getByRole("button", { name: "Save" }).click();
     await expect(
       card.getByRole("status").filter({ hasText: "Saved" }),
@@ -141,7 +144,7 @@ test("GitHub: search hundreds of repositories, pick labels as chips, change repo
     await expect(card.getByLabel("Repository")).toHaveText(
       `${github.name}/api`,
     );
-    expect(await chips(card)).toEqual([]);
+    await expectChips(card, []);
     await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
@@ -187,7 +190,7 @@ test("Linear: team, labels and project are searchable pickers, saved from the ca
   await act.pick(add.getByLabel("Team"), "Engineering");
   await expect(add.getByLabel("Team")).toHaveText("Engineering");
   await act.pick(add.getByLabel("Labels (optional)"), "Bug", "UX");
-  expect(await chips(add)).toEqual(["Bug", "UX"]);
+  await expectChips(add, ["Bug", "UX"]);
   await act.pick(add.getByLabel("Linear project (optional)"), "Web app");
   await add.getByRole("button", { name: "Add destination" }).click();
   await expect(add).toBeHidden();
@@ -197,13 +200,13 @@ test("Linear: team, labels and project are searchable pickers, saved from the ca
   await expect(card.getByLabel("Linear project (optional)")).toHaveText(
     "Web app",
   );
-  expect(await chips(card)).toEqual(["Bug", "UX"]);
+  await expectChips(card, ["Bug", "UX"]);
   const save = card.getByRole("button", { name: "Save" });
   await expect(save).toBeDisabled();
 
   // Another team starts labels and project afresh.
   await act.pick(card.getByLabel("Team"), "Operations");
-  expect(await chips(card)).toEqual([]);
+  await expectChips(card, []);
   await expect(card.getByLabel("Linear project (optional)")).toHaveText("None");
   await save.click();
   await expect(

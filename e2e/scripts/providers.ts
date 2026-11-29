@@ -5,14 +5,17 @@
  *
  *   a Linear key `lin_api_<name>` is the workspace `<name>`; a GitHub token `github_pat_<name>` is the user `<name>`.
  *   Anything containing `revoked` is refused with 401.
- *   POST /__fail      {credential, status, times, retryAfter?, message?}  answer the next `times` issue creations with
- *                     `status` and `Retry-After: <retryAfter>` (default 1; null sends none)
- *   POST /__hold      {credential, hold}           while `hold` is true, issue creations wait (unanswered) until it is false
+ *   POST /__fail      {credential, status, times, retryAfter?, message?, on?}  answer the next `times` issue creations
+ *                     (or, with `on`, GitHub's `repos` or `labels` lists) with `status` and `Retry-After: <retryAfter>`
+ *                     (default 1; null sends none)
+ *   POST /__hold      {credential, hold, on?}      while `hold` is true, issue creations (or the `on` list) wait
+ *                     (unanswered) until it is false
  *   GET  /__issues?credential=...                  the issues created with that credential (with `closed`)
  *
  * GitHub `/user/repos` is paged (`page`, `per_page`) and lists, besides `<user>/shop` and `<user>/api`, a repository the
  * token may only read (`permissions.push` false). A user whose name contains `many` also has 150 `<user>/lib-NNN`;
- * one whose name contains `noaccess` has only the read-only one.
+ * one whose name contains `noaccess` has only the read-only one, and one whose name contains `bare` also has
+ * `<user>/bare`, which has no labels.
  *
  * Linear OAuth: `POST /oauth/token` and `/oauth/revoke` answer as Linear's token endpoint does. The code `code_<name>`
  * grants the workspace `<name>`; each access token is `lin_api_<name>~<n>` (the `~<n>` only tells grants apart, the
@@ -78,8 +81,13 @@ const grantOf = (credential: string): Grant => {
   return grant;
 };
 
-/** Resolves once no hold is set for this credential. */
-const held = (credential: string) => holds.get(credential)?.until;
+/** What a failure or a hold is set on: issue creations, or one of GitHub's lists. */
+type On = "issues" | "repos" | "labels";
+const at = (credential: string, on: On = "issues") => `${credential}|${on}`;
+
+/** Resolves once no hold is set for this credential (and `on`). */
+const held = (credential: string, on?: On) =>
+  holds.get(at(credential, on))?.until;
 
 const read = (request: http.IncomingMessage) =>
   new Promise<string>((resolve) => {
@@ -98,9 +106,9 @@ const send = (
     .writeHead(status, { "content-type": "application/json", ...headers })
     .end(body === undefined ? undefined : JSON.stringify(body));
 
-/** A scripted failure for this credential's next issue creation, if one is set. */
-function failure(credential: string, response: http.ServerResponse) {
-  const next = failing.get(credential);
+/** A scripted failure for this credential's next issue creation (or `on` list), if one is set. */
+function failure(credential: string, response: http.ServerResponse, on?: On) {
+  const next = failing.get(at(credential, on));
   if (!next || next.times <= 0) return false;
   next.times -= 1;
   send(
@@ -121,10 +129,10 @@ async function control(
   if (url.pathname === "/health")
     return (send(response, 200, { ok: true }), true);
   if (url.pathname === "/__fail" && request.method === "POST") {
-    const { credential, status, times, retryAfter, message } = JSON.parse(
+    const { credential, status, times, retryAfter, message, on } = JSON.parse(
       await read(request),
     );
-    failing.set(credential, {
+    failing.set(at(credential, on), {
       status,
       times,
       retryAfter: retryAfter === undefined ? "1" : retryAfter,
@@ -133,13 +141,14 @@ async function control(
     return (send(response, 204, undefined), true);
   }
   if (url.pathname === "/__hold" && request.method === "POST") {
-    const { credential, hold } = JSON.parse(await read(request));
-    holds.get(credential)?.release();
-    holds.delete(credential);
+    const { credential, hold, on } = JSON.parse(await read(request));
+    const key = at(credential, on);
+    holds.get(key)?.release();
+    holds.delete(key);
     if (hold) {
       let release = () => {};
       const until = new Promise<void>((resolve) => (release = resolve));
-      holds.set(credential, { until, release });
+      holds.set(key, { until, release });
     }
     return (send(response, 204, undefined), true);
   }
@@ -472,6 +481,8 @@ async function github(
   if (url.pathname === "/user")
     return send(response, 200, { login: user, id: 1 });
   if (url.pathname === "/user/repos") {
+    await held(credential, "repos");
+    if (failure(credential, response, "repos")) return;
     const push = { admin: false, push: true, pull: true };
     const all = [
       {
@@ -495,6 +506,16 @@ async function github(
             permissions: push,
           }))
         : []),
+      ...(user.includes("bare")
+        ? [
+            {
+              id: 14,
+              full_name: `${user}/bare`,
+              has_issues: true,
+              permissions: push,
+            },
+          ]
+        : []),
     ];
     // A token that may push nowhere: only the read-only repository.
     if (user.includes("noaccess")) all.splice(0, all.length, all[1]!);
@@ -517,13 +538,17 @@ async function github(
   }
   const repo = /^\/repos\/([^/]+\/[^/]+)\/(labels|issues)$/.exec(url.pathname);
   if (!repo) return send(response, 404, { message: "Not Found" });
-  if (repo[2] === "labels")
+  if (repo[2] === "labels") {
+    await held(credential, "labels");
+    if (failure(credential, response, "labels")) return;
+    if (repo[1].endsWith("/bare")) return send(response, 200, []);
     return send(response, 200, [
       { name: "bug" },
       { name: "needs-triage" },
       { name: "showbug" },
       { name: "ux" },
     ]);
+  }
   if (request.method === "GET")
     return send(
       response,

@@ -81,11 +81,27 @@ export function provider(kind: "linear" | "github", tag = "") {
       const res = await fetch(`${base(kind)}/__oauth?credential=${credential}`);
       return res.json();
     },
-    /** Issue creations wait, unanswered, until `hold(false)`: what is sent meanwhile is still on its way. */
-    async hold(hold: boolean) {
+    /**
+     * Issue creations (or, with `on`, GitHub's repository or label lists) wait, unanswered, until `hold(false)`: what
+     * is sent meanwhile is still on its way.
+     */
+    async hold(hold: boolean, on?: "repos" | "labels") {
       await fetch(`${base(kind)}/__hold`, {
         method: "POST",
-        body: JSON.stringify({ credential, hold }),
+        body: JSON.stringify({ credential, hold, on }),
+      });
+    },
+    /** GitHub: the next `times` reads of the repository (or label) list are refused with `status`. */
+    async failList(on: "repos" | "labels", status: number, times = 1) {
+      await fetch(`${base(kind)}/__fail`, {
+        method: "POST",
+        body: JSON.stringify({
+          credential,
+          status,
+          times,
+          retryAfter: null,
+          on,
+        }),
       });
     },
   };
