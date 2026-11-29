@@ -2,6 +2,8 @@ import {
   MutationObserver,
   type QueryClient,
   type QueryKey,
+  hashKey,
+  partialMatchKey,
 } from "@tanstack/react-query";
 import { fresh } from "@/lib/stale-build";
 import { getQueryClient } from "./client";
@@ -14,7 +16,10 @@ type Change<T> = {
   /** Shown under "Mutations" in the devtools. */
   name: string;
   work: () => Promise<Outcome<T>>;
-  /** The reads this changes, by key prefix: refetched once the change is settled, so the screen shows the truth. */
+  /**
+   * The reads this changes, by key prefix: refetched once the change is settled, so the screen shows the truth.
+   * One that a guessed change still on its way also changes is refetched once that one is settled instead.
+   */
   invalidate?: readonly QueryKey[];
   /** Edits the cache before the server answers and returns the undo. Only where a refusal is the exception. */
   optimistic?: (client: QueryClient) => () => void;
@@ -26,18 +31,62 @@ type Change<T> = {
  * Runs a server action as a TanStack mutation. A change that cannot be guessed (a new key, a new invite) shows
  * its result when the refetch lands; one that can be (a role, a revoke) shows at once and is put back if refused.
  */
-export function change<T>({
-  name,
-  work,
-  invalidate = [],
-  optimistic,
-  quiet,
-}: Change<T>): Promise<Outcome<T>> {
-  const client = getQueryClient();
-  const refetch = () =>
-    Promise.all(
-      invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
-    );
+export function change<T>(spec: Change<T>): Promise<Outcome<T>> {
+  return changeWith(getQueryClient(), spec);
+}
+
+/** A change the server has not answered yet: what it refetches when it is settled, and when that is done. */
+type OnItsWay = {
+  guessed: boolean;
+  keys: QueryKey[];
+  refetched: Promise<unknown>;
+};
+
+const onTheirWay = new WeakMap<QueryClient, Set<OnItsWay>>();
+const overlap = (a: QueryKey, b: QueryKey) =>
+  partialMatchKey(a, b) || partialMatchKey(b, a);
+
+/** `change` on a given cache (tests use their own). */
+export function changeWith<T>(
+  client: QueryClient,
+  { name, work, invalidate = [], optimistic, quiet }: Change<T>,
+): Promise<Outcome<T>> {
+  const running = onTheirWay.get(client) ?? new Set<OnItsWay>();
+  onTheirWay.set(client, running);
+  let refetched = () => {};
+  const self: OnItsWay = {
+    guessed: !!optimistic,
+    keys: [...invalidate],
+    refetched: new Promise<void>((resolve) => (refetched = resolve)),
+  };
+  running.add(self);
+  // Server actions run one at a time: a refetch started now can be answered before a guessed change made since
+  // reaches the server, and would show the old value over that guess until it is settled too. Such a read is
+  // left to the last of those changes; the rest are refetched now.
+  const refetch = () => {
+    running.delete(self);
+    const now: QueryKey[] = [];
+    const after = new Set<OnItsWay>();
+    for (const key of self.keys) {
+      const later = [...running]
+        .reverse()
+        .find(
+          (other) => other.guessed && other.keys.some((k) => overlap(k, key)),
+        );
+      if (!later) now.push(key);
+      else {
+        if (!later.keys.some((k) => hashKey(k) === hashKey(key)))
+          later.keys.push(key);
+        after.add(later);
+      }
+    }
+    const done = Promise.all([
+      ...now.map((queryKey) => client.invalidateQueries({ queryKey })),
+      ...[...after].map((later) => later.refetched),
+    ]);
+    void done.then(refetched, refetched);
+    return done;
+  };
   return new MutationObserver<
     Outcome<T>,
     Error,
