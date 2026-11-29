@@ -26,6 +26,7 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `session-delete.spec.ts`         | Delete session from its page: Cancel deletes nothing, Confirm removes the rows, replay, media files, delivery log and the session's page, keeps its neighbour, leaves an audit event; a member has no button and the API answers 403                                                                                |
 | `onboarding.spec.ts`             | The org home's getting-started checklist: from an empty organisation, create a project, the snippet with its key, a real report ticking steps 2 and 3 with no reload, Linear connected from step 4, the first issue linked, dismiss and hide; a member never sees it; the empty sessions list points at the snippet |
 | `sdk-guards.spec.ts`             | On the wire, as the widget calls: a project's hourly session cap and per-address cap (429 `rate_limited`, `ip_limited`), and the realtime relay's guards (not an offer, a second call, no such session, an ended session)                                                                                           |
+| `table-overflow.spec.ts`         | Long titles, paths, names and addresses stay inside their cells (truncated with a tooltip, nothing drawn over the next column, no table wider than its card) in Sessions (also `?triage=new`), Members, invites, the delivery log, the audit log and Insights, at 1024 to 1920 px, light and dark                   |
 
 ### Not exercised end to end
 

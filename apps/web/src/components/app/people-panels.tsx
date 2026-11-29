@@ -125,8 +125,10 @@ export function MembersTable({
               (member.role !== "owner" || myRole === "owner");
             return (
               <TableRow key={member.userId}>
-                <TableCell className="pl-5">
-                  <span className="flex items-center gap-3">
+                {/* Takes what the other columns leave, so a long name or address truncates instead of
+                    pushing them out of the card. */}
+                <TableCell className="w-full max-w-0 pl-5">
+                  <span className="flex min-w-0 items-center gap-3">
                     <Avatar>
                       {member.pictureUrl && (
                         <AvatarImage
@@ -432,7 +434,12 @@ export function InvitePanel({
                 const open = invite.status === "pending";
                 return (
                   <TableRow key={invite.id}>
-                    <TableCell>{invite.email}</TableCell>
+                    <TableCell
+                      className="w-full max-w-0 truncate"
+                      title={invite.email}
+                    >
+                      {invite.email}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="secondary">
                         {ROLE_LABEL[invite.role]}

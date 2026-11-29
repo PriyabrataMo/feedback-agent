@@ -100,6 +100,9 @@ export function Outcome({ d }: { d: Delivery }) {
   return d.lastCode ? <>HTTP {d.lastCode}</> : null;
 }
 
+// Below 1280 px the log keeps what says whether a report landed; these stay in each row's details.
+const NARROW = "max-xl:hidden";
+
 function Details({ d }: { d: Delivery }) {
   const rows: [string, React.ReactNode][] = [
     [
@@ -120,6 +123,7 @@ function Details({ d }: { d: Delivery }) {
         {d.eventId}
       </code>,
     ],
+    ["Destination", KIND_LABEL[d.kind]],
     ["Tries", tries(d)],
     ["HTTP status", d.lastCode ?? "—"],
     ["Took", d.lastLatencyMs == null ? "—" : `${d.lastLatencyMs} ms`],
@@ -222,10 +226,10 @@ export function DeliveryLog({
                 <span className="sr-only">Details</span>
               </TableHead>
               <TableHead>When</TableHead>
-              <TableHead>Destination</TableHead>
+              <TableHead className={NARROW}>Destination</TableHead>
               <TableHead>Report</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Tries</TableHead>
+              <TableHead className={NARROW}>Tries</TableHead>
               <TableHead>Result</TableHead>
               <TableHead className="pr-5" />
             </TableRow>
@@ -254,8 +258,10 @@ export function DeliveryLog({
                     <TableCell className="whitespace-nowrap">
                       <LocalTime iso={d.createdAt} />
                     </TableCell>
-                    <TableCell>{KIND_LABEL[d.kind]}</TableCell>
-                    <TableCell className="max-w-72 truncate">
+                    <TableCell className={NARROW}>
+                      {KIND_LABEL[d.kind]}
+                    </TableCell>
+                    <TableCell className="w-full max-w-0 truncate">
                       {d.test ? (
                         <span className="inline-flex items-center gap-2">
                           <Lozenge>Test</Lozenge>
@@ -276,10 +282,12 @@ export function DeliveryLog({
                     <TableCell>
                       <Lozenge tone={tone}>{label}</Lozenge>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums">
+                    <TableCell
+                      className={`whitespace-nowrap tabular-nums ${NARROW}`}
+                    >
                       {tries(d)}
                     </TableCell>
-                    <TableCell className="max-w-80 text-sm whitespace-normal">
+                    <TableCell className="max-w-64 min-w-40 text-sm whitespace-normal [overflow-wrap:anywhere]">
                       <Outcome d={d} />
                       {d.status === "pending" &&
                       held.includes(d.destinationId) ? (

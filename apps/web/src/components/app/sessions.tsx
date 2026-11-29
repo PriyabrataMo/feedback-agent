@@ -276,7 +276,7 @@ function ReportTitle({ session }: { session: Session }) {
 }
 
 const link =
-  "min-w-0 shrink-[0.2] truncate font-medium text-foreground hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "min-w-0 truncate font-medium text-foreground hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 const MAX_BULK = 100;
 const box =
@@ -488,9 +488,10 @@ export function SessionsTable({
               )}
               <TableHead>Status</TableHead>
               <TableHead className="w-full">Report</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead>Priority</TableHead>
-              <TableHead>Assignee</TableHead>
+              {/* Fixed widths: a triage change never moves the columns, and nothing in them wraps. */}
+              <TableHead className="w-32">State</TableHead>
+              <TableHead className="w-12 2xl:w-32">Priority</TableHead>
+              <TableHead className="w-12 2xl:w-40">Assignee</TableHead>
               <TableHead className={WIDE}>Severity</TableHead>
               <TableHead className={WIDE}>Project</TableHead>
               <TableHead>Reporter</TableHead>
@@ -547,14 +548,15 @@ export function SessionsTable({
                   <TableCell>
                     <SessionStatusDot status={s.status} compact={WORD} />
                   </TableCell>
-                  {/* max-w-0 with w-full: this column takes what the others leave, and truncates inside it. */}
-                  <TableCell className="w-full max-w-0">
-                    <div className="flex min-w-0 items-baseline gap-2">
-                      <PrefetchLink href={href} className={link}>
+                  {/* max-w-0 with w-full: this column takes what the others leave, and clips inside it. The title
+                      shrinks last: the path only gets what the title leaves, and is dropped when the column is narrow. */}
+                  <TableCell className="w-full max-w-0 overflow-hidden">
+                    <div className="@container flex min-w-0 items-baseline gap-2">
+                      <PrefetchLink href={href} className={link} title={title}>
                         <ReportTitle session={s} />
                       </PrefetchLink>
                       <span
-                        className="max-w-[30%] min-w-0 truncate text-muted-foreground"
+                        className="hidden min-w-16 flex-1 basis-0 truncate text-muted-foreground @xs:block"
                         title={s.url}
                       >
                         {s.url ? path(s.url) : "Unknown page"}
@@ -570,7 +572,7 @@ export function SessionsTable({
                       compact={WORD}
                     />
                   </TableCell>
-                  <TableCell className="max-w-36">
+                  <TableCell className="max-w-40">
                     <Assignee
                       members={members}
                       id={s.assigneeId}
