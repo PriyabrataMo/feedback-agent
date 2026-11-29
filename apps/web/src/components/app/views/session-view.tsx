@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   ListSkeleton,
   PageHeader,
@@ -22,14 +23,46 @@ import {
   TicketLinks,
   hasTickets,
 } from "@/components/integrations/ticket-links";
-import { SessionPlayback } from "@/components/session-playback";
+import { SessionComments } from "@/components/insights/session-comments";
+import { SessionPlayback, type Playhead } from "@/components/session-playback";
 import { normalizeSteps } from "@/components/session-playback/timeline";
 import type { SessionDetail } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
+import { FACET_LABEL, parseMoment, type SessionEnv } from "@/lib/insights";
 import { atLeast } from "@/lib/platform";
 import { useApi, useOrg } from "@/lib/query/hooks";
 import { Q, seg } from "@/lib/query/queries";
 import { titleOf } from "@/lib/session-text";
+
+/** What the snippet and the server knew about where the report came from, in a fixed order. */
+const ENV_ROWS: [keyof SessionEnv, string][] = [
+  ["browser", FACET_LABEL.browser],
+  ["os", FACET_LABEL.os],
+  ["device", FACET_LABEL.device],
+  ["viewport", "Viewport"],
+  ["language", "Language"],
+  ["release", FACET_LABEL.release],
+  ["environment", FACET_LABEL.environment],
+  ["host", "Host"],
+  ["page", FACET_LABEL.page],
+];
+
+/** The Comments tab, bound to this session: a stable component, so the tab keeps its draft across renders. */
+function useCommentsTab(orgId: string, sessionId: string) {
+  return useMemo(
+    () =>
+      function CommentsTab(playhead: Playhead) {
+        return (
+          <SessionComments
+            orgId={orgId}
+            sessionId={sessionId}
+            playhead={playhead}
+          />
+        );
+      },
+    [orgId, sessionId],
+  );
+}
 
 function Detail({
   label,
@@ -78,6 +111,11 @@ export function SessionView({
   // Replay data comes through this site, which adds the signed-in user's credentials server-side.
   const bff = `/api/bff/orgs/${seg(org.id)}/sessions/${seg(session.id)}`;
   const reporter = session.endUser;
+  const params = useSearchParams();
+  const startAtMs = parseMoment(params.get("t"));
+  const { comments } = useApi(Q.comments(org.id, session.id));
+  const Comments = useCommentsTab(org.id, session.id);
+  const env = ENV_ROWS.filter(([key]) => session.env?.[key]);
 
   const time = duration(session.startedAt, session.endedAt);
   const title = titleOf(session);
@@ -205,6 +243,17 @@ export function SessionView({
           </Detail>
         </dl>
       </Section>
+      {env.length > 0 && (
+        <Section title="Environment">
+          <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {env.map(([key, label]) => (
+              <Detail key={key} label={label}>
+                <span className="break-all">{session.env?.[key]}</span>
+              </Detail>
+            ))}
+          </dl>
+        </Section>
+      )}
       <details className="group rounded-card border border-border bg-card">
         <summary className="cursor-pointer rounded-card px-5 py-4 text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Raw page context and model usage
@@ -267,6 +316,9 @@ export function SessionView({
         context={session.context}
         summary={summary}
         details={details}
+        comments={Comments}
+        commentCount={comments.length}
+        startAtMs={startAtMs}
       />
     </>
   );

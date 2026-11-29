@@ -21,6 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { FACETS, FACET_LABEL } from "@/lib/insights";
 import type { Member, Session, TriagePatch } from "@/lib/platform";
 import { changes } from "@/lib/query/changes";
 import { usePrefetchHref } from "@/lib/query/hooks";
@@ -201,6 +202,17 @@ export function SessionFilters({
       {select("filter-priority", "Priority", "priority", PRIORITY)}
       {select("filter-status", "Status", "status", STATUS)}
       {select("filter-range", "Created", "range", RANGE)}
+      {FACETS.filter((name) => params.get(name)).map((name) => (
+        <Button
+          key={name}
+          variant="outline"
+          disabled={!ready}
+          onClick={() => set(name, "")}
+        >
+          <X aria-hidden="true" />
+          {FACET_LABEL[name]}: {params.get(name)}
+        </Button>
+      ))}
       {q && (
         <Button
           variant="outline"
@@ -216,7 +228,10 @@ export function SessionFilters({
           Clear filters
         </Button>
       )}
-      {narrowed && <SaveViewButton orgId={orgId} filter={filter} />}
+      {/* A saved view keeps the list's own filters; the environment chips are not among them. */}
+      {narrowed && !filter.facets && (
+        <SaveViewButton orgId={orgId} filter={filter} />
+      )}
       {pending && (
         <p className="pb-2 text-sm text-muted-foreground">Updating…</p>
       )}

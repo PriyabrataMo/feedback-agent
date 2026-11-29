@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
+  BarChart3,
   BookOpen,
   Check,
   ChevronRight,
@@ -152,6 +153,12 @@ function useNav(orgId: string) {
       label: "Sessions",
       icon: PlayCircle,
       match: ["/sessions"],
+    },
+    {
+      href: `${base}/insights`,
+      label: "Insights",
+      icon: BarChart3,
+      match: ["/insights"],
     },
     {
       href: `${base}/members`,
@@ -383,8 +390,13 @@ export function SearchBox({ orgId }: { orgId: string }) {
   const q = params.get("q") ?? "";
   // The filters in the address travel with the search (hidden fields: it is still a plain form), so a search
   // narrows the list that is on screen instead of starting over.
-  const kept = Object.entries(parseFilter((name) => params.get(name))).filter(
-    ([name]) => name !== "q",
+  const { facets, ...filter } = parseFilter((name) => params.get(name));
+  const kept: [string, string][] = [
+    ...Object.entries(filter),
+    ...Object.entries(facets ?? {}),
+  ].filter(
+    (entry): entry is [string, string] =>
+      entry[0] !== "q" && typeof entry[1] === "string",
   );
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);

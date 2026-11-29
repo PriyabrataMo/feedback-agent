@@ -4,6 +4,7 @@ const SECTION: Record<string, string> = {
   "": "Projects",
   projects: "Projects",
   sessions: "Sessions",
+  insights: "Insights",
   members: "Members",
   settings: "Settings",
 };
@@ -27,6 +28,8 @@ export function buildCrumbs(
     crumbs.push({ label: "API tokens" });
   } else if (section === "settings" && id === "integrations") {
     crumbs.push({ label: "Integrations" });
+  } else if (section === "settings" && id === "notifications") {
+    crumbs.push({ label: "Notifications" });
   } else if (section === "projects" && id) {
     const label = projects.find((p) => p.id === id)?.name ?? "Project";
     if (sub === "integrations") {

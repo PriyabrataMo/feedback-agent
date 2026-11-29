@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ExternalLink, Webhook } from "lucide-react";
+import { ExternalLink, Hash, Webhook } from "lucide-react";
 import { toast } from "sonner";
 import { startConnect } from "@/app/dashboard/[orgId]/settings/integrations/actions";
 import { CopyButton } from "@/components/app/copy";
@@ -394,6 +394,85 @@ function NewWebhook({ ids, events }: { ids: Ids; events: string[] }) {
   );
 }
 
+/** A Slack channel: its incoming webhook URL (sealed, never shown again) and which reports it gets. */
+function NewSlack({ ids }: { ids: Ids }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
+      <DialogTrigger render={<Button />}>Add Slack</DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Post reports to Slack</DialogTitle>
+          <DialogDescription>
+            In Slack, add the Incoming Webhooks app to the channel and copy its
+            webhook URL. It is encrypted here and never shown again.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setError(null);
+            start(async () => {
+              const result = await changes.createSlack(
+                ids.orgId,
+                ids.projectId,
+                String(form.get("url") ?? "").trim(),
+                form.get("minSeverity") === "high" ? "high" : "any",
+              );
+              if (!result.ok) return setError(result.error);
+              setOpen(false);
+              toast.success("Slack added");
+            });
+          }}
+        >
+          <Field id="slack-url" label="Webhook URL" error={error}>
+            {(control) => (
+              <Input
+                {...control}
+                name="url"
+                type="url"
+                autoComplete="off"
+                placeholder="https://hooks.slack.com/services/…"
+                required
+              />
+            )}
+          </Field>
+          <div className="space-y-1">
+            <Label htmlFor="slack-min">Post</Label>
+            <select
+              id="slack-min"
+              name="minSeverity"
+              className={`${selectClass} w-full`}
+              defaultValue="any"
+            >
+              <option value="any">Every report</option>
+              <option value="high">Only high and critical reports</option>
+            </select>
+          </div>
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button type="submit" disabled={pending}>
+              {pending ? "Saving…" : "Add Slack"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const NEW = "new";
 
 /**
@@ -601,7 +680,7 @@ export function AddCards({
     );
   };
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {card("linear")}
       {card("github")}
       <ProviderCard
@@ -610,6 +689,13 @@ export function AddCards({
         icon={<Webhook aria-hidden="true" className="size-4" />}
       >
         <NewWebhook ids={ids} events={providers.webhook.events} />
+      </ProviderCard>
+      <ProviderCard
+        title="Slack"
+        body="Post each finished report to a channel, with its severity, summary and a link to the replay."
+        icon={<Hash aria-hidden="true" className="size-4" />}
+      >
+        <NewSlack ids={ids} />
       </ProviderCard>
     </div>
   );

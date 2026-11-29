@@ -2,6 +2,7 @@
 
 import { notFound } from "next/navigation";
 import {
+  useQuery,
   useQueryClient,
   useSuspenseInfiniteQuery,
   useSuspenseQuery,
@@ -75,3 +76,8 @@ export const usePrefetchHref = () => {
   const client = useQueryClient();
   return (href: string) => prefetchHref(client, href);
 };
+
+/** The same read without suspending: undefined until it lands, and stays undefined if it fails (an optional extra). */
+export function useApiIfAny<T>(q: Query<T>): T | undefined {
+  return useQuery(options(q)).data;
+}

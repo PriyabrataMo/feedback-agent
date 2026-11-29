@@ -1,6 +1,11 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import type {
+  Comment,
+  NotificationPreferences,
+  NotificationSwitch,
+} from "@/lib/insights";
 import {
   errorMessage,
   messageFor,
@@ -373,4 +378,62 @@ export async function deleteView(orgId: string, viewId: string) {
     });
     return null;
   });
+}
+
+// ---- Comments on a session -------------------------------------------------------------------
+
+const comments = (orgId: string, sessionId: string) =>
+  `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/comments`;
+
+/** `atMs` pins it to a moment of the recording; `mentions` are member ids picked from the members list. */
+export async function createComment(
+  orgId: string,
+  sessionId: string,
+  body: { body: string; atMs: number | null; mentions: string[] },
+) {
+  return attempt(() =>
+    authed<Comment>(comments(orgId, sessionId), { method: "POST", body }),
+  );
+}
+
+export async function updateComment(
+  orgId: string,
+  sessionId: string,
+  commentId: string,
+  body: { body?: string; mentions?: string[] },
+) {
+  return attempt(() =>
+    authed<Comment>(`${comments(orgId, sessionId)}/${seg(commentId)}`, {
+      method: "PATCH",
+      body,
+    }),
+  );
+}
+
+export async function deleteComment(
+  orgId: string,
+  sessionId: string,
+  commentId: string,
+) {
+  return attempt(async () => {
+    await authed(`${comments(orgId, sessionId)}/${seg(commentId)}`, {
+      method: "DELETE",
+    });
+    return null;
+  });
+}
+
+// ---- Notifications ---------------------------------------------------------------------------
+
+/** The signed-in member's own switches; only the ones sent change. */
+export async function updateNotificationPrefs(
+  orgId: string,
+  preferences: Partial<Record<NotificationSwitch, boolean>>,
+) {
+  return attempt(() =>
+    authed<NotificationPreferences>(
+      `/orgs/${seg(orgId)}/notifications/preferences`,
+      { method: "PUT", body: preferences },
+    ),
+  );
 }

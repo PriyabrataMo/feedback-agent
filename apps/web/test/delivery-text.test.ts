@@ -64,3 +64,15 @@ test("an audit action reads as a sentence, and the code stays the tooltip's busi
   expect(describeAction("api_token.created")).toBe("API token created");
   expect(describeAction("integration.tested")).toBe("Integration tested");
 });
+
+test("a Slack failure reads in words", () => {
+  expect(friendlyError("slack returned HTTP 404 (no_service)")).toMatch(
+    /no longer accepts this webhook/,
+  );
+  expect(friendlyError("slack returned HTTP 500")).toBe(
+    "Slack answered with an error (HTTP 500).",
+  );
+  expect(friendlyError("slack request failed: ConnectError")).toBe(
+    "Showbug could not reach Slack.",
+  );
+});

@@ -1,3 +1,4 @@
+import { FACETS, type Facet } from "@/lib/insights";
 import type { Session } from "@/lib/platform";
 import {
   PRIORITIES,
@@ -31,6 +32,8 @@ export type SessionFilter = {
   q?: string;
   /** Newest first is the default and is not written down. */
   order?: "asc";
+  /** An exact environment value (`?browser=Chrome`), as the Insights breakdowns link to. */
+  facets?: Partial<Record<Facet, string>>;
 };
 
 /** One page of the list, as the API answers it. `total` is on the first page only. */
@@ -43,6 +46,7 @@ export type SessionPage = {
 
 export const PAGE_SIZE = 50;
 export const MAX_SEARCH = 100;
+export const MAX_FACET = 200;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 type Read = (name: string) => string | string[] | null | undefined;
@@ -65,7 +69,15 @@ export function parseFilter(read: Read): SessionFilter {
     .replace(/\p{Cc}/gu, "")
     .trim()
     .slice(0, MAX_SEARCH);
+  const facets: Partial<Record<Facet, string>> = {};
+  for (const name of FACETS) {
+    const value = get(name)
+      .replace(/\p{Cc}/gu, "")
+      .slice(0, MAX_FACET);
+    if (value) facets[name] = value;
+  }
   return {
+    ...(Object.keys(facets).length > 0 && { facets }),
     ...(ID.test(project) && { project }),
     ...(status && { status }),
     ...(triage && { triage }),
@@ -98,7 +110,8 @@ export const isNarrowed = (f: SessionFilter) =>
     f.assignee ||
     f.priority ||
     f.range ||
-    f.q,
+    f.q ||
+    f.facets,
   );
 
 /**
@@ -114,6 +127,8 @@ export function sessionsQuery(filter: SessionFilter, now = Date.now()): string {
   if (filter.priority) params.set("priority", filter.priority);
   if (filter.q) params.set("q", filter.q);
   if (filter.order) params.set("order", filter.order);
+  for (const [name, value] of Object.entries(filter.facets ?? {}))
+    params.set(name, value);
   if (filter.range) {
     const since = now - Number(filter.range) * 86_400_000;
     params.set("from", new Date(since - (since % 60_000)).toISOString());
@@ -146,4 +161,5 @@ export const FILTER_KEYS = [
 
 /** Whether two filters narrow the list the same way: a saved view is "open" when the address holds exactly it. */
 export const sameFilter = (a: SessionFilter, b: SessionFilter) =>
-  FILTER_KEYS.every((key) => (a[key] ?? "") === (b[key] ?? ""));
+  FILTER_KEYS.every((key) => (a[key] ?? "") === (b[key] ?? "")) &&
+  !a.facets === !b.facets;

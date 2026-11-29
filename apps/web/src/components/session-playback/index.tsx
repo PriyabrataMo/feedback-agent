@@ -29,6 +29,18 @@ type Props = {
   /** What the Summary and Details tabs hold (the page knows them; the player does not). */
   summary: React.ReactNode;
   details: React.ReactNode;
+  /** The Comments tab: given the playhead, so a comment can be pinned to the moment and clicked to seek there. */
+  comments?: React.ComponentType<Playhead>;
+  commentCount?: number;
+  /** A moment to open at (`?t=` on a comment's link), in milliseconds from the start. */
+  startAtMs?: number | null;
+};
+
+export type Playhead = {
+  currentMs: number;
+  playing: boolean;
+  canSeek: boolean;
+  onJump: (ms: number, play: boolean) => void;
 };
 
 type Load =
@@ -37,7 +49,8 @@ type Load =
   | { state: "empty" }
   | { state: "ready" };
 
-type TabId = "summary" | "transcript" | "console" | "network" | "details";
+type TabId =
+  "summary" | "transcript" | "console" | "network" | "comments" | "details";
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
 const DEFAULT_VIEWPORT = { width: 1100, height: 800 };
@@ -51,6 +64,9 @@ export function SessionPlayback({
   context,
   summary,
   details,
+  comments: Comments,
+  commentCount = 0,
+  startAtMs = null,
 }: Props) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [events, setEvents] = useState<ReplayEvent[]>([]);
@@ -65,7 +81,11 @@ export function SessionPlayback({
   const [mounted, setMounted] = useState(false);
   const [view, setView] = useState<"replay" | "video">("replay");
   const [tab, setTab] = useState<TabId>(
-    transcript.length > 0 ? "transcript" : "summary",
+    startAtMs !== null && Comments
+      ? "comments"
+      : transcript.length > 0
+        ? "transcript"
+        : "summary",
   );
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [maxHeight, setMaxHeight] = useState(480);
@@ -371,6 +391,9 @@ export function SessionPlayback({
     { id: "transcript", label: "Transcript", count: transcript.length },
     { id: "console", label: "Console", count: consoleCount },
     { id: "network", label: "Network", count: networkCount },
+    ...(Comments
+      ? [{ id: "comments" as const, label: "Comments", count: commentCount }]
+      : []),
     { id: "details", label: "Details" },
   ];
 
@@ -383,7 +406,16 @@ export function SessionPlayback({
         behavior: "smooth",
       });
   };
-  const playhead = { currentMs, playing, canSeek, onJump: jump };
+  const playhead: Playhead = { currentMs, playing, canSeek, onJump: jump };
+
+  // A link to a moment (`?t=`) seeks there once, as soon as the player can.
+  const openedAtRef = useRef(false);
+  useEffect(() => {
+    if (openedAtRef.current || startAtMs === null || !canSeek) return;
+    if (!mounted && mediaUrl === null) return;
+    openedAtRef.current = true;
+    seek(startAtMs);
+  }, [startAtMs, canSeek, mounted, mediaUrl, seek]);
 
   // Space plays and pauses, the arrow keys skip 5 s: while the picture itself has focus.
   function onPlayerKey(event: React.KeyboardEvent) {
@@ -595,6 +627,7 @@ export function SessionPlayback({
               {...playhead}
             />
           )}
+          {tab === "comments" && Comments && <Comments {...playhead} />}
           {tab === "details" && <div className="space-y-6">{details}</div>}
         </TabPanel>
       </div>
