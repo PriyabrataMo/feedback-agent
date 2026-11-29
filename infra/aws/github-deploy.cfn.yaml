@@ -237,8 +237,8 @@ Resources:
                 Resource:
                   Fn::Sub: arn:aws:s3:::${BucketName}/deploy/prod/*
 
-  # LEGACY, migration only: the old shared role, unchanged, present only while KeepLegacyRole is "true". It trusts all
-  # three environments and may run any shell command through AWS-RunShellScript. Once the per-environment repository
+  # LEGACY, migration only: the old shared role, as it runs today, present only while KeepLegacyRole is "true". It trusts all
+  # three environments in both subject forms (the immutable form was added by hand on 29 Nov to unblock deploys) and may run any shell command through AWS-RunShellScript. Once the per-environment repository
   # variables are set and a deploy has worked, update the stack with KeepLegacyRole=false (the default) to delete it,
   # then remove this block, the parameter, the KeepLegacy condition and the RoleArn output.
   DeployRole:
@@ -263,6 +263,9 @@ Resources:
                   - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:dev"
                   - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:preprod"
                   - Fn::Sub: "repo:${GitHubOwner}/${GitHubRepo}:environment:prod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:dev"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:preprod"
+                  - Fn::Sub: "repo:${GitHubOwner}@${GitHubOwnerId}/${GitHubRepo}@${GitHubRepoId}:environment:prod"
       Policies:
         - PolicyName: deploy
           PolicyDocument:
