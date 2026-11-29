@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { INDEXABLE } from "./src/lib/site";
 
 const nextConfig: NextConfig = {
   // For the container on the EC2 box (infra/aws/server/web.Dockerfile). Vercel ignores it.
@@ -26,6 +27,8 @@ const nextConfig: NextConfig = {
             key: "Permissions-Policy",
             value: "camera=(), geolocation=(), payment=(), usb=()",
           },
+          // app., dev. and preprod. duplicate the public site: keep them out of search results.
+          ...(INDEXABLE ? [] : [{ key: "X-Robots-Tag", value: "noindex" }]),
         ],
       },
       {
