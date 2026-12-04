@@ -92,6 +92,14 @@ def check_limits_patch(value: object) -> dict[str, int]:
     return patch
 
 
+# --- The public demo ---------------------------------------------------------------------------------
+
+# A project marked `public_demo` (docs/public-demo.md) runs under these whatever its stored limits say: anyone on
+# the internet can start one of its sessions, so each visitor address gets a few, and each report is short.
+DEMO_MAX_SESSION_SECONDS: Final = 90
+DEMO_SESSIONS_PER_IP_HOUR: Final = 2
+DEMO_SESSIONS_PER_IP_DAY: Final = 5
+
 # --- SDK protocol -----------------------------------------------------------------------------------
 
 # What one session may consume in total. The SDK sends one segment and one chunk every 5 s and retries a

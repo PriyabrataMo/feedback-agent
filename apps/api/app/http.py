@@ -9,6 +9,7 @@ from starlette.datastructures import State
 
 from . import logs
 from .projects import Project
+from .tenancy.limits import DEMO_MAX_SESSION_SECONDS, DEMO_SESSIONS_PER_IP_HOUR
 from .tenancy.origins import origin_allowed
 
 
@@ -86,15 +87,21 @@ async def authenticate_sdk(request: Request) -> Authed:
         raise ApiError(401, "invalid_key", origin if await origin_known(state, origin) else None)
     if not origin or not origin_allowed(origin, found.allowed_origins):
         raise await origin_refused(state, origin)
+    demo = found.public_demo  # the demo's limits hold whatever its stored ones say
     project = Project(
         id=found.project_id,
         public_key=found.public_key,
         allowed_origins=found.allowed_origins,
-        max_session_seconds=found.max_session_seconds,
+        max_session_seconds=min(found.max_session_seconds, DEMO_MAX_SESSION_SECONDS)
+        if demo
+        else found.max_session_seconds,
         max_sessions_per_hour=found.max_sessions_per_hour,
         max_sessions_per_month=found.max_sessions_per_month,
-        max_sessions_per_ip_hour=found.max_sessions_per_ip_hour,
+        max_sessions_per_ip_hour=min(found.max_sessions_per_ip_hour, DEMO_SESSIONS_PER_IP_HOUR)
+        if demo
+        else found.max_sessions_per_ip_hour,
         org_id=found.org_id,
+        public_demo=demo,
     )
     return Authed(project, origin)
 

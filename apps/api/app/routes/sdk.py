@@ -24,8 +24,10 @@ from ..ratelimit import address_key, hash_ip
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
+from ..tenancy import demo
 from ..tenancy.deletion import UPLOAD_URL_SECONDS
 from ..tenancy.limits import (
+    DEMO_SESSIONS_PER_IP_DAY,
     MEDIA_CHUNK_MAX_BYTES,
     SESSION_MAX_EVENT_BYTES,
     SESSION_MAX_EVENT_SEGMENTS,
@@ -116,13 +118,28 @@ async def _recording_session(
     return session
 
 
-async def _admit(request: Request, store: Recordings, project: Project, origin: str) -> None:
+def _address(request: Request) -> str | None:
+    """The hash a client address is limited under, or None for this machine in development (it is every caller)."""
+    settings = request.app.state.settings
+    host = request.client.host if request.client else ""
+    if not settings.is_production and host in LOOPBACK:
+        return None
+    salt = f"sessions:{settings.ip_hash_salt or settings.dev_storage_secret}"
+    return hash_ip(address_key(host), salt)
+
+
+async def _admit(
+    request: Request, store: Recordings, project: Project, origin: str, subject: str | None
+) -> None:
     """
     Refuses a session start that would break a limit: the project's own, then the organisation's and the
     platform's daily ceilings (the spend ceiling: it fails closed, with no way to raise it from a page), and
     last, one of this client address's slots. The counts are read before the slot is taken, so a refusal
     never uses one up. The ceilings are read, not claimed: a few starts racing for the last place may
     overshoot by about as many.
+
+    The public demo has a daily ceiling of its own in place of the platform's (its sessions are not counted there,
+    so it can never refuse a customer), and a daily limit per address on top of the hourly one.
     """
     settings = request.app.state.settings
     if await store.recent_count(timedelta(hours=1)) >= project.max_sessions_per_hour:
@@ -130,16 +147,19 @@ async def _admit(request: Request, store: Recordings, project: Project, origin: 
     monthly = project.max_sessions_per_month
     if monthly is not None and await store.recent_count(timedelta(days=30)) >= monthly:
         raise ApiError(429, "rate_limited", origin)
-    if await store.org_count(DAY) >= settings.org_daily_sessions:
+    if project.public_demo:
+        if await store.recent_count(DAY) >= settings.demo_daily_sessions:
+            raise ApiError(503, "demo_busy", origin)
+    elif await store.org_count(DAY) >= settings.org_daily_sessions:
         raise ApiError(429, "org_daily_limit", origin)
-    if await store.platform_count(DAY) >= settings.platform_daily_sessions:
+    elif await store.platform_count(DAY) >= settings.platform_daily_sessions:
         raise ApiError(503, "capacity", origin)
-    host = request.client.host if request.client else ""
-    if settings.is_production or host not in LOOPBACK:
-        salt = f"sessions:{settings.ip_hash_salt or settings.dev_storage_secret}"
-        subject = hash_ip(address_key(host), salt)
-        if not await store.claim_address(subject, project.max_sessions_per_ip_hour):
-            raise ApiError(429, "ip_limited", origin)
+    if subject is None:
+        return
+    if project.public_demo and await store.address_count(subject, DAY) >= DEMO_SESSIONS_PER_IP_DAY:
+        raise ApiError(429, "ip_limited", origin)
+    if not await store.claim_address(subject, project.max_sessions_per_ip_hour):
+        raise ApiError(429, "ip_limited", origin)
 
 
 @router.post("")
@@ -151,11 +171,23 @@ async def create_session(request: Request):
     body = await read_json(request)
     session_id = new_session_id()
     store = recordings_for(state, project)
+    subject = _address(request)
+    extra: dict | None = None
+    view_token: str | None = None
+    if project.public_demo:
+        host = request.client.host if request.client else ""
+        if not await demo.check_challenge(
+            state.ticket_http, state.settings.turnstile_secret, body.get("challenge"), host
+        ):
+            raise ApiError(403, "challenge_failed", origin)
+        view_token, view_hash = demo.new_view_token()
+        # Out of the platform's count, the address's hash for its daily limit, the hash of the visitor's token.
+        extra = {"demo": True, "ip_hash": subject or "local", "view_token_hash": view_hash}
 
     # Reserve the quota slot (a row) before the slow provider call, under a lock, so concurrent
     # creates can't all pass the check. A provider failure releases the slot.
     async with _quota_lock(project.id):
-        await _admit(request, store, project, origin)
+        await _admit(request, store, project, origin, subject)
         # Everything an organisation stores sits under its id, so one prefix is one tenant.
         url = mask_url(body.get("url"))
         user_agent = request.headers.get("user-agent", "")[:512]
@@ -166,6 +198,7 @@ async def create_session(request: Request):
             end_user=_clean_user(body.get("user")),
             realtime_provider=state.realtime.name,
             env=facets.session_env(user_agent, url, body.get("env")),
+            extra=extra,
         )
 
     try:
@@ -179,15 +212,14 @@ async def create_session(request: Request):
     sdk_keys = getattr(state, "sdk_keys", None)
     if project.org_id and sdk_keys is not None:
         await sdk_keys.touch(project.public_key, datetime.now(UTC))
-    return jsend(
-        {
-            "sessionId": session_id,
-            "maxSessionSeconds": project.max_session_seconds,
-            "realtime": client.to_api(),
-        },
-        201,
-        origin,
-    )
+    created = {
+        "sessionId": session_id,
+        "maxSessionSeconds": project.max_session_seconds,
+        "realtime": client.to_api(),
+    }
+    if view_token is not None:
+        created["viewToken"] = view_token  # the visitor's key to their own report (routes/demo.py)
+    return jsend(created, 201, origin)
 
 
 @router.post("/{session_id}/realtime")

@@ -67,12 +67,14 @@ class Recordings(Protocol):
         end_user: dict | None,
         realtime_provider: str,
         env: dict | None = None,
+        extra: dict | None = None,
     ) -> Session: ...
     async def delete(self, id: str) -> None: ...
     async def get(self, id: str) -> Session | None: ...
     async def recent_count(self, since: timedelta) -> int: ...
     async def org_count(self, since: timedelta) -> int: ...
     async def platform_count(self, since: timedelta) -> int: ...
+    async def address_count(self, subject: str, since: timedelta) -> int: ...
     async def claim_address(self, subject: str, limit: int) -> bool: ...
     async def count_up(self, id: str, counter: str, limit: int, by: int = 1) -> bool: ...
     async def end(
@@ -108,6 +110,7 @@ class MongoSessions:
         end_user: dict | None,
         realtime_provider: str,
         env: dict | None = None,
+        extra: dict | None = None,
     ) -> Session:
         row: dict[str, Any] = {
             "_id": id,
@@ -131,6 +134,8 @@ class MongoSessions:
         }
         if env:
             row["env"] = env
+        if extra:  # a demo session's marks (routes/sdk.py): never one of the fields above
+            row |= {k: v for k, v in extra.items() if k not in row}
         await self._rows.insert_one(row)
         return session_of({**row, "project_id": self._scope.project_id})
 
@@ -151,9 +156,20 @@ class MongoSessions:
         return await self._org_rows.count({"started_at": {"$gte": self._now - since}})
 
     async def platform_count(self, since: timedelta) -> int:
-        """Sessions every organisation started since then: the platform's spend ceiling counts these."""
+        """
+        Sessions every organisation started since then: the platform's spend ceiling counts these. The public demo's
+        are not counted: they have a ceiling of their own, so demo traffic can never refuse a customer.
+        """
         sessions = self._mongo.system("session_budget").coll("sessions")
-        return await sessions.count({"started_at": {"$gte": self._now - since}})
+        return await sessions.count(
+            {"started_at": {"$gte": self._now - since}, "demo": {"$ne": True}}
+        )
+
+    async def address_count(self, subject: str, since: timedelta) -> int:
+        """This project's sessions started since then from one client address (its hash, kept on demo sessions)."""
+        return await self._rows.count(
+            {"started_at": {"$gte": self._now - since}, "ip_hash": subject}
+        )
 
     async def claim_address(self, subject: str, limit: int) -> bool:
         """
@@ -271,6 +287,7 @@ class LocalSessions:
         end_user: dict | None,
         realtime_provider: str,
         env: dict | None = None,
+        extra: dict | None = None,
     ) -> Session:
         return self._store.create(
             id=id,
@@ -297,6 +314,9 @@ class LocalSessions:
         return 0
 
     async def platform_count(self, since: timedelta) -> int:
+        return 0
+
+    async def address_count(self, subject: str, since: timedelta) -> int:
         return 0
 
     async def claim_address(self, subject: str, limit: int) -> bool:
