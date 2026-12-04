@@ -17,6 +17,7 @@ import {
   MONGODB_URI,
   MONGO_PORT,
   OWN_STACK,
+  PUBLIC_DEMO,
   WEB_PORT,
 } from "./support/env";
 import { scryptHash } from "./support/password";
@@ -81,6 +82,10 @@ const api = {
   GITHUB_APP_CLIENT_ID: GITHUB_APP.clientId,
   GITHUB_APP_CLIENT_SECRET: GITHUB_APP.clientSecret,
   GITHUB_APP_WEBHOOK_SECRET: GITHUB_APP.webhookSecret,
+  // The public demo's org, project and fixed key (scripts/api.sh, docs/public-demo.md).
+  E2E_PUBLIC_DEMO_OWNER: PUBLIC_DEMO.owner,
+  E2E_PUBLIC_DEMO_ORIGIN: BASE_URL,
+  E2E_PUBLIC_DEMO_KEY: PUBLIC_DEMO.key,
   E2E_API_PORT: String(API_PORT),
   E2E_MONGO_PORT: String(MONGO_PORT),
   E2E_MONGODB_DB: DB_NAME,
@@ -93,7 +98,7 @@ const web = {
   APP_URL: BASE_URL,
   GOOGLE_CLIENT_ID: "",
   GOOGLE_CLIENT_SECRET: "",
-  DEMO_PUBLIC_KEY: "",
+  DEMO_PUBLIC_KEY: PUBLIC_DEMO.key,
   // The landing page's waitlist route writes to MongoDB itself, into the database the API's waitlist uses.
   MONGODB_URI: MONGODB_URI ?? "",
   MONGODB_DB: `${DB_NAME}_waitlist`,

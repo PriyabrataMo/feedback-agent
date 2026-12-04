@@ -9,4 +9,9 @@ rm -rf .data/api
 mkdir -p .data/api
 
 cd ../apps/api
+# The public demo (docs/public-demo.md), made with the same command an environment uses.
+if [ -n "${E2E_PUBLIC_DEMO_OWNER:-}" ]; then
+  DEMO_SETUP_KEY="$E2E_PUBLIC_DEMO_KEY" uv run --frozen python -m app.cli demo-setup \
+    "$E2E_PUBLIC_DEMO_OWNER" "$E2E_PUBLIC_DEMO_ORIGIN"
+fi
 exec uv run --frozen uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$E2E_API_PORT"
