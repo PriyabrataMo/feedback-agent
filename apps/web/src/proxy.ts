@@ -1,21 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { sessionToken } from "@/lib/cookies";
+import { demoEnabled } from "@/lib/demo-enabled";
 import { isIndexable } from "@/lib/site";
 
 const DEMO = /^\/demo(\/|$)/;
 const SIGNED_IN = /^\/(dashboard(\/|$)|onboarding$)/;
 
 /**
- * - /demo is the stand-in customer app. In production it exists only when DEMO_PUBLIC_KEY names a project key.
+ * - /demo is the public demo (docs/public-demo.md). In production it exists only when DEMO_PUBLIC_KEY names the demo
+ *   project's key and PUBLIC_API_URL says where the API is.
  * - /dashboard and /onboarding need a session. This is only the optimistic check (is there a cookie at
  *   all); every page and action still has the API verify the token.
  */
 function gate(request: NextRequest): NextResponse {
   const { pathname, search } = request.nextUrl;
   if (DEMO.test(pathname)) {
-    return process.env.NODE_ENV === "production" && !process.env.DEMO_PUBLIC_KEY
-      ? new NextResponse(null, { status: 404 })
-      : NextResponse.next();
+    return demoEnabled(process.env)
+      ? NextResponse.next()
+      : new NextResponse(null, { status: 404 });
   }
   if (SIGNED_IN.test(pathname) && !sessionToken(request.cookies)) {
     const login = new URL("/login", request.url);

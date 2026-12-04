@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Brand } from "@/components/app/brand";
+import { DemoCta } from "@/components/landing/demo-cta";
 import { LinkButton } from "@/components/app/link-button";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
 import { DocNav, MobileDocNav } from "./_components/doc-nav";
@@ -26,6 +28,9 @@ export default function DocsLayout({
             <span className="font-medium">Docs</span>
           </div>
           <div className="flex items-center gap-2">
+            <Suspense>
+              <DemoCta className="rounded-md px-2 py-1 text-sm font-medium underline-offset-4 hover:underline" />
+            </Suspense>
             <ThemeToggle />
             <LinkButton href="/dashboard" size="sm">
               Dashboard
