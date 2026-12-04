@@ -361,14 +361,31 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const endPath = `/sessions/${sessionId}/end`;
   const endBody = () => ({ transcript, context: opts.getContext(), usage });
 
-  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
+  // The tab is closing before /end got through (before Done, or while saving): tell the server anyway, so the
+  // report still becomes a ticket. The body must fit a keepalive request: drop the full logs, then keep only the
+  // newest entries of everything else, fewer each round, until it does.
   const onPageHide = () => {
-    if (endPromise) return;
     const body = endBody();
     let json = JSON.stringify(body);
-    if (bytes(json) > MAX_UNLOAD_BYTES) {
-      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
-      json = JSON.stringify({ ...body, context });
+    for (
+      let n = 256;
+      bytes(json) > MAX_UNLOAD_BYTES && n >= 0;
+      n = n ? n >> 1 : -1
+    ) {
+      const newest = <T>(list: T[]) => list.slice(Math.max(0, list.length - n));
+      const c = body.context;
+      json = JSON.stringify({
+        ...body,
+        transcript: newest(body.transcript),
+        context: {
+          consoleLogs: [],
+          networkRequests: [],
+          consoleErrors: newest(c.consoleErrors),
+          failedRequests: newest(c.failedRequests),
+          clicks: newest(c.clicks),
+          navigations: newest(c.navigations),
+        },
+      });
     }
     void api(endPath, json, { keepalive: true }).catch(() => {});
   };
@@ -378,7 +395,6 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     if (endPromise) return endPromise;
     endPromise = (async () => {
       onStatus("uploading");
-      removeEventListener("pagehide", onPageHide);
       clearTimeout(capTimer);
       clearInterval(frameTimer);
       clearInterval(eventTimer);
@@ -407,6 +423,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
       for (let attempt = 0; ; attempt++) {
         try {
           await api(endPath, endBody());
+          removeEventListener("pagehide", onPageHide);
           const notes = [
             reason === "timeout" && "The session time limit was reached.",
             uploadFailures && "Part of the recording could not be uploaded.",
@@ -416,8 +433,10 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           onStatus("done", notes || undefined);
           return;
         } catch {
-          if (attempt === 2)
+          if (attempt === 2) {
+            removeEventListener("pagehide", onPageHide);
             return onStatus("error", "We couldn't send your report.");
+          }
           await sleep(1000 * 2 ** attempt);
         }
       }
