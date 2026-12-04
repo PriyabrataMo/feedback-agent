@@ -30,7 +30,7 @@ from ..tickets.linear import LinearSink
 from ..tickets.sanitize import clean_line
 from ..worker.settings import TicketSettings
 from ..worker.summarize import SummaryUnavailable
-from . import connections, github, slack, webhook
+from . import connections, github, public_demo, slack, webhook
 from .connections import CONNECTION_SECRETS
 from .destinations import RATE_PER_MINUTE, SECRETS, open_
 from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
@@ -306,6 +306,11 @@ class DeliveryWorker:
         except slack.Skipped as skip:
             fields = {"status": "cancelled", "done_at": now, "last_error": skip.reason}
             await self._settle(views, doc, fields, "skipped")
+            if isinstance(skip, public_demo.Flagged):
+                await views.coll("sessions").update_one(
+                    {"_id": doc["session_id"], "ticket_status": {"$ne": "created"}},
+                    {"$set": {"ticket_status": "skipped", "ticket_skip_reason": "moderation"}},
+                )
         except TicketError as exc:
             await self._fail(views, doc, dest, exc, _ms(started))
         except Exception as exc:
@@ -340,6 +345,14 @@ class DeliveryWorker:
             return await self._linear(conn, config, draft), 200
         if dest["kind"] == "github":
             assert draft is not None and conn is not None
+            if session is not None and await self._public_demo(doc):
+                draft = replace(draft, body_markdown=public_demo.public_body(session, draft))
+                await public_demo.moderate(
+                    self._client,
+                    self._tickets,
+                    f"{draft.title}\n\n{draft.body_markdown}",
+                    production=self._services.settings.is_production,
+                )
             sink = github.GitHubSink(
                 self._client,
                 await self._github_token(conn, config),
@@ -431,6 +444,15 @@ class DeliveryWorker:
         return await self._github.token(
             str(conn["config"]["installation_id"]), config.get("repo_id")
         )
+
+    async def _public_demo(self, doc: dict[str, Any]) -> bool:
+        """Whether the report is the public demo's (docs/public-demo.md): its issue is public, so it is written for that."""
+        project = await (
+            self._mongo.org(OrgScope.of_row(doc))
+            .coll("projects")
+            .find_one({"_id": doc["project_id"]}, projection={"public_demo": 1})
+        )
+        return bool(project and project.get("public_demo") is True)
 
     async def _connection(self, doc: dict[str, Any], dest: dict[str, Any]) -> dict[str, Any] | None:
         if not dest.get("connection_id"):
