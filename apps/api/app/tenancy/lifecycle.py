@@ -58,6 +58,17 @@ def retention_days(org: Mapping[str, Any]) -> int:
     return min(max(chosen, MIN_RETENTION_DAYS), MAX_RETENTION_DAYS)
 
 
+def retention_hours(org: Mapping[str, Any]) -> int | None:
+    """
+    An operator's retention in hours, for the public demo's org only (`demo-setup`, docs/public-demo.md): shorter
+    than any owner can choose. None for every other org.
+    """
+    hours = org.get("retention_hours")
+    if isinstance(hours, bool) or not isinstance(hours, int) or hours < 1:
+        return None
+    return min(hours, MIN_RETENTION_DAYS * 24)
+
+
 def retention_view(org: Mapping[str, Any]) -> dict[str, Any]:
     """What the dashboard's settings page needs: the value, the choices an owner has, whether an operator set one
     outside them (`custom`), and the grace period of a deletion (so the screen never states a number of its own)."""
@@ -249,7 +260,8 @@ async def expire(services: Services, doc: Mapping[str, Any]) -> bool:
     if org is None or org["status"] != "active":
         return True
     days = retention_days(org)
-    cutoff = services.clock.now() - timedelta(days=days)
+    hours = retention_hours(org)
+    cutoff = services.clock.now() - (timedelta(hours=hours) if hours else timedelta(days=days))
     sessions = services.mongo.org(scope).coll("sessions")
     stop = time.monotonic() + EXPIRE_BUDGET
     erased = objects = 0
@@ -279,7 +291,11 @@ async def expire(services: Services, doc: Mapping[str, Any]) -> bool:
             actor_type="system",
             action="sessions.expired",
             at=services.clock.now(),
-            meta={"count": erased, "objects": objects, "retention_days": days},
+            meta={
+                "count": erased,
+                "objects": objects,
+                **({"retention_hours": hours} if hours else {"retention_days": days}),
+            },
         )
     return not more
 
@@ -382,6 +398,30 @@ async def queue_expiry(services: Services, now: datetime) -> int:
         last = page[-1]["_id"]
 
 
+async def queue_hourly_expiry(services: Services, now: datetime) -> int:
+    """The orgs whose retention is in hours (the public demo's) expire every hour, not once a day."""
+    found = await (
+        services.mongo.system("purge_discovery")
+        .coll("orgs")
+        .find(
+            {"status": "active", "retention_hours": {"$exists": True}},
+            limit=PAGE,
+            projection={"_id": 1},
+        )
+    )
+    return sum(
+        [
+            await _queue(
+                services,
+                "purge_discovery",
+                {"org_id": r["_id"]},
+                expire_job(r["_id"], now, hourly=True),
+            )
+            for r in found
+        ]
+    )
+
+
 class Scheduler:
     """Asks for the lifecycle work that is due. One per worker process, ticked every few minutes."""
 
@@ -392,7 +432,11 @@ class Scheduler:
     async def tick(self) -> int:
         """How many jobs this put on the queue. Expiry is asked for once a day: its keys carry the date."""
         services, now = self._services, self._services.clock.now()
-        queued = await abandon_stale(services, now) + await queue_purges(services, now)
+        queued = (
+            await abandon_stale(services, now)
+            + await queue_purges(services, now)
+            + await queue_hourly_expiry(services, now)
+        )
         if (today := f"{now:%Y%m%d}") != self._expired_on:
             queued += await queue_expiry(services, now)
             self._expired_on = today

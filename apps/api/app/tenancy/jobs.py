@@ -70,8 +70,13 @@ def finalize_job(
     return new_job("finalize", f"finalize:{session_id}", now, session_id=session_id, delay=delay)
 
 
-def expire_job(org_id: str, now: datetime) -> dict[str, Any]:
-    return new_job("expire", f"expire:{org_id}:{now:%Y%m%d}", now)  # once a day
+def expire_job(org_id: str, now: datetime, *, hourly: bool = False) -> dict[str, Any]:
+    # Once a day; once an hour for an org whose retention is counted in hours (the public demo's).
+    return new_job(
+        "expire",
+        f"expire:{org_id}:{now:%Y%m%d%H}" if hourly else f"expire:{org_id}:{now:%Y%m%d}",
+        now,
+    )
 
 
 def purge_job(org_id: str, now: datetime) -> dict[str, Any]:
