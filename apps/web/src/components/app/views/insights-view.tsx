@@ -158,7 +158,9 @@ function DeliveryHealth({
       </dl>
       {delivery.problems.length === 0 ? (
         <p className="text-body text-muted-foreground">
-          Every integration is delivering.
+          {delivery.succeeded + delivery.failed + delivery.pending === 0
+            ? "Nothing was sent to an integration in this period."
+            : "Every integration is delivering."}
         </p>
       ) : (
         <ul className="space-y-2">
