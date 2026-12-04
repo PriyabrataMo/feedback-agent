@@ -132,3 +132,35 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("the hero's buttons keep their labels on one line, from a small laptop to a desktop", async ({
+  page,
+}) => {
+  for (const path of ["/", "/for/saas-product-teams"])
+    for (const width of [390, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const main = page.locator("main").first();
+      for (const name of ["Join the waitlist", "See an example report"]) {
+        const button = main.getByRole("link", { name }).first();
+        await expect(button).toBeVisible();
+        // One line of text: a wrapped label made a two-line button beside one-line ones.
+        const lines = await button.evaluate((el) => {
+          const style = getComputedStyle(el);
+          const content =
+            el.clientHeight -
+            parseFloat(style.paddingTop) -
+            parseFloat(style.paddingBottom);
+          return Math.round(content / parseFloat(style.lineHeight));
+        });
+        expect(lines, `${name} on ${path} at ${width} px`).toBeLessThanOrEqual(
+          1,
+        );
+        // And it is inside the window.
+        const box = (await button.boundingBox())!;
+        expect(box.x + box.width, `${name} at ${width} px`).toBeLessThanOrEqual(
+          width,
+        );
+      }
+    }
+});
