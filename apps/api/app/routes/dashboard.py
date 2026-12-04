@@ -232,7 +232,8 @@ async def change_role(
         status=204,
         destructive=True,
         description="Also revokes the API tokens that person made. Anyone may remove themselves "
-        "(leave); removing someone else needs an admin. The last owner cannot be removed.",
+        "(leave); removing someone else needs an admin. The last owner cannot be removed, and an API "
+        "token cannot remove an owner, even the owner who made it.",
     ),
 )
 async def remove_member(
