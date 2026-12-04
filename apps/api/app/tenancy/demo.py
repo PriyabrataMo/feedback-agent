@@ -175,10 +175,9 @@ async def setup(
     )
     key = made["keys"][0]["publicKey"]
     if public_key is not None:
-        await (
-            services.mongo.project(project_scope)
-            .coll("project_keys")
-            .update_one({"public_key": key}, {"$set": {"public_key": public_key}})
-        )
+        # Keys are immutable: the chosen one is a key of its own, and the default is revoked.
+        chosen = {**projects._key_doc("Test stack", services.clock.now()), "public_key": public_key}
+        await services.mongo.project(project_scope).coll("project_keys").insert_one(chosen)
+        await projects.revoke_key(services, actor, access, made["id"], made["keys"][0]["id"])
         key = public_key
     return {"orgId": scope.org_id, "projectId": made["id"], "publicKey": key}

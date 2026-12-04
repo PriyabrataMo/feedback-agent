@@ -440,6 +440,16 @@ async def test_setup_makes_the_demo_project_with_its_limits_and_a_key_that_works
     app = build_app(services, realtime)
     async with caller(app) as client:
         assert "viewToken" in (await start(client, made["publicKey"])).json()
+    # A test stack's fixed key: made once, then reported as it is.
+    fixed = await demo.setup(services, "qa@northwind.test", ORIGIN, public_key="pk_fixed_demo")
+    assert fixed["publicKey"] == "pk_fixed_demo"
+    assert (
+        await demo.setup(services, "qa@northwind.test", ORIGIN, public_key="pk_fixed_demo") == fixed
+    )
+    keys = world.raw["project_keys"]
+    assert await keys.count_documents({"project_id": fixed["projectId"], "status": "active"}) == 1
+    async with caller(app) as client:
+        assert "viewToken" in (await start(client, "pk_fixed_demo")).json()
     with pytest.raises(ValueError):
         await demo.setup(
             replace(services, settings=replace(services.settings, environment="production")),
