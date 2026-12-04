@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import { DemoCta } from "@/components/landing/demo-cta";
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
 import { WaitlistForm } from "@/components/landing/waitlist-form";
 import {
@@ -418,6 +420,9 @@ export default function Home() {
                 >
                   See an example report
                 </a>
+                <Suspense>
+                  <DemoCta className="inline-flex min-h-12 items-center justify-center rounded-lg px-2 py-3 font-semibold underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60" />
+                </Suspense>
               </div>
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-sb-soft">
                 Email is all you need. Want the details first?{" "}

@@ -94,6 +94,10 @@ class Settings:
     # length. Each environment counts its own database. 0 stops new sessions.
     org_daily_sessions: int = 200
     platform_daily_sessions: int = 500
+    # The public demo project (docs/public-demo.md): its own daily ceiling, outside the platform's, so demo traffic
+    # can never refuse a customer. Cloudflare Turnstile is checked before a demo session starts when its secret is set.
+    demo_daily_sessions: int = 50
+    turnstile_secret: str | None = field(default=None, repr=False)
     # Salt of the hash that stands in for a client address in the per-address session limit. It is the waitlist's
     # salt (WAITLIST_IP_SALT) when one is set, so one secret salts both; without it DEV_STORAGE_SECRET does.
     ip_hash_salt: str | None = field(default=None, repr=False)
@@ -181,6 +185,8 @@ class Settings:
             ),
             org_daily_sessions=max(0, int(os.environ.get("ORG_DAILY_SESSIONS") or 200)),
             platform_daily_sessions=max(0, int(os.environ.get("PLATFORM_DAILY_SESSIONS") or 500)),
+            demo_daily_sessions=max(0, int(os.environ.get("DEMO_DAILY_SESSIONS") or 50)),
+            turnstile_secret=_opt("TURNSTILE_SECRET_KEY"),
             ip_hash_salt=_opt("WAITLIST_IP_SALT"),
             finalize_drops_sources=(os.environ.get("FINALIZE_DROP_SOURCES") or "").strip().lower()
             in ("1", "on", "true", "yes"),

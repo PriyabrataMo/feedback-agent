@@ -40,6 +40,7 @@ class KeyedProject:
     max_sessions_per_hour: int
     max_sessions_per_month: int
     max_sessions_per_ip_hour: int
+    public_demo: bool = False
 
 
 class _Cache[V]:
@@ -100,6 +101,7 @@ class SdkKeys:
             max_sessions_per_hour=limits.max_sessions_per_hour,
             max_sessions_per_month=limits.max_sessions_per_month,
             max_sessions_per_ip_hour=limits.max_sessions_per_ip_hour,
+            public_demo=project.get("public_demo") is True,
         )
 
     async def touch(self, public_key: str, at: datetime) -> None:

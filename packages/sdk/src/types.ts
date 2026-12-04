@@ -76,7 +76,14 @@ export type SessionOptions = {
   onStatus: (status: SessionStatus, detail?: string) => void;
   onTranscript: (segment: TranscriptSegment) => void;
   /** The API has accepted the session: how long it may run, for the loader's clock. */
-  onStarted?: (info: { maxSeconds: number }) => void;
+  onStarted?: (info: {
+    maxSeconds: number;
+    sessionId: string;
+    /** Only for the public demo: the visitor's key to their own report. */
+    viewToken?: string;
+  }) => void;
+  /** The public demo's Turnstile token, read as the session starts (data-challenge on the script tag). */
+  challenge?: () => string | undefined;
 };
 
 export type SessionHandle = {

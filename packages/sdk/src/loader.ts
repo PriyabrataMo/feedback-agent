@@ -38,6 +38,12 @@ if (!publicKey || !scriptUrl) {
 } else {
   // The API lives on its own origin (FastAPI); data-api overrides the default of the script's own origin.
   const apiBase = script?.dataset.api?.replace(/\/$/, "") || scriptUrl.origin;
+  // data-demo: the public demo page (showbugai.com/demo) hears how its visitor's report goes, as window events.
+  const demo = script?.dataset.demo !== undefined;
+  const tell = (detail: Record<string, unknown>) => {
+    if (demo)
+      window.dispatchEvent(new CustomEvent("showbug:demo", { detail }));
+  };
   // data-mask-all-text on the script tag hides all page text, not just form fields (docs/privacy).
   const maskAttr = script?.dataset.maskAllText;
   const maskAllText = maskAttr !== undefined && maskAttr !== "false";
@@ -353,6 +359,7 @@ if (!publicKey || !scriptUrl) {
       if (wasDisabled && !doneBtn.disabled && root.activeElement === panel)
         doneBtn.focus();
       else if (hadDone && doneBtn.disabled) panel.focus();
+      if (status === "done" || status === "error") tell({ type: status });
       if (status === "done") {
         // The panel gives way to a plain "sent" screen, which stays long enough to be read.
         live.hidden = true;
@@ -384,7 +391,11 @@ if (!publicKey || !scriptUrl) {
         markOwn: own.markOwn,
         onStatus: setStatus,
         onTranscript: addLine,
-        onStarted: ({ maxSeconds }) => (limit = maxSeconds),
+        onStarted: ({ maxSeconds, sessionId, viewToken }) => {
+          limit = maxSeconds;
+          if (viewToken) tell({ type: "started", sessionId, viewToken });
+        },
+        challenge: () => script?.dataset.challenge || undefined,
       });
     } catch (err) {
       for (const t of [...screen.getTracks(), ...mic.getTracks()]) t.stop();
@@ -394,6 +405,7 @@ if (!publicKey || !scriptUrl) {
       };
       // Back to the first screen with the reason and the button to try again, not a panel that vanishes.
       refuse(refusalMessage(status, code));
+      tell({ type: "refused", status, code });
       return;
     }
     if (ending) void handle.end("user");

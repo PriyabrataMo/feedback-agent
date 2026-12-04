@@ -94,8 +94,10 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     sessionId: string;
     maxSessionSeconds: number;
     realtime: ClientSessionInfo;
+    viewToken?: string;
   }>("/sessions", {
     url: maskUrl(location.href),
+    challenge: opts.challenge?.(),
     user: opts.user,
     // What the server cannot see for itself; it reads the browser and OS from the User-Agent.
     env: {
@@ -106,7 +108,11 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     },
   });
   const { sessionId } = created;
-  opts.onStarted?.({ maxSeconds: created.maxSessionSeconds });
+  opts.onStarted?.({
+    maxSeconds: created.maxSessionSeconds,
+    sessionId,
+    viewToken: created.viewToken,
+  });
 
   // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
   // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.

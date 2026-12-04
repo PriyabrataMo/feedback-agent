@@ -67,3 +67,12 @@ export const DEMO = {
 export const DATA_DIR = path.join(__dirname, "..", ".data");
 export const CLIP = path.join(DATA_DIR, "clip.webm");
 export const SESSION_COOKIE = "sb_session";
+
+/**
+ * The public demo of the suite's own stack: scripts/api.sh makes its org, project and key (app.cli demo-setup)
+ * before the API starts, and the web app embeds this key on /demo.
+ */
+export const PUBLIC_DEMO = {
+  owner: "e2e-public-demo@showbug.test",
+  key: "pk_e2e_public_demo",
+};

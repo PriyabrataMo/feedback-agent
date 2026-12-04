@@ -6,6 +6,8 @@ Operator commands:
   python -m app.cli adopt-connections                          run migration 0007's backfill again (idempotent)
   python -m app.cli restore-org <org_id>                       bring back an organisation that is waiting to be purged
   python -m app.cli set-retention <org_id> <days>              keep an organisation's sessions longer (10 to 365 days)
+  python -m app.cli demo-setup <owner_email> <origin> [hours]   make the public demo's org, project and key
+                                                               (docs/public-demo.md); its sessions go after `hours` (24)
 """
 
 import asyncio
@@ -80,6 +82,29 @@ async def set_retention(org_id: str, days: str) -> None:
     print(f"{org_id}: sessions are kept for {view['retentionDays']} days")
 
 
+async def demo_setup(email: str, origin: str, hours: str = "24") -> None:
+    from .tenancy import demo
+    from .tenancy.errors import DomainError
+
+    if not hours.isdigit():
+        sys.exit("hours must be a whole number")
+    async with open_services(Settings.from_env()) as services:
+        try:
+            made = await demo.setup(
+                services,
+                email,
+                origin,
+                retention_hours=int(hours),
+                # Test stacks only (refused in production): the fixed key their web app was started with.
+                public_key=os.environ.get("DEMO_SETUP_KEY") or None,
+            )
+        except (ValueError, DomainError) as exc:
+            sys.exit(f"demo-setup: {exc}")
+    print(f"DEMO_ORG_ID={made['orgId']}")
+    print(f"DEMO_PROJECT_ID={made['projectId']}")
+    print(f"DEMO_PUBLIC_KEY={made['publicKey']}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["gen-key"]:
@@ -94,5 +119,7 @@ if __name__ == "__main__":
         asyncio.run(restore_org(args[1]))
     elif len(args) == 3 and args[0] == "set-retention":
         asyncio.run(set_retention(args[1], args[2]))
+    elif len(args) in (3, 4) and args[0] == "demo-setup":
+        asyncio.run(demo_setup(*args[1:]))
     else:
         sys.exit(__doc__)

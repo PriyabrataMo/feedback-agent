@@ -317,11 +317,17 @@ test("an integrations action says why it was refused in the integrations' own wo
   ).toBe("Error: boom");
 });
 
-test("/demo is gone from a production build that names no demo key, and needs no session where it is there", () => {
+test("/demo is gone from a production build that names no demo key or API, and needs no session where it is there", () => {
   const demo = () => proxy(new NextRequest("http://localhost/demo/checkout"));
-  setEnv({ NODE_ENV: "production", DEMO_PUBLIC_KEY: undefined });
+  setEnv({
+    NODE_ENV: "production",
+    DEMO_PUBLIC_KEY: undefined,
+    PUBLIC_API_URL: "https://api.example.com",
+  });
   expect(demo().status).toBe(404);
-  setEnv({ DEMO_PUBLIC_KEY: "pk_demo_123456" });
+  setEnv({ DEMO_PUBLIC_KEY: "pk_demo_123456", PUBLIC_API_URL: undefined });
+  expect(demo().status).toBe(404); // the page would have no API to reach
+  setEnv({ PUBLIC_API_URL: "https://api.example.com" });
   expect(demo().headers.get("x-middleware-next")).toBe("1");
   setEnv({ NODE_ENV: "development", DEMO_PUBLIC_KEY: undefined });
   expect(demo().headers.get("x-middleware-next")).toBe("1");

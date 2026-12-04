@@ -131,6 +131,11 @@ async def _find_or_create(
     raise DomainError("conflict", status=409)
 
 
+async def find_or_create(services: Services, email: str) -> dict[str, Any]:
+    """The user with this address, made if there is none: an operator's command (`demo-setup`) names its owner."""
+    return await _find_or_create(services, None, email, None)
+
+
 async def sign_in_google(
     services: Services, id_token: object, nonce: object
 ) -> tuple[str, dict[str, Any]]:

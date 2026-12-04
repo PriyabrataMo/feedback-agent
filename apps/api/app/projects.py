@@ -31,6 +31,8 @@ class Project:
     ticket_sink: SinkConfig | None = None
     # The organisation that owns the project. None only for the built-in dev project, which has none.
     org_id: str | None = None
+    # The public no-signup demo (docs/public-demo.md): tighter limits, its own daily ceiling, a public report view.
+    public_demo: bool = False
 
 
 class ProjectRegistry:

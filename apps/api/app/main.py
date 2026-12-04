@@ -23,6 +23,7 @@ from .realtime.openai import OpenAIProvider
 from .routes import (
     comments,
     dashboard,
+    demo,
     device,
     insights,
     integrations,
@@ -180,5 +181,6 @@ def create_app(
         app.include_router(device.router)
         app.include_router(views.router)
         app.include_router(mcp.router)
+        app.include_router(demo.router)
         install_openapi(app)
     return app
