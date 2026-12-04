@@ -311,11 +311,55 @@ test.describe("session detail", () => {
     await expect(
       page.getByText("Recording", { exact: true }).first(),
     ).toBeVisible();
+    // The Summary tab, open first, says why it is empty instead of showing an empty box.
+    await expect(
+      page
+        .getByRole("tabpanel")
+        .getByText(
+          "Still recording. The summary is written when the report ends.",
+        ),
+    ).toBeVisible();
     await page.getByRole("tab", { name: "Details" }).click();
     await expect(page.getByText("Still recording")).toBeVisible();
     await expect(
       page.getByText("A ticket is drafted when the recording ends."),
     ).toBeVisible();
+  });
+
+  test("every tab of the report panel is in view, at 1024, 1280 and 1440 px @local", async ({
+    owner,
+    db,
+  }) => {
+    const id = await richSession(owner, db);
+    const { page } = owner;
+    for (const width of [1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${owner.dash}/sessions/${id}`);
+      const list = page.getByRole("tablist", { name: "Report" });
+      const tabs = list.getByRole("tab");
+      // Summary, Transcript, Console, Network, Comments, Details.
+      await expect(tabs).toHaveCount(6);
+      const box = (await list.boundingBox())!;
+      // Nothing hidden behind a sideways scroll: a scrolled row hid Comments and Details with no sign of them.
+      expect(
+        await list.evaluate((el) => el.scrollWidth - el.clientWidth),
+        `${width} px`,
+      ).toBeLessThanOrEqual(0);
+      for (const tab of await tabs.all()) {
+        const t = (await tab.boundingBox())!;
+        expect(
+          t.x,
+          `${await tab.textContent()} at ${width} px`,
+        ).toBeGreaterThanOrEqual(box.x);
+        expect(
+          t.x + t.width,
+          `${await tab.textContent()} at ${width} px`,
+        ).toBeLessThanOrEqual(box.x + box.width + 0.5);
+      }
+      // The last one opens with a click, where it is.
+      await tabs.last().click();
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+    }
   });
 
   test("a session that does not exist is not found, and nothing fails in the console", async ({

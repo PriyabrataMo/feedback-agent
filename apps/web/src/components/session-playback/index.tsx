@@ -501,7 +501,7 @@ export function SessionPlayback({
                   {(load.state === "loading" || (ready && !mounted)) &&
                     "Loading replay events…"}
                   {load.state === "empty" &&
-                    "No replay was recorded for this session (fewer than two DOM events or no page snapshot)."}
+                    "No replay was recorded for this session. The transcript and the recording, if any, still show what happened."}
                   {load.state === "error" &&
                     `Replay unavailable: ${load.message}`}
                 </div>
