@@ -416,6 +416,12 @@ These routes are not about one organisation's members, so each row says who is c
 
 - `PUT /api/v1/storage/{key:path}`: Stands in for S3's presigned URLs outside production, where it does not exist.
 
+## Not true yet
+
+The tables say what should happen. These cells do not hold until their fix is merged:
+
+- `DELETE /members/{user_id} (yourself)` as **Owner's token**: an owner's token removes the owner who made it (`204`) when the organisation has another owner. Fixed on `fix/access-token-owner-leave`.
+
 ## What an answer never contains
 
 Checked on every allowed cell above:

@@ -1463,6 +1463,29 @@ def _short(cell: Cell) -> str:
     return str(cell.status) if _PLAIN.get(cell.status) == cell.code else str(cell)
 
 
+# Cells the API answers wrongly today: (route id, caller) -> (the branch that fixes it, what happens instead). The
+# tables say what should happen. Each fix has a test of its own that fails without it; the cell here is expected to
+# fail until that branch is merged, and its entry is then deleted.
+KNOWN_BUGS: Final[dict[tuple[str, str], tuple[str, str]]] = {
+    ("DELETE /members/{user_id} (yourself)", "token-of-owner"): (
+        "fix/access-token-owner-leave",
+        "an owner's token removes the owner who made it (`204`) when the organisation has another owner",
+    ),
+}
+
+
+def _known() -> list[str]:
+    if not KNOWN_BUGS:
+        return []
+    out = [
+        "## Not true yet\n",
+        "The tables say what should happen. These cells do not hold until their fix is merged:\n",
+    ]
+    for (route_id, level), (branch, instead) in KNOWN_BUGS.items():
+        out.append(f"- `{route_id}` as **{LEVEL_TITLES[level]}**: {instead}. Fixed on `{branch}`.")
+    return [*out, ""]
+
+
 def _row(cells: list[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
@@ -1515,7 +1538,7 @@ def render() -> str:
             out.append("")
             out.extend(notes)
         out.append("")
-    out.extend([_NEVER, _USAGE, _CLI])
+    out.extend([*_known(), _NEVER, _USAGE, _CLI])
     return "\n".join(out).rstrip("\n") + "\n"
 
 

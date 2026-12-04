@@ -28,7 +28,17 @@ import access_matrix as matrix
 import httpx
 import pytest
 import pytest_asyncio
-from access_matrix import LEVELS, ORG_ROUTES, PEOPLE, ROUTES, Case, OrgRoute, Route, expected
+from access_matrix import (
+    KNOWN_BUGS,
+    LEVELS,
+    ORG_ROUTES,
+    PEOPLE,
+    ROUTES,
+    Case,
+    OrgRoute,
+    Route,
+    expected,
+)
 from app_kit import (
     MemoryStorage,
     RecordingEmail,
@@ -561,17 +571,12 @@ _USUAL = {
     "comment_id": "own_comment",
     "destination_id": "webhook",
 }
-# Cells the API answers wrongly today. Each is fixed on a branch of its own, with a test there that fails without
-# the fix; the cell passes once that is merged, and its entry here is then deleted.
-KNOWN_BUGS = {
-    ("DELETE /members/{user_id} (yourself)", "token-of-owner"): "fix/access-token-owner-leave: "
-    "an owner's token removes its own owner (204), though a token never touches an owner",
-}
 
 
 def _cell(route: OrgRoute, level: str) -> Any:
     known = KNOWN_BUGS.get((route.id, level))
-    marks = [pytest.mark.xfail(reason=known, strict=False)] if known else []
+    reason = f"{known[0]}: {known[1]}" if known else ""
+    marks = [pytest.mark.xfail(reason=reason, strict=False)] if known else []
     return pytest.param(route, level, id=f"{route.id} as {level}", marks=marks)
 
 
