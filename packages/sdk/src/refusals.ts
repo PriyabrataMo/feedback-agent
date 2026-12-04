@@ -5,6 +5,8 @@ const BY_CODE: Record<string, string> = {
   org_daily_limit:
     "Reporting is unavailable for today on this site. Please try again tomorrow.",
   capacity: "Reporting is at capacity right now. Please try again later.",
+  demo_busy: "The demo is busy right now. Please try again later.",
+  challenge_failed: "Please complete the check on the page, then try again.",
   origin_not_allowed:
     "This site isn't allowed to send reports. The site owner can add it in Showbug.",
 };
