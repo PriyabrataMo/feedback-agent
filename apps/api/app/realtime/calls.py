@@ -10,8 +10,12 @@ own limit (the shutdown hang-up covers an orderly restart, not a crash).
 
 import asyncio
 import logging
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 from . import RealtimeProvider
+
+type OnEnd = Callable[[], Coroutine[Any, Any, None]]
 
 
 class CallReaper:
@@ -23,27 +27,30 @@ class CallReaper:
         retry_delays: tuple[float, ...] = (1.0, 3.0),
     ):
         self._provider, self._log, self._retry_delays = provider, log, retry_delays
-        self._open: dict[
-            str, tuple[str, asyncio.TimerHandle]
-        ] = {}  # session id -> (call id, timer)
+        # session id -> (call id, timer, what to run once it is hung up: counting its seconds)
+        self._open: dict[str, tuple[str, asyncio.TimerHandle, OnEnd | None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def watch(self, session_id: str, call_id: str, seconds: float) -> None:
-        """Hang the session's call up after `seconds`, or sooner through `hang_up`."""
+    def watch(
+        self, session_id: str, call_id: str, seconds: float, on_end: OnEnd | None = None
+    ) -> None:
+        """Hang the session's call up after `seconds`, or sooner through `hang_up`; then run `on_end` once."""
         self.hang_up(session_id)
         timer = asyncio.get_running_loop().call_later(max(0.0, seconds), self.hang_up, session_id)
-        self._open[session_id] = (call_id, timer)
+        self._open[session_id] = (call_id, timer, on_end)
 
     def hang_up(self, session_id: str) -> None:
         """End the session's call now, if it has one. Returns at once: the provider is told in the background."""
         entry = self._open.pop(session_id, None)
         if entry is None:
             return
-        call_id, timer = entry
+        call_id, timer, on_end = entry
         timer.cancel()
-        task = asyncio.get_running_loop().create_task(self._end(call_id))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        loop = asyncio.get_running_loop()
+        for work in (self._end(call_id), *([on_end()] if on_end else [])):
+            task: asyncio.Task[None] = loop.create_task(work)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
     def pending(self) -> list[str]:
         """The sessions whose call is still being watched."""
