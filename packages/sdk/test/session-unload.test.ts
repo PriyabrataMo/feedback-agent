@@ -176,3 +176,30 @@ test("the /end sent as the tab closes fits the browser's keepalive limit on an e
   // What is kept is the newest: the errors just before the tab closed.
   expect(context.consoleErrors.at(-1)?.message).toStartWith("TypeError 49:");
 });
+
+test("when the last of the recording is still uploading at /end, the end user is told part of it was lost", async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  // Only the 30 s upload drain passes at once; every other wait keeps its length.
+  globalThis.setTimeout = ((fn: () => void, ms?: number) =>
+    realSetTimeout(fn, ms === 30_000 ? 0 : ms)) as typeof setTimeout;
+  const statuses: [string, string | undefined][] = [];
+  try {
+    const session = await runSession({
+      apiBase: "https://api.example",
+      publicKey: "pk_test",
+      user: null,
+      screen: new FakeStream([track("video")]) as never,
+      mic: new FakeStream([track("audio")]) as never,
+      getContext: emptyContext,
+      onStatus: (status, detail) => statuses.push([status, detail]),
+      onTranscript: () => {},
+    });
+    await session.end("user");
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  expect(statuses.at(-1)).toEqual([
+    "done",
+    "Part of the recording could not be uploaded.",
+  ]);
+});

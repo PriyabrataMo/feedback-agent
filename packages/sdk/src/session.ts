@@ -140,13 +140,15 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   let uploadChain: Promise<void> = Promise.resolve();
   let chunkSeq = 0;
   let uploadFailures = 0;
+  let unsentChunks = 0;
+  let endSent = false; // after /end the API refuses new upload links: the queued chunks are lost
   // The API signs exactly `video/webm` or `video/mp4` (routes/sdk.py), and Content-Type is a signed
   // header on S3: sending the recorder's full type (`video/webm;codecs=vp8,opus`) fails the signature.
   const uploadType = recorder.mimeType.includes("mp4")
     ? "video/mp4"
     : "video/webm";
   const uploadChunk = async (seq: number, blob: Blob) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 3 && !endSent; attempt++) {
       try {
         const { url } = await api<{ url: string }>(
           `/sessions/${sessionId}/upload-url`,
@@ -176,7 +178,10 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   recorder.ondataavailable = (e) => {
     if (e.data.size === 0) return;
     const seq = chunkSeq++;
-    uploadChain = uploadChain.then(() => uploadChunk(seq, e.data));
+    unsentChunks++;
+    uploadChain = uploadChain.then(() =>
+      uploadChunk(seq, e.data).finally(() => unsentChunks--),
+    );
   };
   // Transcript times count from here, the same moment the video and the replay start.
   const startedAt = Date.now();
@@ -419,6 +424,9 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
         flushEvents().then(() => uploadChain),
         sleep(DRAIN_MS),
       ]);
+      // Still queued after the drain (a slow uplink): the end of the recording will not arrive.
+      const cutShort = unsentChunks > 0;
+      endSent = true;
       // /end is safe to repeat, so a dropped connection gets a few more tries.
       for (let attempt = 0; ; attempt++) {
         try {
@@ -426,7 +434,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           removeEventListener("pagehide", onPageHide);
           const notes = [
             reason === "timeout" && "The session time limit was reached.",
-            uploadFailures && "Part of the recording could not be uploaded.",
+            (uploadFailures || cutShort) &&
+              "Part of the recording could not be uploaded.",
           ]
             .filter(Boolean)
             .join(" ");
