@@ -39,6 +39,16 @@ const MAX_EVENTS_BYTES = 900_000;
 const MAX_UNLOAD_BYTES = 60_000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Waits `ms`; while the browser knows it is offline, until it is back (looking again every 8 s). */
+const waitOnline = (ms: number) =>
+  navigator.onLine === false
+    ? Promise.race([
+        new Promise<void>((r) =>
+          addEventListener("online", () => r(), { once: true }),
+        ),
+        sleep(8000),
+      ])
+    : sleep(ms);
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 const CONNECTORS: Record<ClientSessionInfo["provider"], RealtimeConnector> = {
@@ -147,8 +157,10 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const uploadType = recorder.mimeType.includes("mp4")
     ? "video/mp4"
     : "video/webm";
+  // A dropped connection is waited out (the API takes chunks until a minute after the deadline, and end() stops
+  // the wait); only an answer counts as a try, and one the API gives for good is not tried again.
   const uploadChunk = async (seq: number, blob: Blob) => {
-    for (let attempt = 0; attempt < 3 && !endSent; attempt++) {
+    for (let attempt = 0, offline = 0; attempt < 3 && !endSent;) {
       try {
         const { url } = await api<{ url: string }>(
           `/sessions/${sessionId}/upload-url`,
@@ -168,10 +180,16 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (res.ok) return;
-      } catch {
-        /* retry */
+      } catch (err) {
+        const { status, name } = err as { status?: number; name?: string };
+        // No answer and not our own timeout: the connection is down.
+        if (status === undefined && name !== "TimeoutError") {
+          await waitOnline(Math.min(500 * 2 ** offline++, 8000));
+          continue;
+        }
+        if (status && [400, 409, 410, 413, 429].includes(status)) break;
       }
-      await sleep(500 * 2 ** attempt);
+      await sleep(500 * 2 ** attempt++);
     }
     uploadFailures++;
   };

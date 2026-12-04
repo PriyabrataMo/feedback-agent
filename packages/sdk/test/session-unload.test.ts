@@ -203,3 +203,54 @@ test("when the last of the recording is still uploading at /end, the end user is
     "Part of the recording could not be uploaded.",
   ]);
 });
+
+/** Retries and back-off pass at once. The 30 s upload drain keeps its length: the uploads must finish on their own. */
+async function withFastTimers<T>(work: () => Promise<T>): Promise<T> {
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) =>
+    realSetTimeout(fn, (ms ?? 0) < 30_000 ? 0 : ms)) as typeof setTimeout;
+  try {
+    return await work();
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+}
+
+test("a chunk recorded while the network is down is uploaded once it is back, not dropped", async () => {
+  uplinkWorks = true;
+  const realFetch = globalThis.fetch;
+  let down = 6; // more failed tries than the old loop allowed: about ten seconds without a connection
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/upload-url") && down-- > 0)
+      throw new TypeError("Failed to fetch");
+    return realFetch(url, init);
+  }) as unknown as typeof fetch;
+  const statuses: [string, string | undefined][] = [];
+  const session = await runSession({
+    apiBase: "https://api.example",
+    publicKey: "pk_test",
+    user: null,
+    screen: new FakeStream([track("video")]) as never,
+    mic: new FakeStream([track("audio")]) as never,
+    getContext: emptyContext,
+    onStatus: (status, detail) => statuses.push([status, detail]),
+    onTranscript: () => {},
+  });
+  await withFastTimers(() => session.end("user"));
+  expect(sent.filter((s) => s.init.method === "PUT")).toHaveLength(1);
+  expect(statuses.at(-1)).toEqual(["done", undefined]);
+});
+
+test("an upload the API refuses for good is not tried again", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/upload-url")) {
+      sent.push({ url, init });
+      return Response.json({ error: "session_ended" }, { status: 409 });
+    }
+    return realFetch(url, init);
+  }) as unknown as typeof fetch;
+  const session = await start();
+  await withFastTimers(() => session.end("user"));
+  expect(sent.filter((s) => s.url.endsWith("/upload-url"))).toHaveLength(1);
+});
