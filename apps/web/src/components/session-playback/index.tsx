@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TabList, TabPanel, type TabItem } from "@/components/app/tabs";
 import { Button } from "@/components/ui/button";
 import type { TranscriptSegment } from "@/lib/api";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { ConsoleList, NetworkList, TranscriptList } from "./lists";
 import {
   buildTimeline,

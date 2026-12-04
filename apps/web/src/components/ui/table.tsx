@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 /**
  * `label` names the scrolling box and puts it in the Tab order, so a keyboard can scroll a table that is wider

@@ -11,7 +11,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { PrefetchLink } from "@/components/app/prefetch-link";
 import { Button } from "@/components/ui/button";
 import {

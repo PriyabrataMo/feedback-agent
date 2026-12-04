@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Bookmark, Ellipsis, Inbox, UserRound, Users } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { PrefetchLink } from "@/components/app/prefetch-link";
 import { Field } from "@/components/app/field";
 import { useHydrated } from "@/components/app/until-hydrated";
