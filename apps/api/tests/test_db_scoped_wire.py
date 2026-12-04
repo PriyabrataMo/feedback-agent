@@ -417,6 +417,8 @@ async def test_a_purge_deletes_children_before_their_parents(world: World, spy: 
     assert sorted(deleted) == sorted(
         [
             "usage_counters",
+            "usage_events",
+            "usage_periods",
             "email_jobs",
             "notification_prefs",
             "comments",
