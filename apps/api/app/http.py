@@ -174,13 +174,13 @@ def mend_surrogates(value: Any) -> Any:
     return value
 
 
-async def read_json(request: Request) -> dict:
+async def read_json(request: Request, limit: int = MAX_JSON_BODY_BYTES) -> dict:
     """
     Lenient body parse: anything that isn't a JSON object becomes {} and fails field validation. Its text is
     mended (`mend_surrogates`), as what is read here gets stored.
     """
     try:
-        body = parse_json(await read_body(request, MAX_JSON_BODY_BYTES))
+        body = parse_json(await read_body(request, limit))
     except ValueError:
         return {}
     return mend_surrogates(body) if isinstance(body, dict) else {}
