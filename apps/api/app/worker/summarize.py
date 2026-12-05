@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -62,6 +63,8 @@ class Summary:
     frequency: str = "unknown"
     confidence: str = "low"
     missing_info: list[str] = field(default_factory=list)
+    # The model's token counts and name, for the usage record (app/tenancy/usage.py). None for the fallback.
+    usage: dict[str, Any] | None = None
 
 
 @dataclass
@@ -349,8 +352,16 @@ async def llm_summary(facts: Facts, settings: TicketSettings, client: httpx.Asyn
         },
     )
     response.raise_for_status()
-    message = response.json()["choices"][0]["message"]
-    return parse_llm_output(message.get("content"))
+    answer = response.json()
+    summary = parse_llm_output(answer["choices"][0]["message"].get("content"))
+    counted = answer.get("usage")
+    if isinstance(counted, dict):
+        summary.usage = {
+            "model": str(answer.get("model") or settings.summary_model)[:80],
+            "prompt_tokens": counted.get("prompt_tokens"),
+            "completion_tokens": counted.get("completion_tokens"),
+        }
+    return summary
 
 
 async def summarize(facts: Facts, settings: TicketSettings, client: httpx.AsyncClient) -> Summary:
