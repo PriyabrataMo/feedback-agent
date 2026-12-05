@@ -7,7 +7,7 @@ dies just lets its lease run out.
 
 import hashlib
 import random
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Final
 
@@ -184,3 +184,38 @@ class Queue:
         # A failed "Test connection" is logged as a dead row too; it is not a delivery anyone is missing.
         dead = await self._rows.count({"status": "dead", "test": {"$ne": True}})
         return {"due": due, "oldestDueSeconds": round(lag, 1), "dead": dead}
+
+
+async def tracker_tickets_waiting(views: Any, destination: Mapping[str, Any]) -> list[str]:
+    """The sessions whose ticket this tracker destination has not sent yet (before its deliveries are cancelled)."""
+    if destination["kind"] not in TRACKERS:
+        return []
+    rows = await views.coll("deliveries").find(
+        {"destination_id": destination["_id"], "event": "session.completed", "status": "pending"},
+        limit=1000,
+        projection={"session_id": 1},
+    )
+    return [r["session_id"] for r in rows]
+
+
+async def tickets_left_behind(views: Any, session_ids: Iterable[str]) -> None:
+    """
+    Tracker deliveries of these sessions were cancelled (their destination is gone). A ticket still `pending` with
+    no other tracker delivery on its way would read "being drafted" for ever, with no retry: it is `skipped`, so
+    the session page offers the trackers connected now.
+    """
+    for session_id in set(session_ids):
+        on_its_way = await views.coll("deliveries").find_one(
+            {
+                "session_id": session_id,
+                "kind": {"$in": list(TRACKERS)},
+                "event": "session.completed",
+                "status": {"$in": ["pending", "running"]},
+            },
+            projection={"_id": 1},
+        )
+        if on_its_way is None:
+            await views.coll("sessions").update_one(
+                {"_id": session_id, "ticket_status": "pending"},
+                {"$set": {"ticket_status": "skipped"}},
+            )

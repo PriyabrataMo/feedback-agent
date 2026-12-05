@@ -25,7 +25,13 @@ from ..tickets.sanitize import clean_line
 from . import connections, github, linear, slack, webhook
 from .connections import required_text
 from .destinations import MAX_PER_PROJECT, SECRETS, delivery_view, open_, seal, storable, view
-from .queue import TRACKERS, new_delivery, wants
+from .queue import (
+    TRACKERS,
+    new_delivery,
+    tickets_left_behind,
+    tracker_tickets_waiting,
+    wants,
+)
 from .ssrf import Resolver, UnsafeUrl, check_url, system_resolver, vetted_address
 
 ROTATION_OVERLAP: Final = timedelta(hours=24)
@@ -670,10 +676,12 @@ async def remove(
     async def body(tx: Tx) -> None:
         views = tx.project(scope)
         await views.coll("destinations").delete_one({"_id": dest["_id"]})
+        waiting = await tracker_tickets_waiting(views, dest)
         await views.coll("deliveries").update_many(
             {"destination_id": dest["_id"], "status": {"$in": ["pending", "dead"]}},
             {"$set": {"status": "cancelled", "done_at": now, "updated_at": now}},
         )
+        await tickets_left_behind(views, waiting)
         await audit.record(
             tx,
             scope,

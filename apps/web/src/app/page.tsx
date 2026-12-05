@@ -406,22 +406,23 @@ export default function Home() {
                 recording, session replay, transcript, console and network logs,
                 in Linear, GitHub Issues or a webhook.
               </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+              {/* Whole buttons wrap to the next line; their labels never break inside them. */}
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <a
                   href="#waitlist"
-                  className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-sb-ink px-6 py-3 font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
+                  className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-sb-ink px-6 py-3 font-semibold whitespace-nowrap text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
                 >
                   Join the waitlist
                   <Arrow className="size-5 transition-transform group-hover:translate-x-0.5" />
                 </a>
                 <a
                   href="#example-report"
-                  className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60"
+                  className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold whitespace-nowrap outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60"
                 >
                   See an example report
                 </a>
                 <Suspense>
-                  <DemoCta className="inline-flex min-h-12 items-center justify-center rounded-lg px-2 py-3 font-semibold underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60" />
+                  <DemoCta className="inline-flex min-h-12 items-center justify-center rounded-lg px-2 py-3 font-semibold whitespace-nowrap underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60" />
                 </Suspense>
               </div>
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-sb-soft">

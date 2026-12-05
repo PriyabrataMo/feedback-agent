@@ -1,4 +1,4 @@
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { Label } from "@/components/ui/label";
 
 type Control = {

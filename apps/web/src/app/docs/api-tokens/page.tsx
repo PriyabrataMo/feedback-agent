@@ -52,6 +52,10 @@ const SCOPES = [
   ["notifications:read", "View your own email notification preferences."],
   ["notifications:write", "Change your own email notification preferences."],
   ["audit:read", "Read the audit log."],
+  [
+    "usage:read",
+    "View the plan and the organisation's usage (owners and admins).",
+  ],
 ] as const;
 
 const JOBS = [

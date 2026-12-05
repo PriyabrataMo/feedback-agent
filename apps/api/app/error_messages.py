@@ -33,6 +33,7 @@ MESSAGES: Final[dict[str, str]] = {
     "conflict": "The request conflicts with the current state.",
     "slug_taken": "That name is taken. Choose another.",
     "invalid_retention": "Retention must be 10, 15, 30, 45, 60 or 90 days. For longer, contact support.",
+    "invalid_period": "The period must be a month, written YYYY-MM.",
     "confirmation_mismatch": "Type the organisation's slug to confirm deleting it.",
     "last_owner": "An organisation needs at least one owner.",
     "already_member": "That person is already a member.",
