@@ -21,7 +21,7 @@ import httpx
 from .. import logs, notifications
 from ..mail import jobs as mail_jobs
 from ..state import Services
-from ..tenancy import finalize, lifecycle
+from ..tenancy import finalize, lifecycle, usage
 from ..tenancy import jobs as queue_jobs
 from ..tenancy.recordings import iso
 from ..tenancy.scope import OrgScope, ProjectScope
@@ -472,6 +472,7 @@ class DeliveryWorker:
             self._client,
             last_try=last_try,
             on_new=lambda draft: notifications.report_ready(self._services, row, draft),
+            mongo=self._mongo,
         )
 
     # --- outcomes ----------------------------------------------------------------------------------
@@ -647,6 +648,7 @@ class DeliveryWorker:
             )
             if res.matched == 0:
                 return False
+            await usage.record_in(tx, scope, "delivery.created", doc["_id"], at=now)
             if doc["kind"] in TRACKERS and doc["event"] == "session.completed" and result:
                 await views.coll("sessions").update_one(
                     {"_id": doc["session_id"]},

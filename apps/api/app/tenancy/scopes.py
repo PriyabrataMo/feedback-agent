@@ -27,6 +27,7 @@ SCOPES: Final[dict[str, str]] = {
     "notifications:read": "View your own email notification preferences.",
     "notifications:write": "Change your own email notification preferences.",
     "audit:read": "Read the audit log.",
+    "usage:read": "View the plan and the organisation's usage (owners and admins).",
 }
 MAX_SCOPES: Final = len(SCOPES)
 

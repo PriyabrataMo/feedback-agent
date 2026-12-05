@@ -1,5 +1,5 @@
 import { DocPage } from "../_components/doc-page";
-import { Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
+import { C, Callout, Ol, RefTable, Section, Ul } from "../_components/prose";
 import { docMetadata } from "../_lib/pages";
 
 export const metadata = docMetadata("/docs/team");
@@ -10,6 +10,7 @@ const TOC = [
   ["manage", "Changing roles and removing people"],
   ["notifications", "Notifications"],
   ["audit", "Audit log"],
+  ["usage", "Plan and usage"],
 ] as const;
 
 const yes = "Yes";
@@ -149,6 +150,32 @@ export default function TeamPage() {
           who created or changed projects and keys, invited, accepted, changed
           roles or removed members, and when.
         </p>
+      </Section>
+
+      <Section id="usage" title="Plan and usage">
+        <p>
+          Admins and owners open <strong>Settings</strong> →{" "}
+          <strong>Usage</strong> to see the organisation’s plan and what it has
+          used this month: reports, voice minutes, storage, deliveries, projects
+          and seats, each project’s share, and the last six months. Months are
+          calendar months in UTC. <strong>Export CSV</strong> downloads the
+          month per project.
+        </p>
+        <Ul>
+          <li>
+            A report counts when a session ends with something said and its
+            voice call connected.
+          </li>
+          <li>
+            From 80% of the reports in the plan, and again at 100%, the
+            dashboard shows admins and owners a notice. Nothing stops working;
+            ask your Showbug contact to change the plan.
+          </li>
+          <li>
+            The same figures are at <C>GET /orgs/{"{org}"}/usage</C> with a{" "}
+            <C>usage:read</C> token, and <C>showbug usage</C> in the CLI.
+          </li>
+        </Ul>
       </Section>
     </DocPage>
   );

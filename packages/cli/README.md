@@ -67,6 +67,7 @@ showbug integrations add-linear prj_123 --connection con_789 --team-id <team id>
 showbug integrations update prj_123 dst_456 --paused true
 showbug sessions list --status ended --all --json
 showbug keys revoke prj_123 key_456 --yes
+showbug usage --period 2026-11                # the plan and a month's usage (owners and admins)
 showbug api GET /orgs/{org}/audit --json      # anything the commands do not cover
 ```
 
