@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { buttonVariants } from "@/components/ui/button";
 import type { SessionDetail } from "@/lib/api";
 import { PROVIDER_LABEL } from "./types";

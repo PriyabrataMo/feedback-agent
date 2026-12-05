@@ -27,7 +27,7 @@ import {
 } from "@/lib/insights";
 import { useApi, useProjects } from "@/lib/query/hooks";
 import { Q, seg } from "@/lib/query/queries";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 const number = (n: number) => n.toLocaleString("en-US");
 

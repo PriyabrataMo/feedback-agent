@@ -13,6 +13,18 @@ const eslintConfig = defineConfig([
       "no-console": ["warn", { allow: ["warn", "error"] }],
       "no-debugger": "error",
       "prefer-const": "error",
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "cn",
+              message:
+                'Import cn from "@/lib/cn": it knows the type scale (text-caption, text-body…).',
+            },
+          ],
+        },
+      ],
     },
   },
   // Override default ignores of eslint-config-next.

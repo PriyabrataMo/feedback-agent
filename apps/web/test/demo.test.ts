@@ -8,7 +8,7 @@ import {
   readyToRecord,
   settled,
 } from "../src/app/demo/_lib/demo";
-import { demoEnabled } from "../src/lib/demo-enabled";
+import { demoEnabled, demoHref } from "../src/lib/demo-enabled";
 
 const CHROME =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -73,6 +73,28 @@ test("the demo and its links are on in development, and in production only with 
       PUBLIC_API_URL: "https://api.example.com",
     }),
   ).toBe(true);
+});
+
+test("the live demo link goes to the demo site when DEMO_SITE_URL is set, else to /demo when it is on", () => {
+  const site = "https://demo.showbugai.com";
+  expect(demoHref({ NODE_ENV: "production", DEMO_SITE_URL: site })).toBe(site);
+  expect(demoHref({ NODE_ENV: "production", DEMO_SITE_URL: ` ${site} ` })).toBe(
+    site,
+  );
+  expect(demoHref({ NODE_ENV: "development", DEMO_SITE_URL: site })).toBe(site);
+  expect(demoHref({ NODE_ENV: "production" })).toBeNull();
+  expect(demoHref({ NODE_ENV: "production", DEMO_SITE_URL: " " })).toBeNull();
+  expect(
+    demoHref({ NODE_ENV: "production", DEMO_SITE_URL: "javascript:alert(1)" }),
+  ).toBeNull();
+  expect(demoHref({ NODE_ENV: "development" })).toBe("/demo");
+  expect(
+    demoHref({
+      NODE_ENV: "production",
+      DEMO_PUBLIC_KEY: "pk_abcdef",
+      PUBLIC_API_URL: "https://api.example.com",
+    }),
+  ).toBe("/demo");
 });
 
 // --- the payoff page --------------------------------------------------------------------------------
