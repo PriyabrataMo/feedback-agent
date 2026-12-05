@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as RechartsPrimitive from "recharts";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 /**
  * shadcn/ui's chart primitives for recharts: a container that turns a config into CSS variables (`--color-<key>`)
