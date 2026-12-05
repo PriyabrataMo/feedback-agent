@@ -24,6 +24,7 @@ import {
   parseRange,
   type Facet,
   type OrgStats,
+  untriagedHref,
 } from "@/lib/insights";
 import { useApi, useProjects } from "@/lib/query/hooks";
 import { Q, seg } from "@/lib/query/queries";
@@ -245,7 +246,7 @@ function Figures({
           label="Untriaged"
           value={stats.totals.untriaged}
           hint="Finished reports nobody has triaged yet, of any date"
-          href={`${base}?status=ended${project ? `&project=${seg(project)}` : ""}`}
+          href={untriagedHref(orgId, project)}
         />
       </div>
 

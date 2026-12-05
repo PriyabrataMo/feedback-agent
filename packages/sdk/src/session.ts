@@ -39,6 +39,16 @@ const MAX_EVENTS_BYTES = 900_000;
 const MAX_UNLOAD_BYTES = 60_000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Waits `ms`; while the browser knows it is offline, until it is back (looking again every 8 s). */
+const waitOnline = (ms: number) =>
+  navigator.onLine === false
+    ? Promise.race([
+        new Promise<void>((r) =>
+          addEventListener("online", () => r(), { once: true }),
+        ),
+        sleep(8000),
+      ])
+    : sleep(ms);
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 const CONNECTORS: Record<ClientSessionInfo["provider"], RealtimeConnector> = {
@@ -151,13 +161,17 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   let uploadChain: Promise<void> = Promise.resolve();
   let chunkSeq = 0;
   let uploadFailures = 0;
+  let unsentChunks = 0;
+  let endSent = false; // after /end the API refuses new upload links: the queued chunks are lost
   // The API signs exactly `video/webm` or `video/mp4` (routes/sdk.py), and Content-Type is a signed
   // header on S3: sending the recorder's full type (`video/webm;codecs=vp8,opus`) fails the signature.
   const uploadType = recorder.mimeType.includes("mp4")
     ? "video/mp4"
     : "video/webm";
+  // A dropped connection is waited out (the API takes chunks until a minute after the deadline, and end() stops
+  // the wait); only an answer counts as a try, and one the API gives for good is not tried again.
   const uploadChunk = async (seq: number, blob: Blob) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0, offline = 0; attempt < 3 && !endSent;) {
       try {
         const { url } = await api<{ url: string }>(
           `/sessions/${sessionId}/upload-url`,
@@ -177,17 +191,26 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (res.ok) return;
-      } catch {
-        /* retry */
+      } catch (err) {
+        const { status, name } = err as { status?: number; name?: string };
+        // No answer and not our own timeout: the connection is down.
+        if (status === undefined && name !== "TimeoutError") {
+          await waitOnline(Math.min(500 * 2 ** offline++, 8000));
+          continue;
+        }
+        if (status && [400, 409, 410, 413, 429].includes(status)) break;
       }
-      await sleep(500 * 2 ** attempt);
+      await sleep(500 * 2 ** attempt++);
     }
     uploadFailures++;
   };
   recorder.ondataavailable = (e) => {
     if (e.data.size === 0) return;
     const seq = chunkSeq++;
-    uploadChain = uploadChain.then(() => uploadChunk(seq, e.data));
+    unsentChunks++;
+    uploadChain = uploadChain.then(() =>
+      uploadChunk(seq, e.data).finally(() => unsentChunks--),
+    );
   };
   // Transcript times count from here, the same moment the video and the replay start.
   const startedAt = Date.now();
@@ -317,14 +340,31 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const endPath = `/sessions/${sessionId}/end`;
   const endBody = () => ({ transcript, context: opts.getContext(), usage });
 
-  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
+  // The tab is closing before /end got through (before Done, or while saving): tell the server anyway, so the
+  // report still becomes a ticket. The body must fit a keepalive request: drop the full logs, then keep only the
+  // newest entries of everything else, fewer each round, until it does.
   const onPageHide = () => {
-    if (endPromise) return;
     const body = endBody();
     let json = JSON.stringify(body);
-    if (bytes(json) > MAX_UNLOAD_BYTES) {
-      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
-      json = JSON.stringify({ ...body, context });
+    for (
+      let n = 256;
+      bytes(json) > MAX_UNLOAD_BYTES && n >= 0;
+      n = n ? n >> 1 : -1
+    ) {
+      const newest = <T>(list: T[]) => list.slice(Math.max(0, list.length - n));
+      const c = body.context;
+      json = JSON.stringify({
+        ...body,
+        transcript: newest(body.transcript),
+        context: {
+          consoleLogs: [],
+          networkRequests: [],
+          consoleErrors: newest(c.consoleErrors),
+          failedRequests: newest(c.failedRequests),
+          clicks: newest(c.clicks),
+          navigations: newest(c.navigations),
+        },
+      });
     }
     void api(endPath, json, { keepalive: true }).catch(() => {});
   };
@@ -388,7 +428,6 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     if (endPromise) return endPromise;
     endPromise = (async () => {
       onStatus("uploading");
-      removeEventListener("pagehide", onPageHide);
       clearTimeout(capTimer);
       clearInterval(frameTimer);
       clearInterval(eventTimer);
@@ -413,21 +452,28 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
         flushEvents().then(() => uploadChain),
         sleep(DRAIN_MS),
       ]);
+      // Still queued after the drain (a slow uplink): the end of the recording will not arrive.
+      const cutShort = unsentChunks > 0;
+      endSent = true;
       // /end is safe to repeat, so a dropped connection gets a few more tries.
       for (let attempt = 0; ; attempt++) {
         try {
           await api(endPath, endBody());
+          removeEventListener("pagehide", onPageHide);
           const notes = [
             reason === "timeout" && "The session time limit was reached.",
-            uploadFailures && "Part of the recording could not be uploaded.",
+            (uploadFailures || cutShort) &&
+              "Part of the recording could not be uploaded.",
           ]
             .filter(Boolean)
             .join(" ");
           onStatus("done", notes || undefined);
           return;
         } catch {
-          if (attempt === 2)
+          if (attempt === 2) {
+            removeEventListener("pagehide", onPageHide);
             return onStatus("error", "We couldn't send your report.");
+          }
           await sleep(1000 * 2 ** attempt);
         }
       }

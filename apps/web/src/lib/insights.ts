@@ -3,6 +3,8 @@
  * each member's notification switches, as the API answers them.
  */
 
+import { filterHref } from "./sessions-filter";
+
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
@@ -131,3 +133,11 @@ export function parseMoment(value: string | null | undefined): number | null {
   if (!value || !/^\d{1,7}$/.test(value)) return null;
   return Number(value);
 }
+
+/** The sessions the Untriaged figure counts (insights/reads.py): finished, and nobody has triaged them yet. */
+export const untriagedHref = (orgId: string, project?: string) =>
+  filterHref(orgId, {
+    status: "ended",
+    triage: "new",
+    ...(project && { project }),
+  });

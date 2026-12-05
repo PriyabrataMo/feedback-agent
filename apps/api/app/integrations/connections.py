@@ -31,6 +31,7 @@ from ..tickets import TicketError
 from ..tickets.sanitize import clean_line
 from . import github, linear, webhook
 from .destinations import open_, seal
+from .queue import tickets_left_behind, tracker_tickets_waiting
 
 STATE_TTL: Final = timedelta(minutes=10)
 # A Linear OAuth access token this close to its expiry is refreshed before it is used.
@@ -686,10 +687,12 @@ async def disconnect(
             scope = ProjectScope(access.scope.org_id, dest["project_id"])
             views = tx.project(scope)
             await views.coll("destinations").delete_one({"_id": dest["_id"]})
+            waiting = await tracker_tickets_waiting(views, dest)
             await views.coll("deliveries").update_many(
                 {"destination_id": dest["_id"], "status": {"$in": ["pending", "dead"]}},
                 {"$set": {"status": "cancelled", "done_at": now, "updated_at": now}},
             )
+            await tickets_left_behind(views, waiting)
             await audit.record(
                 tx,
                 scope,
