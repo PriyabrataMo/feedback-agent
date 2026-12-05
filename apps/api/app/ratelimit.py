@@ -94,4 +94,11 @@ class RateLimiter:
             if state[0] + (now - state[1]) * self._rate < full
         }
         if len(self._buckets) >= self._max_keys:
-            self._buckets.clear()  # more live tokens than the table holds: start over, never grow
+            # More live keys than the table holds. Drop the fullest tenth: they restrict least, while an
+            # emptied bucket is kept, so a flood of fresh keys cannot reset anyone's limit.
+            def level(key: str) -> float:
+                tokens, at = self._buckets[key]
+                return tokens + (now - at) * self._rate
+
+            for key in sorted(self._buckets, key=level, reverse=True)[: self._max_keys // 10 + 1]:
+                del self._buckets[key]
