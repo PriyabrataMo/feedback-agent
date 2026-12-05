@@ -256,6 +256,17 @@ async def remove_member(
             .coll("saved_views")
             .delete_many({"owner_id": user_id, "shared": False})
         )
+        # An assignee is a member or nobody. Their switches would come back if they were invited again.
+        unassigned = (
+            await tx.org(access.scope)
+            .coll("sessions")
+            .update_many({"assignee_id": user_id}, {"$set": {"assignee_id": None}})
+        )
+        await tx.org(access.scope).coll("notification_prefs").delete_many({"user_id": user_id})
+        meta = {
+            **({"tokens_revoked": revoked.modified} if revoked.modified else {}),
+            **({"sessions_unassigned": unassigned.modified} if unassigned.modified else {}),
+        }
         await audit.record(
             tx,
             access.scope,
@@ -264,7 +275,7 @@ async def remove_member(
             action="member.left" if leaving else "member.removed",
             at=now,
             target={"user_id": user_id},
-            meta={"tokens_revoked": revoked.modified} if revoked.modified else None,
+            meta=meta or None,
         )
 
     await services.mongo.transaction(body)
