@@ -114,6 +114,17 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     viewToken: created.viewToken,
   });
 
+  // Stop sharing or a lost mic can come before end() can run (it needs the session set up below, through the
+  // agent's handshake): listen from here, a track already over included, and end as soon as it can.
+  let stopRequested = false;
+  let requestStop = () => {
+    stopRequested = true;
+  };
+  for (const t of [screen.getVideoTracks()[0], mic.getAudioTracks()[0]]) {
+    if (t?.readyState === "ended") stopRequested = true;
+    else t?.addEventListener("ended", () => requestStop(), { once: true });
+  }
+
   // ---- Recording: masked screen video + mic + agent voice mixed into one stream ------------------
   // The raw tab capture goes only into the masking canvas (mask-video.ts); nothing else reads it.
   const maskAllText = opts.maskAllText === true;
@@ -303,6 +314,23 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
   const usage: Record<string, unknown> = { responses: 0 };
   let endPromise: Promise<void> | null = null;
 
+  const endPath = `/sessions/${sessionId}/end`;
+  const endBody = () => ({ transcript, context: opts.getContext(), usage });
+
+  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
+  const onPageHide = () => {
+    if (endPromise) return;
+    const body = endBody();
+    let json = JSON.stringify(body);
+    if (bytes(json) > MAX_UNLOAD_BYTES) {
+      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
+      json = JSON.stringify({ ...body, context });
+    }
+    void api(endPath, json, { keepalive: true }).catch(() => {});
+  };
+  // Before the agent's handshake, the first wait since /sessions: a tab closed while it connects still ends.
+  addEventListener("pagehide", onPageHide);
+
   const exchange = relayExchange({
     apiBase,
     publicKey,
@@ -354,25 +382,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     () => void end("timeout"),
     created.maxSessionSeconds * 1000,
   );
-  screen
-    .getVideoTracks()[0]
-    ?.addEventListener("ended", () => void end("share-stopped"));
-
-  const endPath = `/sessions/${sessionId}/end`;
-  const endBody = () => ({ transcript, context: opts.getContext(), usage });
-
-  // The tab is closing before Done: tell the server anyway, so the report still becomes a ticket.
-  const onPageHide = () => {
-    if (endPromise) return;
-    const body = endBody();
-    let json = JSON.stringify(body);
-    if (bytes(json) > MAX_UNLOAD_BYTES) {
-      const context = { ...body.context, consoleLogs: [], networkRequests: [] };
-      json = JSON.stringify({ ...body, context });
-    }
-    void api(endPath, json, { keepalive: true }).catch(() => {});
-  };
-  addEventListener("pagehide", onPageHide);
+  requestStop = () => void end("share-stopped");
 
   function end(reason: Parameters<SessionHandle["end"]>[0]): Promise<void> {
     if (endPromise) return endPromise;
@@ -425,6 +435,7 @@ export async function runSession(opts: SessionOptions): Promise<SessionHandle> {
     return endPromise;
   }
 
-  onStatus("listening");
+  if (stopRequested) void end("share-stopped");
+  else onStatus("listening");
   return { end };
 }
