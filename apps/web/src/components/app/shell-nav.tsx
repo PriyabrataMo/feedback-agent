@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { signOut } from "@/app/actions";
 import { ThemeToggle } from "@/components/landing/theme-toggle";
 import {

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { SearchIcon } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 /** shadcn's Command (cmdk), kept to the pieces the palette uses. Its dialog is ours (components/ui/dialog.tsx). */
 function Command({
