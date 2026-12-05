@@ -98,3 +98,21 @@ test("a refused change behind another is put back, and the screen ends at what t
   expect(api.row()).toEqual({ state: "triaged", priority: "low" });
   expect(shown.at(-1)).toBe("triaged/low");
 });
+
+test("a change that never reaches the server answers a refusal and puts the guess back, rather than throwing", async () => {
+  const api = server({ state: "new", priority: "low" });
+  const { client, shown, stop } = await page(api);
+  const done = await changeWith(client, {
+    name: "updateSession",
+    // What a server action does offline, or when the function times out: it throws, it does not answer.
+    work: () => Promise.reject(new TypeError("Failed to fetch")),
+    invalidate: [SESSION],
+    optimistic: (c) =>
+      patch<Triage>(c, SESSION, (row) => ({ ...row, state: "done" })),
+  });
+  await sleep(30);
+  stop();
+  expect(done.ok).toBe(false);
+  expect(done.ok ? "" : done.error).toContain("could not be reached");
+  expect(shown.at(-1)).toBe("new/low");
+});
