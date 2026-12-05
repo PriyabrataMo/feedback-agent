@@ -33,7 +33,15 @@ from ..worker.summarize import SummaryUnavailable
 from . import connections, github, public_demo, slack, webhook
 from .connections import CONNECTION_SECRETS
 from .destinations import RATE_PER_MINUTE, SECRETS, open_
-from .queue import PERMANENT_ATTEMPTS, TRACKERS, Queue, backoff, new_delivery, wants
+from .queue import (
+    PERMANENT_ATTEMPTS,
+    TRACKERS,
+    Queue,
+    backoff,
+    new_delivery,
+    tickets_left_behind,
+    wants,
+)
 from .ssrf import Resolver, system_resolver
 from .summary import ensure_draft
 
@@ -277,9 +285,8 @@ class DeliveryWorker:
             {"_id": doc["destination_id"]}, reveal=SECRETS
         )
         if dest is None:
-            return await self._settle(
-                views, doc, {"status": "cancelled", "done_at": now}, "cancelled"
-            )
+            await self._settle(views, doc, {"status": "cancelled", "done_at": now}, "cancelled")
+            return await tickets_left_behind(views, [doc["session_id"]])
         if dest["status"] == "paused":
             return await self._defer(views, doc, now + timedelta(minutes=10), "paused")
         if dest["status"] != "active":

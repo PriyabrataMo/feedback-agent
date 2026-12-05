@@ -571,6 +571,35 @@ async def test_a_token_never_touches_owners_even_for_an_owners_token(
     assert invited.status_code == 201
 
 
+async def test_an_owners_token_cannot_remove_the_owner_who_made_it(
+    client: httpx.AsyncClient, world: World
+):
+    """Leaving is removing yourself, so through an owner's token it would be a token removing an owner."""
+    # A second owner, or the answer would be "the last owner cannot leave".
+    await add_member(world.raw, world.a, "owner", "second")
+    secret, made = await make_token(client, world, scopes_=("members:write",))
+    base = f"/api/v1/orgs/{world.a.org_id}/members"
+    assert_error(
+        await client.delete(f"{base}/{world.a.user_id}", headers=bearer(secret)),
+        403,
+        "owner_required",
+    )
+    seat = {"org_id": world.a.org_id, "user_id": world.a.user_id}
+    assert (await world.raw["memberships"].find_one(seat))["role"] == "owner"
+    assert (await world.raw["api_tokens"].find_one({"_id": made["id"]}))["status"] == "active"
+    assert await world.raw["audit_events"].count_documents({"action": "member.left"}) == 0
+    # An admin's token still removes the admin who made it, and the owner still leaves at a browser.
+    admin = await add_member(world.raw, world.a, "admin")
+    theirs, _ = await make_token(
+        client, world, scopes_=("members:write",), session=bearer(admin.token)
+    )
+    left = await client.delete(f"{base}/{admin.user_id}", headers=bearer(theirs))
+    assert left.status_code == 204, left.text
+    gone = await client.delete(f"{base}/{world.a.user_id}", headers=bearer(world.a.token))
+    assert gone.status_code == 204, gone.text
+    assert await world.raw["memberships"].find_one(seat) is None
+
+
 async def test_a_tokens_power_follows_its_creators_current_role(
     client: httpx.AsyncClient, world: World
 ):
