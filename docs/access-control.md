@@ -206,6 +206,16 @@ All under `/api/v1/orgs/{org_id}`.
 
 - `GET /stats`: `delivery` is null for a token without `integrations:read`.
 
+### Usage
+
+| Route | What | Token scope | Owner | Admin | Member | Viewer | Not a member | Signed out | Expired session | Suspended org | Org being deleted | Token | Owner's token | Token, no scope | Token, read-only | Viewer's token | Other org's token | Revoked token | Expired token |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /usage` | Read the plan and the usage | `usage:read` | 200 | 200 | 403 | 403 | 404 | 401 | 401 | 403 `org_suspended` | 404 | 200 | 200 | 403 `insufficient_scope` | 200 | 403 | 404 | 401 | 401 |
+| `GET /usage`<br>a period that is not a month | Ask for a period that is not a month | `usage:read` | 422 `invalid_period` | 422 `invalid_period` | 403 | 403 | 404 | 401 | 401 | 403 `org_suspended` | 404 | 422 `invalid_period` | 422 `invalid_period` | 403 `insufficient_scope` | 422 `invalid_period` | 403 | 404 | 401 | 401 |
+
+- `GET /usage`: The plan, the period's meters, each project's usage and the last six periods, of this organisation only. No estimated cost: that is in the operator's report alone.
+- `GET /usage` (a period that is not a month): Checked after who is asking: a member or viewer gets `403`, not `422`.
+
 ### API tokens
 
 | Route | What | Token scope | Owner | Admin | Member | Viewer | Not a member | Signed out | Expired session | Suspended org | Org being deleted | Token | Owner's token | Token, no scope | Token, read-only | Viewer's token | Other org's token | Revoked token | Expired token |
@@ -437,21 +447,6 @@ Checked on every allowed cell above:
   and the audit log. Those are an admin's.
 - **Emails**: members see each other's name and email (the members list, comments, saved views' owners). Nobody sees
   the email of a person outside the organisation, except an admin reading the invites they sent.
-
-## Usage (to verify when merged)
-
-Usage tracking is being built on `feat/usage-tracking` and is not on `main`, so nothing below is tested yet. Its
-brief says: `GET /api/v1/orgs/{org_id}/usage?period=`, read by owners and admins, not by members or viewers, and by
-an API token if a scope is given to it.
-
-| Route | Owner | Admin | Member | Viewer | Not a member | Signed out | Token |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `GET /usage` | 200 | 200 | 403 `forbidden` | 403 `forbidden` | 404 `not_found` | 401 `unauthenticated` | to decide: a scope, or `403 session_required` |
-
-When that branch merges, `test_every_route_of_the_api_is_in_the_matrix` fails until the route has a row in
-`access_matrix.py`. Add it there, with the role and scope it was given, and regenerate this page. Things to check
-then: the estimated cost is never in an owner's answer, the public demo's organisation is not in another
-organisation's totals, and the dashboard's usage banner is shown to owners and admins only.
 
 ## The operator's CLI
 

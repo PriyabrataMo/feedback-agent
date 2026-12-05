@@ -107,6 +107,8 @@ class OrgRoute:
     role: str  # the least role that gets it done
     scope: str | None  # what an API token must hold; None: signed-in people only, never a token
     ok: int = 200
+    # What someone who may call it gets when the request itself is wrong (a row that sends such a request).
+    invalid: Cell | None = None
     # A rule inside the route can ask for more than the route's own gate. `gate` is what the route asks for,
     # and `inner` what someone gets who passes the gate but not the rule.
     gate: str | None = None
@@ -133,7 +135,7 @@ class OrgRoute:
 
 def expected(route: OrgRoute, level: str) -> Cell:
     """What `level` gets from `route`. The order of the refusals is the order the API checks in."""
-    done = Cell(route.ok)
+    done = route.invalid or Cell(route.ok)
     gate = route.gate or route.role
 
     def as_role(role: str) -> Cell:
@@ -176,6 +178,7 @@ INTEGRATIONS = "Destinations and connections"
 NOTIFICATIONS = "Notifications"
 AUDIT = "Audit log"
 INSIGHTS = "Insights"
+USAGE = "Usage"
 TOKENS = "API tokens"
 SETTINGS = "Retention and deleting the organisation"
 
@@ -869,6 +872,29 @@ ORG_ROUTES: Final[tuple[OrgRoute, ...]] = (
         "viewer",
         "sessions:read",
     ),
+    # --- usage
+    OrgRoute(
+        USAGE,
+        "GET",
+        "/usage",
+        "Read the plan and the usage",
+        "admin",
+        "usage:read",
+        note="The plan, the period's meters, each project's usage and the last six periods, of this "
+        "organisation only. No estimated cost: that is in the operator's report alone.",
+    ),
+    OrgRoute(
+        USAGE,
+        "GET",
+        "/usage",
+        "Ask for a period that is not a month",
+        "admin",
+        "usage:read",
+        query={"period": "2026-13"},
+        invalid=Cell(422, "invalid_period"),
+        case="a period that is not a month",
+        note="Checked after who is asking: a member or viewer gets `403`, not `422`.",
+    ),
     # --- API tokens
     OrgRoute(
         TOKENS,
@@ -924,6 +950,7 @@ AREAS: Final = (
     NOTIFICATIONS,
     AUDIT,
     INSIGHTS,
+    USAGE,
     TOKENS,
     SETTINGS,
 )
@@ -1428,23 +1455,6 @@ Checked on every allowed cell above:
   the email of a person outside the organisation, except an admin reading the invites they sent.
 """
 
-_USAGE = """\
-## Usage (to verify when merged)
-
-Usage tracking is being built on `feat/usage-tracking` and is not on `main`, so nothing below is tested yet. Its
-brief says: `GET /api/v1/orgs/{org_id}/usage?period=`, read by owners and admins, not by members or viewers, and by
-an API token if a scope is given to it.
-
-| Route | Owner | Admin | Member | Viewer | Not a member | Signed out | Token |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `GET /usage` | 200 | 200 | 403 `forbidden` | 403 `forbidden` | 404 `not_found` | 401 `unauthenticated` | to decide: a scope, or `403 session_required` |
-
-When that branch merges, `test_every_route_of_the_api_is_in_the_matrix` fails until the route has a row in
-`access_matrix.py`. Add it there, with the role and scope it was given, and regenerate this page. Things to check
-then: the estimated cost is never in an owner's answer, the public demo's organisation is not in another
-organisation's totals, and the dashboard's usage banner is shown to owners and admins only.
-"""
-
 _CLI = """\
 ## The operator's CLI
 
@@ -1538,7 +1548,7 @@ def render() -> str:
             out.append("")
             out.extend(notes)
         out.append("")
-    out.extend([*_known(), _NEVER, _USAGE, _CLI])
+    out.extend([*_known(), _NEVER, _CLI])
     return "\n".join(out).rstrip("\n") + "\n"
 
 

@@ -65,7 +65,7 @@ from test_integrations import _connection, _destination, _ended_session
 from app.main import create_app
 from app.realtime.calls import CallReaper
 from app.state import Services
-from app.tenancy import demo, scopes, tokens
+from app.tenancy import demo, scopes, tokens, usage
 from app.tenancy.errors import Unauthenticated
 from app.tenancy.ids import new_id
 from app.tenancy.scope import OrgScope, ProjectScope
@@ -649,6 +649,29 @@ async def test_an_org_route_answers_each_caller_as_the_matrix_says(
         banned |= seeded.admin_only
     leaked = sorted(text for text in banned if text in response.text)
     assert not leaked, f"the answer carries {leaked}"
+
+
+async def test_usage_is_the_organisations_own_and_never_carries_a_cost(stack: Stack) -> None:
+    """The cells say who reads the usage. This is what they read: their own numbers, and no estimated cost."""
+    seeded = await seed(stack)
+    a, b = stack.world.a, stack.world.b
+    mongo = stack.services.mongo
+    for n in range(2):
+        mine = ProjectScope(a.org_id, a.project_id)
+        await usage.record(mongo, mine, "report.completed", f"mine-{n}", at=NOW)
+    for n in range(5):
+        theirs = ProjectScope(b.org_id, b.project_id)
+        await usage.record(mongo, theirs, "report.completed", f"theirs-{n}", at=NOW)
+    for level in ("owner", "admin", "token", "token-of-owner", "token-read-only"):
+        headers, _ = await seeded.caller(level, "usage:read")
+        response = await stack.client.get(f"/api/v1/orgs/{a.org_id}/usage", headers=headers)
+        assert response.status_code == 200, (level, response.text)
+        body = response.json()
+        assert body["meters"]["reports"]["used"] == 2, level
+        counted = {p["projectId"]: p["reports"] for p in body["byProject"] if p["reports"]}
+        assert counted == {a.project_id: 2}, level
+        assert "cost" not in response.text.lower(), level
+        assert b.org_id not in response.text and b.project_id not in response.text, level
 
 
 def test_the_matrix_has_a_row_for_each_role_and_scope_rule() -> None:

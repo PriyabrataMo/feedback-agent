@@ -39,6 +39,7 @@ type PageName =
   | "members"
   | "settings"
   | "tokens"
+  | "usage"
   | "notifications"
   | "connections"
   | "project"
@@ -90,6 +91,7 @@ async function seed(owner: Owner): Promise<World> {
       members: `${base}/members`,
       settings: `${base}/settings`,
       tokens: `${base}/settings/tokens`,
+      usage: `${base}/settings/usage`,
       notifications: `${base}/settings/notifications`,
       connections: `${base}/settings/integrations`,
       project: `${base}/projects/${project.id}`,
@@ -216,6 +218,12 @@ const CONTROLS: Control[] = [
   },
   {
     page: "settings",
+    what: "Plan and usage",
+    find: heading("Plan and usage"),
+    from: "admin",
+  },
+  {
+    page: "settings",
     what: "Delete organisation",
     find: heading("Delete organisation"),
     from: "owner",
@@ -237,6 +245,19 @@ const CONTROLS: Control[] = [
     page: "tokens",
     what: "the name of an API token",
     find: (page) => page.getByText(TOKEN_NAME).first(),
+    from: "admin",
+  },
+  // Plan and usage
+  {
+    page: "usage",
+    what: "this period's figures",
+    find: heading("This period"),
+    from: "admin",
+  },
+  {
+    page: "usage",
+    what: "each project's share",
+    find: heading("By project"),
     from: "admin",
   },
   // Notifications: only admins and owners are emailed about failing integrations
@@ -346,6 +367,8 @@ const LOADED: Record<PageName, (page: Page) => Locator> = {
     page
       .getByRole("main")
       .getByRole("heading", { name: "API tokens", level: 1 }),
+  usage: (page) =>
+    page.getByRole("main").getByRole("heading", { name: "Usage", level: 1 }),
   notifications: (page) => page.getByLabel("Every new report"),
   connections: (page) =>
     page.getByRole("main").getByRole("heading", { name: "Connections" }),
@@ -360,6 +383,11 @@ const EXPLAINED: { page: PageName; below: Role; text: string | RegExp }[] = [
     page: "tokens",
     below: "admin",
     text: "Only owners and admins can manage API tokens",
+  },
+  {
+    page: "usage",
+    below: "admin",
+    text: "Only owners and admins see usage",
   },
   {
     page: "project",
@@ -579,6 +607,7 @@ test("what a role is not shown is also refused when asked for directly @local", 
     { what: "read the invites", from: "admin", path: `${o}/invites`, init: {} },
     { what: "read the audit log", from: "admin", path: `${o}/audit`, init: {} },
     { what: "list API tokens", from: "admin", path: `${o}/tokens`, init: {} },
+    { what: "read the usage", from: "admin", path: `${o}/usage`, init: {} },
     {
       what: "create an API token",
       from: "admin",
