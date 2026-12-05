@@ -151,7 +151,13 @@ async def test_the_public_view_refuses_a_wrong_token_and_any_session_that_is_not
         theirs = (await start(client, customer_key)).json()
         assert "viewToken" not in theirs  # a customer's session never gets one
 
-        for token in ("", None, "x" * 43, mine["viewToken"][:-1] + "A", ["list"]):
+        real = mine["viewToken"]
+        # One character changed in the middle, to one it is not: always a different token. (Swapping the last
+        # character for "A" was the real token 1 time in 16, as base64url's last character has 16 values here.)
+        middle = len(real) // 2
+        wrong = real[:middle] + ("B" if real[middle] != "B" else "C") + real[middle + 1 :]
+        assert wrong != real
+        for token in ("", None, "x" * 43, wrong, ["list"]):
             assert (await view(client, demo_key, mine["sessionId"], token)).status_code == 404
         # The demo's token cannot open a customer's session through the demo's key, nor through theirs.
         assert (
@@ -457,3 +463,47 @@ async def test_setup_makes_the_demo_project_with_its_limits_and_a_key_that_works
             ORIGIN,
             public_key="pk_chosen_value",
         )
+
+
+async def test_a_demo_site_on_its_own_origin_gets_cors_and_the_main_site_does_not(
+    services: Services, realtime: ScriptedRealtime
+) -> None:
+    """demo.showbugai.com is another origin: the preflight and every demo call answer CORS for it, and only it."""
+    site = "https://demo.showbugai.com"
+    made = await demo.setup(services, "owner@northwind.test", site)
+    key = made["publicKey"]
+    app = build_app(services, realtime)
+    async with caller(app) as client:
+        for path in ("/api/v1/demo/status", "/api/v1/demo/sessions/x", "/api/v1/sessions"):
+            pre = await client.options(
+                path,
+                headers={
+                    "Origin": site,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type,x-public-key",
+                },
+            )
+            assert pre.status_code == 204
+            assert pre.headers["access-control-allow-origin"] == site
+            assert "X-Public-Key" in pre.headers["access-control-allow-headers"]
+        status = await client.post(
+            "/api/v1/demo/status", json={}, headers=sdk_headers(key, origin=site)
+        )
+        assert status.status_code == 200 and status.json()["busy"] is False
+        assert status.headers["access-control-allow-origin"] == site
+        started = await client.post(
+            "/api/v1/sessions", json={}, headers=sdk_headers(key, origin=site)
+        )
+        assert started.status_code == 201, started.text
+        seen = await client.post(
+            f"/api/v1/demo/sessions/{started.json()['sessionId']}",
+            json={"token": started.json()["viewToken"]},
+            headers=sdk_headers(key, origin=site),
+        )
+        assert seen.status_code == 200 and seen.headers["access-control-allow-origin"] == site
+        # The key does not work from the main site (or any other origin): 403, and no CORS for it.
+        other = await client.post(
+            "/api/v1/demo/status", json={}, headers=sdk_headers(key, origin=ORIGIN)
+        )
+        assert other.status_code == 403
+        assert other.headers.get("access-control-allow-origin") != ORIGIN

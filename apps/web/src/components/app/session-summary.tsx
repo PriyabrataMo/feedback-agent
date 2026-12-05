@@ -76,7 +76,17 @@ export function SummaryCard({
       </section>
     );
   }
-  if (!session.summary) return null;
+  if (!session.summary)
+    return (
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold">Summary</h2>
+        <p className="text-muted-foreground">
+          {session.status === "active"
+            ? "Still recording. The summary is written when the report ends."
+            : "No summary was written for this report. The transcript and replay show what happened."}
+        </p>
+      </section>
+    );
   return (
     <section className="space-y-4">
       <h2 className="text-lg font-semibold">Summary</h2>

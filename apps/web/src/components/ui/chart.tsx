@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as RechartsPrimitive from "recharts";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 /**
  * shadcn/ui's chart primitives for recharts: a container that turns a config into CSS variables (`--color-<key>`)
@@ -136,7 +136,9 @@ export function ChartLegend({
           <span
             aria-hidden="true"
             className="size-2.5 shrink-0 rounded-[2px]"
-            style={{ background: `var(--color-${key})` }}
+            // The colour itself, not `--color-<key>`: that variable is set by ChartContainer, and a legend sits
+            // beside the chart, outside it, where the swatches drew nothing.
+            style={{ background: item.color }}
           />
           {item.label}
         </li>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Suspense, useSyncExternalStore } from "react";
 import { Check } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { CodeBlock } from "@/components/app/copy";
 import { LinkButton } from "@/components/app/link-button";
 import { useHydrated } from "@/components/app/until-hydrated";
