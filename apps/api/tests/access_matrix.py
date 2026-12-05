@@ -1476,12 +1476,7 @@ def _short(cell: Cell) -> str:
 # Cells the API answers wrongly today: (route id, caller) -> (the branch that fixes it, what happens instead). The
 # tables say what should happen. Each fix has a test of its own that fails without it; the cell here is expected to
 # fail until that branch is merged, and its entry is then deleted.
-KNOWN_BUGS: Final[dict[tuple[str, str], tuple[str, str]]] = {
-    ("DELETE /members/{user_id} (yourself)", "token-of-owner"): (
-        "fix/access-token-owner-leave",
-        "an owner's token removes the owner who made it (`204`) when the organisation has another owner",
-    ),
-}
+KNOWN_BUGS: Final[dict[tuple[str, str], tuple[str, str]]] = {}
 
 
 def _known() -> list[str]:
