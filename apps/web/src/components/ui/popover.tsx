@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 /** shadcn's Popover on Base UI, kept to what the pickers use. Focus moves into it on open and back on close. */
 function Popover(props: PopoverPrimitive.Root.Props) {

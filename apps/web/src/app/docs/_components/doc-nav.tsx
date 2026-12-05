@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { DOC_SECTIONS } from "../_lib/pages";
 
 /** The docs' section list, with the current page marked. Used in the sidebar and the mobile menu. */
