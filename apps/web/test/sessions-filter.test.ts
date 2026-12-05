@@ -167,7 +167,8 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
   for (const [name, value] of refused) {
     expect(READABLE_PARAMS[name]?.test(value), `${name}=${value}`).toBe(false);
   }
-  // Nothing else is forwarded: the list's filters, the Insights range and the environment breakdowns.
+  // Nothing else is forwarded: the list's filters, the Insights range, the environment breakdowns and the
+  // Usage page's month.
   expect(Object.keys(READABLE_PARAMS).sort()).toEqual([
     "account",
     "assignee",
@@ -181,6 +182,7 @@ test("the site's proxy accepts every parameter the list sends, and refuses what 
     "order",
     "os",
     "page",
+    "period",
     "priority",
     "project",
     "q",

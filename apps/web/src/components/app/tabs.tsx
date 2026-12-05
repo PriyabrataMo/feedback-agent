@@ -1,6 +1,6 @@
 "use client";
 
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 
 export type TabItem<T extends string> = {
   id: T;
@@ -12,7 +12,10 @@ export type TabItem<T extends string> = {
 const tabId = (id: string) => `tab-${id}`;
 const panelId = (id: string) => `panel-${id}`;
 
-/** The row of tabs. Only the chosen one is in the tab order; the arrow keys, Home and End move between them. */
+/**
+ * The row of tabs. Only the chosen one is in the tab order; the arrow keys, Home and End move between them.
+ * Tabs wrap onto a second line rather than scroll: a scrolled row hid the last tabs with no sign they were there.
+ */
 export function TabList<T extends string>({
   label,
   tabs,
@@ -49,7 +52,7 @@ export function TabList<T extends string>({
       aria-label={label}
       onKeyDown={onKeyDown}
       className={cn(
-        "flex gap-0.5 overflow-x-auto border-b border-border",
+        "flex flex-wrap gap-x-0.5 border-b border-border",
         className,
       )}
     >

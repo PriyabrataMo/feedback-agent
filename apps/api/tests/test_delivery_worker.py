@@ -25,7 +25,7 @@ from pymongo import AsyncMongoClient
 from tenancy_kit import ManualClock, World
 
 from app import logs
-from app.integrations import manage, queue, webhook
+from app.integrations import connections, manage, queue, webhook
 from app.integrations import worker as worker_mod
 from app.integrations.destinations import RATE_PER_MINUTE, seal, storable
 from app.integrations.queue import Queue, event_id, new_delivery, wants
@@ -221,6 +221,48 @@ async def test_a_delivery_whose_destination_was_removed_is_cancelled_and_dated_f
     # The TTL index expires settled rows by `done_at`: without a date the row would be kept for ever.
     assert row["status"] == "cancelled" and row["done_at"] == clock.now()
     assert row["lease_owner"] is None and row["lease_until"] is None
+
+
+async def _ticket(world: World, session_id: str) -> str | None:
+    row = await world.raw["sessions"].find_one({"_id": session_id})
+    return row.get("ticket_status")
+
+
+async def test_a_ticket_left_with_no_tracker_to_draft_it_does_not_read_pending_for_ever(
+    services: Services, world: World
+) -> None:
+    """Pending means a tracker delivery is on its way. Once none is, the page offers the trackers there are now."""
+    actor = Actor(world.a.user_id, world.a.email, None, None, "")
+    access = await org_access(services, actor, world.a.org_id, "admin")
+
+    removed = await _destination(services, world, "linear")
+    by_hand = await _ended_session(services, world)
+    assert await _ticket(world, by_hand) == "pending"
+    await manage.remove(services, actor, access, world.a.project_id, removed["_id"])
+    assert await _ticket(world, by_hand) == "skipped"
+
+    conn = await _connection(services, world, "linear")
+    await _destination(services, world, "linear", conn)
+    disconnected = await _ended_session(services, world)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(never)) as http:
+        await connections.disconnect(services, actor, access, conn["_id"], http)
+    assert await _ticket(world, disconnected) == "skipped"
+
+    vanished = await _destination(services, world, "linear")
+    gone = await _ended_session(services, world)
+    await world.raw["destinations"].delete_one({"_id": vanished["_id"]})
+    assert await _worker(services, never).run_once()
+    assert await _ticket(world, gone) == "skipped"
+
+    # Another tracker still has the ticket on its way: it stays pending.
+    one, other = (
+        await _destination(services, world, "linear"),
+        await _destination(services, world, "github"),
+    )
+    both = await _ended_session(services, world)
+    await manage.remove(services, actor, access, world.a.project_id, one["_id"])
+    assert await _ticket(world, both) == "pending"
+    assert other
 
 
 async def _stopped(world: World, dest: dict) -> None:

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { CANONICAL_URL, SITE_NAME } from "@/lib/site";
 import { DOC_PAGES, DOC_SECTIONS, docPage } from "../_lib/pages";
 import { OnThisPage, type Toc } from "./on-this-page";

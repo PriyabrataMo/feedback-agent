@@ -871,3 +871,85 @@ REQUEST_MODELS: tuple[type[BaseModel], ...] = (
     UpdateCommentBody,
     UpdateNotificationPreferencesBody,
 )
+
+
+# --- usage --------------------------------------------------------------------------------------------
+
+
+class UsagePlan(Model):
+    id: str = Field(examples=["pilot"])
+    name: str
+    reportsPerPeriod: int | None = Field(
+        description="Reports included a period; null: no plan limit."
+    )
+    maxReportSeconds: int | None
+    projects: int | None
+    seats: int | None = Field(description="null: unlimited.")
+    retentionDaysChoices: list[int]
+    orgDailySessions: int | None
+    features: list[str]
+    overridden: list[str] = Field(description="Entitlements Showbug changed for this organisation.")
+
+
+class UsedOf(Model):
+    used: int
+    included: int | None = None
+
+
+class UsedAllowed(Model):
+    used: int
+    allowed: int | None
+
+
+class RetentionMeter(Model):
+    days: int
+    max: int | None
+
+
+class UsageMeters(Model):
+    reports: UsedOf = Field(
+        description="Completed reports: ended, not empty, with the voice call connected."
+    )
+    sessions: int
+    voiceCalls: int
+    voiceSeconds: int
+    storageBytes: int = Field(
+        description="Bytes of recording and replay stored by this period's sessions."
+    )
+    deliveries: int
+    aiSummaries: int
+    projects: UsedAllowed
+    seats: UsedAllowed
+    retention: RetentionMeter
+
+
+class ProjectUsage(Model):
+    projectId: str
+    name: str | None = Field(description="null for a project that no longer exists.")
+    reports: int
+    sessions: int
+    voiceSeconds: int
+    storageBytes: int
+    deliveries: int
+
+
+class UsageTrendPoint(Model):
+    period: str = Field(examples=["2026-12"])
+    reports: int
+    sessions: int
+    voiceSeconds: int
+
+
+class Usage(Model):
+    period: str = Field(examples=["2026-12"], description="A calendar month in UTC.")
+    current: bool
+    periodStart: datetime
+    periodEnd: datetime = Field(description="The first instant after the period.")
+    plan: UsagePlan
+    meters: UsageMeters
+    percent: int | None = Field(description="Percent of the included reports used.")
+    level: Literal["ok", "warning", "reached"] = Field(
+        description="warning from 80%, reached from 100% (current period only). Nothing is refused."
+    )
+    byProject: list[ProjectUsage]
+    trend: list[UsageTrendPoint] = Field(description="The last six periods, oldest first.")

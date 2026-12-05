@@ -12,6 +12,7 @@ from ..db import DuplicateKey, Mongo
 from ..integrations.queue import TRACKERS, new_delivery, wants
 from ..sessions import Session, SessionStore, is_empty_report
 from . import jobs
+from . import usage as metering
 from .scope import OrgScope, ProjectScope
 
 log = logging.getLogger("showbug.sessions")
@@ -242,7 +243,8 @@ class MongoSessions:
             )
             targets = [] if empty else [d for d in destinations if wants(d, "session.completed")]
             trackers = any(d["kind"] in TRACKERS for d in targets)
-            res = await views.coll("sessions").update_one(
+            # The row as it was: its voice call and stored bytes decide what usage the end records.
+            before = await views.coll("sessions").find_one_and_update(
                 {"_id": id, "status": "active"},
                 {
                     "$set": {
@@ -256,9 +258,12 @@ class MongoSessions:
                         **({"sig": sig} if sig else {}),
                     }
                 },
+                after=False,
+                projection={"realtime_calls": 1, "media_bytes": 1, "event_bytes": 1, "demo": 1},
             )
-            if res.matched == 0:
+            if before is None:
                 return False
+            await metering.session_ended(tx, self._scope, before, at=now, empty=empty, usage=usage)
             if empty:
                 log.info("session %s ended with nothing reported: no delivery queued", id)
             for destination in targets:

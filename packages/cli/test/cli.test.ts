@@ -1055,6 +1055,11 @@ describe("command table against the contract", () => {
       req: "GET /orgs/org_1/audit",
       query: { limit: "10" },
     },
+    {
+      args: ["usage", "--period", "2026-11"],
+      req: "GET /orgs/org_1/usage",
+      query: { period: "2026-11" },
+    },
     { args: ["org", "get"], req: "GET /orgs/org_1" },
     {
       args: ["org", "rename", "New Name"],
