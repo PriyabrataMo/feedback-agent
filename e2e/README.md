@@ -29,6 +29,7 @@ Every pull request runs them (`.github/workflows/e2e.yml`).
 | `onboarding.spec.ts`             | The org home's getting-started checklist: from an empty organisation, create a project, the snippet with its key, a real report ticking steps 2 and 3 with no reload, Linear connected from step 4, the first issue linked, dismiss and hide; a member never sees it; the empty sessions list points at the snippet |
 | `sdk-guards.spec.ts`             | On the wire, as the widget calls: a project's hourly session cap and per-address cap (429 `rate_limited`, `ip_limited`), and the realtime relay's guards (not an offer, a second call, no such session, an ended session)                                                                                           |
 | `table-overflow.spec.ts`         | Long titles, paths, names and addresses stay inside their cells (truncated with a tooltip, nothing drawn over the next column, no table wider than its card) in Sessions (also `?triage=new`), Members, invites, the delivery log, the audit log and Insights, at 1024 to 1920 px, light and dark                   |
+| `usage.spec.ts`                  | The Usage page, light and dark: the 85% banner on the dashboard and its link, the plan, the meters (amber at 80%), the trend and its table, each project, CSV export, last month, 1024 px; a member sees neither and the API refuses them. The rollup is seeded (`support/db.ts`)                                   |
 
 ### Not exercised end to end
 

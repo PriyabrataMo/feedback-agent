@@ -27,6 +27,7 @@ VIEWS: Tag = "Saved views"
 COMMENTS: Tag = "Comments"
 INSIGHTS: Tag = "Insights"
 NOTIFICATIONS: Tag = "Notifications"
+USAGE: Tag = "Usage"
 
 TAGS: list[dict[str, str]] = [
     {"name": ACCOUNT, "description": "Who the credential is."},
@@ -48,6 +49,7 @@ TAGS: list[dict[str, str]] = [
     {"name": COMMENTS, "description": "What the team says about a session, pinned to a moment."},
     {"name": INSIGHTS, "description": "Trends and the environments reports came from."},
     {"name": NOTIFICATIONS, "description": "Which emails you get from the organisation."},
+    {"name": USAGE, "description": "The plan and how much of it this period has used."},
 ]
 
 

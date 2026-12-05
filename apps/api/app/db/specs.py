@@ -85,7 +85,13 @@ def _spec(
 SPECS: Final[dict[str, CollectionSpec]] = {
     s.name: s
     for s in (
-        _spec("orgs", Kind.SELF, immutable=("created_at",), system_only=("status", "deleting_at")),
+        # The plan and its overrides are the operator's (`python -m app.cli plan-set`), like the status.
+        _spec(
+            "orgs",
+            Kind.SELF,
+            immutable=("created_at",),
+            system_only=("status", "deleting_at", "plan_id", "plan_overrides"),
+        ),
         _spec("memberships", Kind.ORG, immutable=("user_id", "created_at")),
         _spec("projects", Kind.ORG, immutable=("created_at",), secret_fields=("sink.secret_enc",)),
         _spec(
@@ -165,6 +171,16 @@ SPECS: Final[dict[str, CollectionSpec]] = {
         ),
         # Which emails one member wants from one organisation (app/notifications). One row per member.
         _spec("notification_prefs", Kind.ORG, immutable=("user_id",)),
+        # What an org used, one row per fact, never changed (app/tenancy/usage.py). A correction is a new row.
+        _spec(
+            "usage_events",
+            Kind.ORG,
+            immutable=("kind", "quantity", "occurred_at", "period", "meta", "demo"),
+            append_only=True,
+            project_aware=True,
+        ),
+        # The sum of an org's usage events for one period, `_id` `<org>:<period>`, kept with each event.
+        _spec("usage_periods", Kind.ORG, immutable=("period", "period_start", "period_end")),
         _spec(
             "usage_counters",
             Kind.PROJECT,
@@ -200,6 +216,8 @@ SPECS: Final[dict[str, CollectionSpec]] = {
             lookup_keys=("_id", "user_code_hash"),
             secret_fields=("token_enc", "user_code_hash"),
         ),
+        # The plan catalog (app/tenancy/plans.py): no tenant's, read by its id.
+        _spec("plans", Kind.IDENTITY, lookup_keys=("_id",)),
         _spec("schema_migrations", Kind.INTERNAL),
     )
 }

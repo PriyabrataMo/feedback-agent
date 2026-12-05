@@ -13,18 +13,25 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import MISSING, fields, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
 from .. import notifications
+from ..tenancy import usage
 from ..tenancy.recordings import session_of
 from ..tenancy.scope import ProjectScope
 from ..tickets import TicketDraft
 from ..worker.render import build_draft
 from ..worker.settings import TicketSettings
-from ..worker.summarize import SummaryUnavailable, build_facts, fallback_summary, summarize
+from ..worker.summarize import (
+    Summary,
+    SummaryUnavailable,
+    build_facts,
+    fallback_summary,
+    summarize,
+)
 
 log = logging.getLogger("showbug.summary")
 
@@ -71,11 +78,13 @@ async def ensure_draft(
     *,
     last_try: bool = False,
     on_new: Callable[[TicketDraft], Awaitable[None]] | None = None,
+    mongo: Any = None,
 ) -> TicketDraft:
     """
     Summarise once per session; every destination, retry and reader reuses the stored draft. A model failure
     that may pass raises SummaryUnavailable and stores nothing, unless this is the `last_try`: then the
-    fallback is stored, so a ticket still goes out. `on_new` runs once, for whoever stored the draft.
+    fallback is stored, so a ticket still goes out. `on_new` runs once, for whoever stored the draft, and so does the
+    usage record of a model's summary when `mongo` is given.
     """
     stored = row.get("ticket_draft")
     if stored and _is_whole(stored):
@@ -118,9 +127,25 @@ async def ensure_draft(
             if _is_whole(theirs):
                 return TicketDraft.from_dict(theirs)
             return await _complete(views, row["_id"], theirs, draft)
-    elif on_new is not None:
-        await on_new(draft)
+    else:
+        if summary.usage and mongo is not None:
+            await _count_summary(mongo, row, summary)
+        if on_new is not None:
+            await on_new(draft)
     return draft
+
+
+async def _count_summary(mongo: Any, row: dict[str, Any], summary: Summary) -> None:
+    """The `ai.summary` usage event: one per session, with the model's token counts (cost only)."""
+    await usage.record_quietly(
+        mongo,
+        ProjectScope.of_row(row),
+        "ai.summary",
+        row["_id"],
+        at=datetime.now(UTC),
+        meta=summary.usage,
+        demo=row.get("demo") is True,
+    )
 
 
 def start(state: Any, scope: ProjectScope, session_id: str) -> None:
@@ -159,6 +184,7 @@ async def _run(state: Any, scope: ProjectScope, session_id: str) -> None:
             tickets,
             state.ticket_http,
             on_new=lambda draft: notifications.report_ready(services, row, draft),
+            mongo=services.mongo,
         )
     except SummaryUnavailable as exc:  # it stays pending, and the next read of it tries again
         log.warning("summary for %s not drafted yet: %s", session_id, exc.message)

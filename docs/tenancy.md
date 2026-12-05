@@ -138,7 +138,7 @@ reachable only by keyed lookup.
 
 | Collection | Kind | Notes |
 |---|---|---|
-| `orgs` | self | `_id` is the org id. `status` (`active`, `suspended`, `deleting`) and `deleting_at` are changed only by the operator or the kernel's lifecycle calls. Unique `slug` |
+| `orgs` | self | `_id` is the org id. `status` (`active`, `suspended`, `deleting`) and `deleting_at` are changed only by the operator or the kernel's lifecycle calls, and `plan_id` and `plan_overrides` only by the operator's plan commands. Unique `slug` |
 | `users` | identity | Global. `email_lc` unique; lookups by `_id` or `email_lc` only. `password_hash` is secret. `failed_logins`, `locked_until` drive lockout |
 | `auth_tokens` | identity | `_id` is the SHA-256 of a `dbt_` token. TTL index on `expires_at` removes expired rows. Lookups by `_id` or `user_id` only |
 | `memberships` | org | Unique `(org_id, user_id)`. `role` is `owner`, `admin`, `member` or `viewer`. `user_id` never changes |
@@ -148,6 +148,9 @@ reachable only by keyed lookup.
 | `sessions` | project | A recording. `prefix` must equal `{org_id}/{project_id}/{_id}` (the database checks this). `session_token_hash` is secret. `status` is `active`, `ended`, `abandoned` or `cancelled`. Carries the transcript, context, usage and ticket fields |
 | `usage_counters` | project | One row per `(kind, bucket, subject)`; its `_id` is `{project_id}:{kind}:{bucket}:{subject}`, so an upsert on the id is race-free. TTL index on `expires_at` |
 | `audit_events` | org, project-aware | Append-only: no update, no delete (the org purge is the only remover) |
+| `usage_events` | org, project-aware | Append-only, like `audit_events`. `_id` is `<kind>:<fact id>`, so a fact is written once ([usage.md](usage.md)) |
+| `usage_periods` | org | One row per calendar month in UTC, `_id` `<org>:<YYYY-MM>`: the sum of that month's `usage_events`, kept in the same transaction |
+| `plans` | identity | The plan catalog, seeded by migration 0013; read by `_id` only |
 | `schema_migrations` | internal | Owned by `app/db/migrate.py` |
 
 Ids are `<prefix>_<16 hex>` (`org_`, `prj_`, `usr_`, `ses_`, `mem_`, `inv_`, `key_`, `aud_`) and always match
@@ -438,7 +441,7 @@ An org is `active`, `suspended` or `deleting`.
   reverses it. Only the operator can do either, because `orgs.status` is system-only.
 - **Delete** (owner from the dashboard, or operator): mark the org `deleting` first, which blocks SDK ingest
   and hides the org (`404`), then purge, then verify. The purge removes the org's objects by prefix, then its
-  rows in dependency order (`usage_counters`, `sessions`, `project_keys`, `invites`, `memberships`,
+  rows in dependency order (`usage_counters`, `usage_events`, `usage_periods`, `sessions`, `project_keys`, `invites`, `memberships`,
   `audit_events`, `projects`) with the `orgs` row last, so an interrupted purge leaves an org that is still
   marked `deleting` and is found again. `OrgDb.purge_all` refuses to run unless the org is `deleting`. Users
   are global and are not deleted with an org; a user with no memberships left simply has no access.

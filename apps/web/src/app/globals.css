@@ -28,6 +28,7 @@
   --color-lz-red-fg: var(--lz-red-fg);
   --color-lz-yellow: var(--lz-yellow);
   --color-lz-yellow-fg: var(--lz-yellow-fg);
+  --color-meter-warning: var(--meter-warning);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -386,6 +387,8 @@ html:has(.sb-app) {
   --lz-red-fg: light-dark(#ae2e24, #fd9891);
   --lz-yellow: light-dark(#f8e6a0, #533f04);
   --lz-yellow-fg: light-dark(#533f04, #f5cd47);
+  /* A usage bar at 80% of its plan figure: amber, 3:1 or more against the bar's track in both themes. */
+  --meter-warning: light-dark(#b38600, #f5cd47);
   background-color: var(--background);
 }
 
