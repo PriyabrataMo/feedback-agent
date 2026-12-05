@@ -13,6 +13,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -244,7 +245,7 @@ async def test_the_relay_opens_the_call_and_the_reaper_watches_it_until_the_dead
     await world.raw["sessions"].update_one(
         {"_id": session_id}, {"$set": {"started_at": datetime.now(UTC)}}
     )
-    watched: list[tuple[str, str, float]] = []
+    watched: list[tuple[Any, ...]] = []
     watch = app.state.reaper.watch
     monkeypatch.setattr(app.state.reaper, "watch", lambda *a: (watched.append(a), watch(*a))[1])
 
@@ -255,7 +256,7 @@ async def test_the_relay_opens_the_call_and_the_reaper_watches_it_until_the_dead
     assert answer.headers["content-type"].startswith("application/sdp")
     assert answer.headers["access-control-allow-origin"] == ORIGIN
     assert realtime.offers == [OFFER]
-    ((watched_id, call_id, seconds),) = watched
+    ((watched_id, call_id, seconds, _count_seconds),) = watched
     assert (watched_id, call_id) == (session_id, "rtc_test")
     assert 180 + 15 - 5 < seconds <= 180 + 15  # the project's session length, plus the grace
     assert app.state.reaper.pending() == [session_id]

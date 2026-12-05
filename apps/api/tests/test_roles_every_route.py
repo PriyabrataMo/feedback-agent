@@ -25,7 +25,7 @@ from app.tenancy.dashboard_auth import ROLES
 
 # A viewer reads, may leave, and chooses their own notifications. A member also triages sessions, keeps saved
 # views and comments on sessions. Everything else is for admins, and so is reading invites, API tokens, the audit
-# log and a provider's options. No operation is an owner's alone: what only an owner may do (make or remove an
+# log, a provider's options and the plan's usage. No operation is an owner's alone: what only an owner may do (make or remove an
 # owner) is checked inside, as is editing only one's own comment. getMe and createOrg need only a signed-in user.
 ANYONE_SIGNED_IN = {"getMe", "createOrg"}
 VIEWER_WRITES = {"removeMember", "updateNotificationPreferences"}  # leaving, and one's own emails
@@ -39,7 +39,13 @@ MEMBER = {
     "updateSessionComment",
     "deleteSessionComment",
 }
-ADMIN_READS = {"listApiTokens", "listAuditEvents", "listConnectionOptions", "listInvites"}
+ADMIN_READS = {
+    "listApiTokens",
+    "listAuditEvents",
+    "listConnectionOptions",
+    "listInvites",
+    "getUsage",
+}
 
 
 def policy(method: str, operation_id: str) -> str | None:

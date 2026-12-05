@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Plus } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import type {
   ApiToken,
   CreatedApiToken,
