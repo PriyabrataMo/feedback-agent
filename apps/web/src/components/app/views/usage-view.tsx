@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { Download, Gauge, Info } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import {
   EmptyState,
   ListSkeleton,
