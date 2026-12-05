@@ -5,6 +5,8 @@ import {
   hashKey,
   partialMatchKey,
 } from "@tanstack/react-query";
+import { unstable_rethrow } from "next/navigation";
+import { messageFor } from "@/lib/platform";
 import { fresh } from "@/lib/stale-build";
 import { getQueryClient } from "./client";
 
@@ -94,7 +96,20 @@ export function changeWith<T>(
     (() => void) | undefined
   >(client, {
     mutationKey: [name],
-    mutationFn: fresh(work),
+    // A server action that never answers (offline, a timed-out function) throws. Callers expect an answer, and
+    // a throw left their buttons disabled or took the page to its error screen: it becomes a refusal.
+    mutationFn: async () => {
+      try {
+        return await fresh(work)();
+      } catch (error) {
+        unstable_rethrow(error); // a redirect: Next is navigating
+        return {
+          ok: false,
+          code: "api_unreachable",
+          error: messageFor("api_unreachable"),
+        };
+      }
+    },
     onMutate: async () => {
       await Promise.all(
         invalidate.map((queryKey) => client.cancelQueries({ queryKey })),
