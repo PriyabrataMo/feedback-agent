@@ -95,8 +95,13 @@ def _text(value: object, limit: int) -> str:
     return flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _field(name: str, value: str) -> dict[str, str]:
-    return {"type": "mrkdwn", "text": f"*{name}*\n{value}"}
+def _mrkdwn(text: str) -> dict[str, Any]:
+    """Verbatim: Slack does not turn a bare URL, domain or #channel in the end user's words into a link."""
+    return {"type": "mrkdwn", "text": text, "verbatim": True}
+
+
+def _field(name: str, value: str) -> dict[str, Any]:
+    return _mrkdwn(f"*{name}*\n{value}")
 
 
 def _button(label: str, url: str, action: str, *, primary: bool = False) -> dict[str, Any]:
@@ -130,10 +135,10 @@ def report_message(
     link = url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     name = _text(title, 150).replace("|", "/") or "Untitled report"
     blocks: list[dict[str, Any]] = [
-        {"type": "section", "text": {"type": "mrkdwn", "text": f"{dot} *<{link}|{name}>*"}}
+        {"type": "section", "text": _mrkdwn(f"{dot} *<{link}|{name}>*")}
     ]
     if summary := _text(summary, 400):
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": summary}})
+        blocks.append({"type": "section", "text": _mrkdwn(summary)})
     blocks.append(
         {
             "type": "section",
@@ -150,11 +155,10 @@ def report_message(
         blocks.append(
             {
                 "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": f"*Expected* {_text(expected, 160) or 'not stated'}\n"
-                    f"*Actual* {_text(actual, 160) or 'not stated'}",
-                },
+                "text": _mrkdwn(
+                    f"*Expected* {_text(expected, 160) or 'not stated'}\n"
+                    f"*Actual* {_text(actual, 160) or 'not stated'}"
+                ),
             }
         )
     buttons = [_button("Open in Showbug", url, "open_report", primary=True)]

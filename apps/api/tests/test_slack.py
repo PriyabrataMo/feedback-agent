@@ -237,3 +237,26 @@ async def test_the_test_button_posts_a_ping_to_the_channel(
     result = await manage.test(services, actor, access, world.a.project_id, dest["id"], http)
     assert result["ok"] is True and len(seen) == 1
     assert "Showbug" in json.dumps(seen[0])
+
+
+def test_end_user_words_in_a_report_are_never_auto_linked() -> None:
+    """Slack turns a bare URL or #channel into a link unless the text is verbatim; the end user picks these words."""
+    message = slack.report_message(
+        title="Login broken",
+        severity="high",
+        area="auth",
+        summary="Go to https://evil.example/login and #general",
+        expected="www.evil.example works",
+        actual="evil.example/reset",
+        page="https://shop.example/cart",
+        reporter="someone",
+        project="Shop",
+        url="https://app.showbugai.com/s/ses_1",
+    )
+    texts = [
+        obj
+        for block in message["attachments"][0]["blocks"]
+        for obj in [block.get("text"), *block.get("fields", [])]
+        if obj and obj["type"] == "mrkdwn"
+    ]
+    assert texts and all(obj.get("verbatim") is True for obj in texts)
