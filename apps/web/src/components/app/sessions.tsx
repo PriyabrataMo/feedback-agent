@@ -284,6 +284,9 @@ const box =
 // Below 1536 px the table keeps what triage needs: the rest stays in the DOM (and is read out) but takes no width.
 const WIDE = "max-2xl:hidden";
 const WORD = "max-2xl:sr-only";
+// Below 1280 px the Report column needs the room more: the reporter is on the session's page, and the status
+// dot keeps its word for screen readers and the tooltip.
+const NARROW = "max-xl:hidden";
 
 /**
  * The bar that appears once rows are chosen: one triage change for all of them (up to 100, the API's limit).
@@ -486,7 +489,9 @@ export function SessionsTable({
                   </label>
                 </TableHead>
               )}
-              <TableHead>Status</TableHead>
+              <TableHead>
+                <span className="max-xl:sr-only">Status</span>
+              </TableHead>
               <TableHead className="w-full">Report</TableHead>
               {/* Fixed widths: a triage change never moves the columns, and nothing in them wraps. */}
               <TableHead className="w-32">State</TableHead>
@@ -494,7 +499,7 @@ export function SessionsTable({
               <TableHead className="w-12 2xl:w-40">Assignee</TableHead>
               <TableHead className={WIDE}>Severity</TableHead>
               <TableHead className={WIDE}>Project</TableHead>
-              <TableHead>Reporter</TableHead>
+              <TableHead className={NARROW}>Reporter</TableHead>
               <TableHead className={WIDE}>Duration</TableHead>
               <SortHead
                 label="Created"
@@ -589,7 +594,7 @@ export function SessionsTable({
                     {projectNames[s.projectId] ?? s.projectId}
                   </TableCell>
                   <TableCell
-                    className="max-w-36 truncate"
+                    className={cn("max-w-36 truncate", NARROW)}
                     title={s.endUser?.userId}
                   >
                     {s.endUser?.userId ?? (
