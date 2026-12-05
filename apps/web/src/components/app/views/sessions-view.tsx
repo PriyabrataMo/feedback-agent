@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PlayCircle } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/bits";
 import { LinkButton } from "@/components/app/link-button";
 import { NewProjectDialog } from "@/components/app/project-panels";
