@@ -47,6 +47,8 @@ GRACE = timedelta(seconds=60)
 # A page that slept through its deadline may still hand in its transcript this much later.
 END_GRACE = timedelta(hours=1)
 MAX_EVENTS_BODY_BYTES = 1_000_000
+# The whole report: the widget's own caps (context.ts) in a 3-byte script pass 256 KB. Every field is cut below.
+MAX_END_BODY_BYTES = 1_000_000
 MAX_SEQ = 100_000
 MAX_SDP_BYTES = 64_000
 DAY = timedelta(days=1)
@@ -381,7 +383,7 @@ async def end_session(session_id: str, request: Request):
     if _expired(session, project, END_GRACE):
         raise ApiError(410, "session_expired", origin)
 
-    body = await read_json(request)
+    body = await read_json(request, MAX_END_BODY_BYTES)
     transcript = [
         {
             "role": "agent" if t.get("role") == "agent" else "user",

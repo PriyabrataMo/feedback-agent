@@ -144,3 +144,32 @@ async def test_a_transcript_line_cut_through_a_card_number_keeps_none_of_its_dig
     [line] = row["transcript"]
     assert len(line["text"]) <= 4000
     assert not re.search(r"\d", line["text"]), line["text"][-30:]
+
+
+async def test_a_full_report_from_a_page_in_japanese_still_ends_the_session(
+    client: httpx.AsyncClient, world: World
+) -> None:
+    """Everything the widget may send at its own caps (packages/sdk/src/context.ts), 3 bytes a character: over
+    256 KB. The report is the point of the session, so `/end` must take it rather than answer 413."""
+    session_id = await _started(client, world)
+    log = {"level": "error", "message": "日" * 1000, "at": 1}
+    request = {"type": "fetch", "url": f"{world.a.origin}/{'a' * 280}", "status": 500, "at": 1}
+    body = {
+        "transcript": [
+            {"role": "user", "text": "支払いボタンが動かない" * 20, "at": n} for n in range(200)
+        ],
+        "context": {
+            "consoleLogs": [log] * 100,
+            "consoleErrors": [log] * 50,
+            "networkRequests": [request] * 100,
+            "failedRequests": [request] * 50,
+        },
+    }
+    ended = await client.post(
+        f"/api/v1/sessions/{session_id}/end",
+        json=body,
+        headers=sdk_headers(world.a.public_key, origin=world.a.origin),
+    )
+    assert ended.status_code == 200, ended.text
+    row = await world.raw["sessions"].find_one({"_id": session_id})
+    assert row["status"] == "ended"
