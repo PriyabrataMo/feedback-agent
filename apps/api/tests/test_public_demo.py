@@ -151,7 +151,13 @@ async def test_the_public_view_refuses_a_wrong_token_and_any_session_that_is_not
         theirs = (await start(client, customer_key)).json()
         assert "viewToken" not in theirs  # a customer's session never gets one
 
-        for token in ("", None, "x" * 43, mine["viewToken"][:-1] + "A", ["list"]):
+        real = mine["viewToken"]
+        # One character changed in the middle, to one it is not: always a different token. (Swapping the last
+        # character for "A" was the real token 1 time in 16, as base64url's last character has 16 values here.)
+        middle = len(real) // 2
+        wrong = real[:middle] + ("B" if real[middle] != "B" else "C") + real[middle + 1 :]
+        assert wrong != real
+        for token in ("", None, "x" * 43, wrong, ["list"]):
             assert (await view(client, demo_key, mine["sessionId"], token)).status_code == 404
         # The demo's token cannot open a customer's session through the demo's key, nor through theirs.
         assert (
