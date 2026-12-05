@@ -778,6 +778,8 @@ async def test_a_purge_needs_the_deleting_mark_and_removes_everything_the_org_ow
     alpha_before = await a_org.count_all()
     assert alpha_before == {
         "usage_counters": 1,
+        "usage_events": 0,
+        "usage_periods": 0,
         "email_jobs": 0,
         "notification_prefs": 0,
         "comments": 0,

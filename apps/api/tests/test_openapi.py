@@ -112,6 +112,7 @@ CONTRACT = {
     ("DELETE", f"{ORG}/views/{{view_id}}", "deleteSavedView"),
     ("GET", f"{ORG}/sessions/facets", "listSessionFacets"),
     ("GET", f"{ORG}/stats", "getOrgStats"),
+    ("GET", f"{ORG}/usage", "getUsage"),
     ("POST", f"{INTEGRATIONS}/slack", "createSlackIntegration"),
     ("GET", f"{ORG}/sessions/{{session_id}}/comments", "listSessionComments"),
     ("POST", f"{ORG}/sessions/{{session_id}}/comments", "createSessionComment"),

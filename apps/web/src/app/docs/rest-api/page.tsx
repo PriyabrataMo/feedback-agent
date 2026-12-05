@@ -431,6 +431,19 @@ const GROUPS: readonly { title: string; ops: readonly Op[] }[] = [
     ],
   },
   {
+    title: "Usage",
+    ops: [
+      [
+        "getUsage",
+        "GET",
+        `${ORG_PATH}/usage`,
+        "usage:read",
+        "admin",
+        "The plan and one month's usage (?period=YYYY-MM, UTC; default this month), per project and for the last six months. Informational: nothing is refused past the plan.",
+      ],
+    ],
+  },
+  {
     title: "Projects",
     ops: [
       [

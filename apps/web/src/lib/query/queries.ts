@@ -31,6 +31,7 @@ import type {
 } from "@/lib/insights";
 import { parseRange } from "@/lib/insights";
 import type { Retention } from "@/lib/retention";
+import type { Usage } from "@/lib/usage";
 import {
   sessionsQuery,
   type SessionFilter,
@@ -188,6 +189,15 @@ export const Q = {
       undefined,
       "admin",
     ),
+  /** The plan and a period's usage (the current one by default). Admins and owners only. */
+  usage: (o: string, period?: string) =>
+    query<Usage>(
+      ["org", o, "usage", period ?? ""],
+      `${org(o)}/usage${period ? `?period=${period}` : ""}`,
+      STALE.list,
+      undefined,
+      "admin",
+    ),
   project: (o: string, p: string) =>
     query<Project>(["org", o, "project", p], project(o, p), STALE.meta),
   keys: (o: string, p: string) =>
@@ -298,6 +308,7 @@ export const pageQueries = {
   ],
   connections: (o: string) => [Q.me(), Q.projects(o), Q.connections(o)],
   tokens: (o: string) => [Q.me(), Q.tokens(o)],
+  usage: (o: string, period?: string) => [Q.me(), Q.usage(o, period)],
 };
 
 /**
@@ -336,11 +347,13 @@ export function queriesForHref(href: string): Query<unknown>[] {
     case "settings":
       return id === "tokens"
         ? pageQueries.tokens(orgId)
-        : id === "integrations"
-          ? pageQueries.connections(orgId)
-          : id === "notifications"
-            ? pageQueries.notifications(orgId)
-            : pageQueries.settings(orgId);
+        : id === "usage"
+          ? pageQueries.usage(orgId)
+          : id === "integrations"
+            ? pageQueries.connections(orgId)
+            : id === "notifications"
+              ? pageQueries.notifications(orgId)
+              : pageQueries.settings(orgId);
     case "projects":
       if (!id) return [];
       return sub === "integrations"
@@ -359,7 +372,7 @@ const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 export const READABLE: readonly RegExp[] = [
   /^\/me$/,
   new RegExp(
-    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections|views|retention)$`,
+    `^/orgs/${ID}/(projects|members|invites|audit|tokens|connections|views|retention|usage)$`,
   ),
   new RegExp(`^/orgs/${ID}/sessions(/${ID})?$`),
   new RegExp(`^/orgs/${ID}/sessions/${ID}/comments$`),
@@ -388,6 +401,7 @@ export const READABLE_PARAMS: Readonly<Record<string, RegExp>> = {
   limit: /^\d{1,3}$/,
   cursor: /^[A-Za-z0-9_-]{1,200}$/,
   days: /^\d{1,2}$/,
+  period: /^\d{4}-(0[1-9]|1[0-2])$/,
   browser: FACET_VALUE,
   os: FACET_VALUE,
   device: FACET_VALUE,

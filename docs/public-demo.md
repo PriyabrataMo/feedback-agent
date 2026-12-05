@@ -92,9 +92,32 @@ Do these per environment (dev, then prod). Nothing here writes to the database b
    Restart the API after changing them.
 4. **Web settings** (Vercel, for the site that serves `/demo`): `DEMO_PUBLIC_KEY` (the key printed in step 1),
    `PUBLIC_API_URL` (already set where the dashboard works). Optional: `TURNSTILE_SITE_KEY`, `DEMO_VIDEO_URL`
-   (the 40-second video shown when the demo is busy), `DEMO_REPO_URL` (linked when filing is slow). Redeploy:
+   (the 40-second video shown when the demo is busy), `DEMO_REPO_URL` (linked when filing is slow),
+   `DEMO_SITE_URL` (the standalone demo site; the "Try the live demo" links go there when set). Redeploy:
    Vercel applies env changes on the next deployment.
 5. **Check:** open `/demo` in desktop Chrome, make a report, see the payoff page and the issue.
+
+## The demo site (demo.showbugai.com)
+
+The public demo also runs as its own site, a catalog of sample apps (Northwind Billing, Brightcart, Pulse) in the
+public repository `PriyabrataMo/showbug-demo`, deployed on Vercel. It embeds the widget the way any customer site
+does, from another origin, so it needs nothing new from the API:
+
+- The loader comes from `https://app.showbugai.com/sdk/loader.js` with `data-key`, `data-api="https://api.showbugai.com"`
+  and `data-demo`. `/sdk/*` is served with `Access-Control-Allow-Origin: *`, which the cross-origin `import()` of
+  `session.js` needs.
+- The API answers CORS (the preflight and every demo call) for an origin the demo project allows, and only for
+  it. Run `demo-setup` with the site's origin: `python -m app.cli demo-setup <owner email> https://demo.showbugai.com 24`.
+  All the sample apps share that one project and key; the issue's "Page" line tells them apart.
+- Turnstile: add `demo.showbugai.com` to the widget's hostnames in Cloudflare. The site key goes to the demo site
+  (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`), the secret stays on the API (`TURNSTILE_SECRET_KEY`).
+- Connect the GitHub destination (step 2 above) to `PriyabrataMo/showbug-demo`, so reports land in that repository's
+  issues.
+- On the main site set `DEMO_SITE_URL=https://demo.showbugai.com`: the "Try the live demo" links go there instead of
+  `/demo`, whether or not the in-app `/demo` is on.
+
+The site's own README lists its env vars (`NEXT_PUBLIC_SHOWBUG_KEY`, `NEXT_PUBLIC_SHOWBUG_API`,
+`NEXT_PUBLIC_SHOWBUG_LOADER`, ...).
 
 ## Turn it off
 

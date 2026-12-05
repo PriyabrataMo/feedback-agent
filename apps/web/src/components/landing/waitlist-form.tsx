@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { Form } from "@/components/app/until-hydrated";
 
 type Status = "idle" | "loading" | "success" | "error";

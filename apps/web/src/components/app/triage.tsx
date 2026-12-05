@@ -9,14 +9,11 @@ import {
   CircleSlash,
   Minus,
   OctagonAlert,
-  SignalHigh,
-  SignalLow,
-  SignalMedium,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,12 +38,49 @@ const STATE_ICON: Record<Triage, [LucideIcon, string]> = {
   ignored: [CircleSlash, "text-muted-foreground"],
 };
 
-const PRIORITY_ICON: Record<Priority | "none", [LucideIcon, string]> = {
-  urgent: [OctagonAlert, "text-lz-red-fg"],
-  high: [SignalHigh, "text-foreground"],
-  medium: [SignalMedium, "text-foreground"],
-  low: [SignalLow, "text-foreground"],
-  none: [Minus, "text-muted-foreground"],
+/**
+ * Three bars, as many filled as the priority is high and the rest faint, so Low reads as one bar of three. Lucide's
+ * signal icons draw only the filled bars, and its Low was two specks.
+ */
+function Bars({ level, className }: { level: 1 | 2 | 3; className: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" className={className}>
+      {[
+        [2, 9, 6],
+        [6.5, 6, 9],
+        [11, 3, 12],
+      ].map(([x, y, h], i) => (
+        <rect
+          key={x}
+          x={x}
+          y={y}
+          width={3}
+          height={h}
+          rx={1}
+          fill="currentColor"
+          opacity={i < level ? 1 : 0.25}
+        />
+      ))}
+    </svg>
+  );
+}
+
+const PRIORITY_ICON: Record<
+  Priority | "none",
+  (props: { className: string }) => React.ReactNode
+> = {
+  urgent: (props) => <OctagonAlert aria-hidden="true" {...props} />,
+  high: (props) => <Bars level={3} {...props} />,
+  medium: (props) => <Bars level={2} {...props} />,
+  low: (props) => <Bars level={1} {...props} />,
+  none: (props) => <Minus aria-hidden="true" {...props} />,
+};
+const PRIORITY_TONE: Record<Priority | "none", string> = {
+  urgent: "text-lz-red-fg",
+  high: "text-foreground",
+  medium: "text-foreground",
+  low: "text-foreground",
+  none: "text-muted-foreground",
 };
 
 export function StateIcon({ state }: { state: Triage }) {
@@ -55,8 +89,10 @@ export function StateIcon({ state }: { state: Triage }) {
 }
 
 export function PriorityIcon({ priority }: { priority: Priority | null }) {
-  const [Icon, tone] = PRIORITY_ICON[priority ?? "none"];
-  return <Icon aria-hidden="true" className={cn("size-4 shrink-0", tone)} />;
+  const key = priority ?? "none";
+  return PRIORITY_ICON[key]({
+    className: cn("size-4 shrink-0", PRIORITY_TONE[key]),
+  });
 }
 
 /** The state in a list: its icon and its word. `compact` keeps the word for screen readers and the tooltip only. */
