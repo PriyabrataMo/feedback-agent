@@ -93,7 +93,7 @@ def test_a_nonsense_limit_still_allows_one_request_a_minute(configured: int):
     assert bucket.hit("a").allowed and not bucket.hit("a").allowed
 
 
-def test_memory_is_bounded_idle_buckets_are_forgotten_and_a_flood_starts_over():
+def test_memory_is_bounded_idle_buckets_are_forgotten_and_a_flood_drops_the_fullest():
     clock = Clock()
     bucket = limiter(10, clock, max_keys=4)
     for key in "abcd":
@@ -105,6 +105,18 @@ def test_memory_is_bounded_idle_buckets_are_forgotten_and_a_flood_starts_over():
     for key in "fgh":
         bucket.hit(key)  # `e` is still one token down, so nothing is idle
     assert len(bucket._buckets) == 4
-    bucket.hit("i")  # a fifth live bucket cannot be kept: the table starts over rather than grow
-    assert set(bucket._buckets) == {"i"}
+    bucket.hit("i")  # a fifth live bucket: the table never grows past its size
+    assert len(bucket._buckets) <= 4 and "i" in bucket._buckets
     assert bucket.hit("i").allowed
+
+
+def test_a_flood_of_new_keys_does_not_give_an_exhausted_client_a_fresh_bucket():
+    clock = Clock()
+    bucket = limiter(5, clock, max_keys=100)
+    for _ in range(5):
+        bucket.hit("abuser")
+    assert not bucket.hit("abuser").allowed
+    for n in range(10_000):  # one hit from each /64 of a /48: every bucket stays live
+        bucket.hit(f"2001:db8:0:{n:x}::/64")
+        assert len(bucket._buckets) <= 100
+    assert not bucket.hit("abuser").allowed

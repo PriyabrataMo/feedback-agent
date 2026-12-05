@@ -507,6 +507,27 @@ async def test_sessions_older_than_the_retention_are_erased_with_their_objects_a
     assert event["meta"] == {"count": 2, "objects": 4, "retention_days": 90}
 
 
+async def test_an_expired_sessions_comments_go_with_it(
+    services: Services, world: World, old: Old
+) -> None:
+    a = world.a
+    for session_id in (old.expired, old.abandoned, old.recent):
+        await world.raw["comments"].insert_one(
+            {
+                "_id": f"cmt_{session_id}",
+                "org_id": a.org_id,
+                "project_id": a.project2_id if session_id == old.abandoned else a.project_id,
+                "session_id": session_id,
+                "author_id": a.user_id,
+                "body": "The pay button is under the cookie banner",
+                "created_at": NOW,
+            }
+        )
+    assert await lifecycle.expire(services, expire_doc(world)) is True
+    left = await world.raw["comments"].find({}).to_list(None)
+    assert [c["session_id"] for c in left] == [old.recent]
+
+
 async def test_an_orgs_own_retention_decides(services: Services, world: World, old: Old) -> None:
     await world.raw["orgs"].update_one({"_id": world.a.org_id}, {"$set": {"retention_days": 10}})
     await lifecycle.expire(services, expire_doc(world))
