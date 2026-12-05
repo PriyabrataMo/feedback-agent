@@ -16,6 +16,7 @@ import {
 import { LocalTime } from "@/components/app/local-time";
 import { PrefetchLink } from "@/components/app/prefetch-link";
 import { NewProjectDialog } from "@/components/app/project-panels";
+import { UsageBanner } from "@/components/app/views/usage-view";
 import { atLeast, type Project, type Session } from "@/lib/platform";
 import { useApi, useOrg, useProjects } from "@/lib/query/hooks";
 import { Q } from "@/lib/query/queries";
@@ -191,6 +192,9 @@ export function ProjectsView({
           <NewProject orgId={orgId} />
         </Suspense>
       </PageHeader>
+      <Suspense fallback={null}>
+        <UsageBanner orgId={orgId} />
+      </Suspense>
       <Suspense fallback={null}>
         <GettingStarted orgId={orgId} urls={urls} />
       </Suspense>

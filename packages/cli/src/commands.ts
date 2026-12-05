@@ -607,6 +607,32 @@ const DEFS: Def[] = [
       TARGET: "target",
     },
   }),
+  GET("usage", "Show the plan and a month's usage, per project (owners and admins)", `${O}/usage`, {
+    flags: { period: f("A month in UTC (default: this month)", "YYYY-MM") },
+    query: ({ v }) => ({ period: str(v.period) }),
+    items: "byProject",
+    cols: {
+      PROJECT: "name",
+      REPORTS: "reports",
+      SESSIONS: "sessions",
+      VOICE_S: "voiceSeconds",
+      STORAGE_B: "storageBytes",
+      DELIVERIES: "deliveries",
+    },
+    note: (data) => {
+      const u = data as {
+        period?: string;
+        plan?: { name?: string };
+        meters?: { reports?: { used?: number; included?: number | null } };
+        percent?: number | null;
+      };
+      const r = u.meters?.reports;
+      if (!u.period || !r) return undefined;
+      const of = r.included == null ? "" : ` of ${r.included}`;
+      const pct = u.percent == null ? "" : ` (${u.percent}%)`;
+      return `${u.period}: ${u.plan?.name ?? "?"} plan, ${r.used ?? 0}${of} reports${pct}. Nothing is refused past the plan.`;
+    },
+  }),
   GET("org get", "Show the organisation", O),
   PATCH("org rename <name>", "Rename the organisation", O, {
     body: ({ a }) => ({ name: a.name }),

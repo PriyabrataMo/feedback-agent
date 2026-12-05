@@ -227,7 +227,7 @@ async def _storage_call[T](what: str, call: Awaitable[T]) -> T:
 
 
 async def _erase(services: Services, scope: OrgScope, rows: Sequence[Mapping[str, Any]]) -> int:
-    """Deletes these sessions: their objects first, then in one transaction their rows and delivery logs."""
+    """Deletes these sessions: their objects first, then in one transaction their rows, comments and delivery logs."""
     objects = 0
     for row in rows:
         storage = TenantStorage(services.storage, ProjectScope(scope.org_id, row["project_id"]))
@@ -240,6 +240,7 @@ async def _erase(services: Services, scope: OrgScope, rows: Sequence[Mapping[str
         for project_id, ids in by_project.items():
             views = tx.project(ProjectScope(scope.org_id, project_id))
             await views.coll("deliveries").delete_many({"session_id": {"$in": ids}})
+            await views.coll("comments").delete_many({"session_id": {"$in": ids}})
             await views.coll("sessions").delete_many({"_id": {"$in": ids}})
 
     await services.mongo.transaction(body)

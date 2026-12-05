@@ -372,6 +372,7 @@ def _route_platform_app() -> FastAPI:
         notifications,
         org_sessions,
         tokens,
+        usage,
         views,
     )
 
@@ -383,6 +384,7 @@ def _route_platform_app() -> FastAPI:
         org_sessions.router,
         comments.router,
         insights.router,
+        usage.router,
         notifications.router,
         integrations.router,
         integrations.connections,

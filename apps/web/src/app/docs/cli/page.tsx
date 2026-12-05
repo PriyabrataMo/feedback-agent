@@ -168,6 +168,11 @@ const GROUPS: readonly { title: string; commands: readonly Cmd[] }[] = [
         "Yes",
       ],
       ["audit", "Show the audit log, newest first.", "audit:read"],
+      [
+        "usage [--period YYYY-MM]",
+        "Show the plan and a month's usage, per project. Owners and admins.",
+        "usage:read",
+      ],
     ],
   },
   {

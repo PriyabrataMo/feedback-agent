@@ -202,6 +202,20 @@ export function SettingsView({ orgId }: { orgId: string }) {
 
       {admin && (
         <Section
+          title="Plan and usage"
+          description="Your plan, this month's reports, voice minutes and storage, and each project's share."
+        >
+          <LinkButton
+            variant="outline"
+            href={`/dashboard/${org.id}/settings/usage`}
+          >
+            View usage
+          </LinkButton>
+        </Section>
+      )}
+
+      {admin && (
+        <Section
           title="API tokens"
           description="Credentials for the CLI, CI jobs and AI agents."
         >

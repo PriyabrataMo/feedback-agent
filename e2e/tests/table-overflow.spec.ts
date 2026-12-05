@@ -7,10 +7,11 @@ import { provider } from "../support/providers";
 /**
  * Long text in the sessions table stays inside its cell: the title truncates with an ellipsis (the whole title in a
  * tooltip) and nothing is drawn over the State column next to it. Measured from the boxes the browser laid out, at
- * the window widths people use (1760 px is a 1920 px screen with DevTools open), in both themes.
+ * the window widths people use (1024 px is a small laptop; 1760 px is a 1920 px screen with DevTools open), in both
+ * themes.
  */
 
-const WIDTHS = [1280, 1440, 1760, 1920];
+const WIDTHS = [1024, 1280, 1440, 1760, 1920];
 const LONG_TITLE =
   "User unable to access expected features after signing in with a work account on the European storefront";
 const TITLES = [LONG_TITLE, `${LONG_TITLE} ${LONG_TITLE}`, "Short", LONG_TITLE];
@@ -101,6 +102,11 @@ for (const scheme of ["light", "dark"] as const) {
         method: "PATCH",
         body: { priority: "urgent", assigneeId: user.id },
       });
+      await call(`/orgs/${org.id}/sessions/${ids[0]}`, {
+        token: user.token,
+        method: "PATCH",
+        body: { priority: "low" },
+      });
 
       for (const view of ["", "?triage=new"]) {
         await page.goto(`${dash}/sessions${view}`);
@@ -133,6 +139,14 @@ for (const scheme of ["light", "dark"] as const) {
               expect(height, `${where}, ${header}`).toBeLessThanOrEqual(24);
         }
       }
+      // Low priority is one bar of three, the other two faint: it read as two specks.
+      const low = page.locator('table:visible [title="Low"] svg rect');
+      await expect(low).toHaveCount(3);
+      expect(
+        await low.evaluateAll((bars) =>
+          bars.map((bar) => bar.getAttribute("opacity")),
+        ),
+      ).toEqual(["1", "0.25", "0.25"]);
     });
   });
 }
