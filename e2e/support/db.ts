@@ -160,6 +160,53 @@ export class TestDb {
     if (matchedCount !== 1) throw new Error(`no org ${orgId} in ${DB_NAME}`);
   }
 
+  /**
+   * A plan and a month's usage rollup, as the API's usage events add them up (apps/api/app/tenancy/usage.py). A
+   * month of reports takes a month to record; its counting has API tests (test_usage.py), this seeds what it sums to.
+   */
+  async seedUsage(
+    orgId: string,
+    plan: string,
+    months: {
+      period: string;
+      reports: number;
+      sessions: number;
+      voiceSeconds: number;
+      storageBytes: number;
+      deliveries: number;
+      projectId: string;
+    }[],
+  ) {
+    const db = this.db();
+    await db
+      .collection("orgs")
+      .updateOne({ _id: orgId as never }, { $set: { plan_id: plan } });
+    for (const m of months) {
+      const [year, month] = m.period.split("-").map(Number);
+      const counters = {
+        sessions: m.sessions,
+        voice_calls: m.reports,
+        voice_seconds: m.voiceSeconds,
+        reports: m.reports,
+        storage_bytes: m.storageBytes,
+        deliveries: m.deliveries,
+      };
+      await db.collection("usage_periods").replaceOne(
+        { _id: `${orgId}:${m.period}` as never },
+        {
+          org_id: orgId,
+          period: m.period,
+          period_start: new Date(Date.UTC(year!, month! - 1, 1)),
+          period_end: new Date(Date.UTC(year!, month!, 1)),
+          updated_at: new Date(),
+          ...counters,
+          by_project: { [m.projectId]: counters },
+        },
+        { upsert: true },
+      );
+    }
+  }
+
   async close() {
     await this.client?.close();
   }

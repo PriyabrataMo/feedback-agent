@@ -234,6 +234,9 @@ async def remove_member(
             raise NotFound()
         if not leaving:
             _may_manage(actor, access, target["role"], None)
+        elif target["role"] == "owner" and actor.api_token is not None:
+            # A token never touches an owner, the one who made it included: an owner leaves at a browser.
+            raise Forbidden("owner_required")
         if target["role"] == "owner" and await _owners(tx, access.scope, now) <= 1:
             raise Conflict("last_owner")
         await members.delete_one({"user_id": user_id})

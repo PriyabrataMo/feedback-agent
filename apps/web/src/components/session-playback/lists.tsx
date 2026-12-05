@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Globe, TerminalSquare } from "lucide-react";
 import { useEffect, useId, useMemo, useRef } from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import type { TranscriptSegment } from "@/lib/api";
 import {
   activeIndex,

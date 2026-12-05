@@ -33,6 +33,7 @@ from .routes import (
     sdk,
     storage,
     tokens,
+    usage,
     views,
 )
 from .sessions import SessionStore
@@ -173,6 +174,7 @@ def create_app(
         app.include_router(org_sessions.router)
         app.include_router(comments.router)
         app.include_router(insights.router)
+        app.include_router(usage.router)
         app.include_router(notifications.router)
         app.include_router(integrations.router)
         app.include_router(integrations.connections)

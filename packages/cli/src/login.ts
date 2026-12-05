@@ -26,6 +26,7 @@ export const SCOPES = [
   "notifications:read",
   "notifications:write",
   "audit:read",
+  "usage:read",
 ];
 
 /** The dashboard's presets (its token form has the same three). */
