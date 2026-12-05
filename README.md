@@ -44,6 +44,7 @@ Commits run the same checks through Husky and pre-commit.
 
 - `docs/integration.md`: installing the widget (short form of `/docs`).
 - `docs/sdk-api.md`: the wire contract between the widget and the API.
+- `docs/access-control.md`: who can do what, every route by role and API token (generated from the tests).
 - `docs/pilot-onboarding.md`: onboarding a design partner, step by step.
 - `docs/deploy.md`: the AWS deployment. `docs/journal.md`: decisions and open questions.
 - Background: `docs/architecture.md`, `docs/tenancy.md`, `docs/tickets.md`, `docs/s3-storage.md`.
