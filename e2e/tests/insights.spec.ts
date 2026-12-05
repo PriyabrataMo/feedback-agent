@@ -58,6 +58,19 @@ test("Insights shows the reports by severity, and a breakdown opens its sessions
       await expect(
         page.getByRole("listitem").filter({ hasText: new RegExp(`^${name}$`) }),
       ).toBeVisible();
+    // Each name has its swatch, painted: the legend sits outside the chart, where the chart's colour variables are not
+    // set, and its swatches drew nothing.
+    const swatches = await page
+      .getByRole("listitem")
+      .filter({ hasText: /^(Low|Medium|High|Critical|Not rated)$/ })
+      .locator("span[aria-hidden]")
+      .evaluateAll((spans) =>
+        spans.map((span) => getComputedStyle(span).backgroundColor),
+      );
+    expect(swatches).toHaveLength(5);
+    for (const colour of swatches)
+      expect(colour).not.toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/);
+    expect(new Set(swatches).size).toBeGreaterThan(1);
     await page.getByText("Show as a table").click();
     const today = page.getByRole("table").getByRole("row").nth(1);
     await expect(today).toContainText("3"); // the total of today's row

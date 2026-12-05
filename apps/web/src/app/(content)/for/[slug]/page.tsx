@@ -83,16 +83,16 @@ export default async function UseCasePage({ params }: Props) {
           <p className="mt-6 text-lg leading-relaxed text-sb-soft sm:text-xl">
             {u.lead}
           </p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Link
               href="/#waitlist"
-              className="inline-flex min-h-12 items-center justify-center rounded-lg bg-sb-ink px-6 py-3 font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
+              className="inline-flex min-h-12 items-center justify-center rounded-lg bg-sb-ink px-6 py-3 font-semibold whitespace-nowrap text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
             >
               Join the waitlist
             </Link>
             <Link
               href="/#example-report"
-              className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60"
+              className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold whitespace-nowrap outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60"
             >
               See an example report
             </Link>

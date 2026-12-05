@@ -112,6 +112,7 @@ MembersWrite = Annotated[OrgAccess, _needs("members:write", "admin")]
 # Anyone may leave an org; removing someone else is checked inside.
 MemberLeave = Annotated[OrgAccess, _needs("members:write", "viewer")]
 AuditRead = Annotated[OrgAccess, _needs("audit:read", "admin")]
+UsageRead = Annotated[OrgAccess, _needs("usage:read", "admin")]
 ProjectsRead = Annotated[OrgAccess, _needs("projects:read", "viewer")]
 ProjectsWrite = Annotated[OrgAccess, _needs("projects:write", "admin")]
 KeysRead = Annotated[OrgAccess, _needs("keys:read", "viewer")]

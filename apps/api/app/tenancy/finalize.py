@@ -28,6 +28,7 @@ from typing import IO, Any, Final
 
 from ..cpu import json_objects, off_loop
 from ..state import Services
+from . import usage
 from .jobs import JobError
 from .media import MEDIA_TYPES
 from .scope import ProjectScope
@@ -117,6 +118,8 @@ async def run(services: Services, doc: Mapping[str, Any]) -> bool:
         return True  # deleted since it ended: nothing left to finalise
     if row["status"] == "active":
         raise JobError("the session is still recording")
+    # Its bytes, and the seconds of a voice call no hang-up counted (an abandoned page whose API process restarted).
+    await usage.session_closed(services, scope, row)
     storage = TenantStorage(services.storage, scope)
     if row.get("final") is None:
         async with _slots:

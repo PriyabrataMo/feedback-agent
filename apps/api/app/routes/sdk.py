@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Request, Response
 
@@ -24,7 +25,7 @@ from ..ratelimit import address_key, hash_ip
 from ..realtime import AGENT_INSTRUCTIONS
 from ..sessions import Session, new_session_id
 from ..storage import storage_for
-from ..tenancy import demo
+from ..tenancy import demo, usage
 from ..tenancy.deletion import UPLOAD_URL_SECONDS
 from ..tenancy.limits import (
     DEMO_SESSIONS_PER_IP_DAY,
@@ -60,6 +61,21 @@ _quota_locks: dict[str, asyncio.Lock] = {}
 
 def _quota_lock(project_id: str) -> asyncio.Lock:
     return _quota_locks.setdefault(project_id, asyncio.Lock())
+
+
+async def _count(state: Any, project: Project, kind: str, session_id: str, **kw: Any) -> None:
+    """A usage event for an organisation's session (app/tenancy/usage.py); the built-in dev project has none."""
+    services = getattr(state, "services", None)
+    if project.org_id and services is not None:
+        await usage.record_quietly(
+            services.mongo,
+            ProjectScope(project.org_id, project.id),
+            kind,
+            session_id,
+            at=services.clock.now(),
+            demo=project.public_demo,
+            **kw,
+        )
 
 
 def _clip(value: object, n: int) -> list:
@@ -209,6 +225,7 @@ async def create_session(request: Request):
         request.app.state.log.exception("realtime provider failed")
         await store.delete(session_id)
         raise ApiError(502, "realtime_unavailable", origin) from None
+    await _count(state, project, "session.started", session_id)
     sdk_keys = getattr(state, "sdk_keys", None)
     if project.org_id and sdk_keys is not None:
         await sdk_keys.touch(project.public_key, datetime.now(UTC))
@@ -255,7 +272,16 @@ async def realtime_call(session_id: str, request: Request):
         seconds=project.max_session_seconds
     )
     left = (deadline - datetime.now(UTC)).total_seconds()
-    state.reaper.watch(session_id, call.call_id, left + HANGUP_GRACE)
+    await _count(state, project, "voice.connected", session_id)
+    connected_at = datetime.now(UTC)
+    ceiling = project.max_session_seconds + HANGUP_GRACE
+
+    async def count_seconds() -> None:
+        """At the hang-up, by `/end` or at the deadline (an abandoned page's call too): the seconds it was open."""
+        seconds = usage.voice_seconds(connected_at, datetime.now(UTC), ceiling)
+        await _count(state, project, "voice.seconds", session_id, quantity=seconds)
+
+    state.reaper.watch(session_id, call.call_id, left + HANGUP_GRACE, count_seconds)
     # The session may have ended while the call was being set up: /end then found no call to hang up.
     now = await store.get(session_id)
     if now is None or now.status != "active":

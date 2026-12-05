@@ -1,4 +1,4 @@
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { LinkButton } from "@/components/app/link-button";
 import { messageFor } from "@/lib/platform";
 
