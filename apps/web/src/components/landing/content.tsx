@@ -63,16 +63,17 @@ export function WaitlistBand({
             {title}
           </h2>
           <p className="mt-3 leading-relaxed text-sb-soft">
-            Showbug is pre-launch. Join the waitlist with just your email, or
-            read the docs to see exactly what a report contains.
+            Showbug is in open beta and free to try. Sign in with Google and add
+            one script tag, or read the docs to see exactly what a report
+            contains.
           </p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
           <Link
-            href="/#waitlist"
+            href="/login"
             className="inline-flex min-h-12 items-center justify-center rounded-lg bg-sb-ink px-6 py-3 font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
           >
-            Join the waitlist
+            Start free
           </Link>
           <Link
             href="/docs"

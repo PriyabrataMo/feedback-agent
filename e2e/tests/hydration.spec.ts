@@ -37,7 +37,7 @@ test("the landing page's waitlist form waits too @local", async ({ page }) => {
   const form = page.locator("#waitlist");
   await expect(form.getByLabel("Email address")).toBeDisabled();
   await expect(
-    form.getByRole("button", { name: "Join the waitlist" }),
+    form.getByRole("button", { name: "Get updates" }),
   ).toBeDisabled();
 
   release();

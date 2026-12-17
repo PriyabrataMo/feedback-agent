@@ -16,7 +16,7 @@ test("the landing page's waitlist form signs someone up @local", async ({
   await page.goto("/");
   const form = page.locator("#waitlist");
   await act.fill(form.getByLabel("Email address"), email);
-  await form.getByRole("button", { name: "Join the waitlist" }).click();
+  await form.getByRole("button", { name: "Get updates" }).click();
 
   await expect(form.getByRole("status")).toContainText("You’re on the list.");
   await expect(form.getByLabel("Email address")).toBeHidden(); // the form is replaced by the answer
@@ -45,7 +45,7 @@ test("a visitor can add pilot details, and a bad address is refused before it is
   });
 
   await act.fill(address, "not-an-address");
-  await form.getByRole("button", { name: "Join the waitlist" }).click();
+  await form.getByRole("button", { name: "Get updates" }).click();
   await expect(address).toHaveJSProperty("validity.typeMismatch", true);
   await expect(form.getByRole("status")).toHaveCount(0);
   expect(posted).toHaveLength(0); // refused in the browser: nothing was sent
@@ -59,7 +59,7 @@ test("a visitor can add pilot details, and a bad address is refused before it is
   await form
     .getByLabel(/^How do bug reports reach engineering/)
     .fill("Support pastes them into Linear.");
-  await form.getByRole("button", { name: "Join the waitlist" }).click();
+  await form.getByRole("button", { name: "Get updates" }).click();
 
   await expect(form.getByRole("status")).toContainText("Request received.");
   await expect.poll(() => db.waitlist(email)).toBe(1);

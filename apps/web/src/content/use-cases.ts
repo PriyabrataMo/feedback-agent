@@ -76,7 +76,7 @@ export const USE_CASES: UseCase[] = [
     limits: [
       "Desktop Chrome only today; Edge should work but is untested. The button is hidden where recording is not possible.",
       "No Jira yet.",
-      "Pre-launch: access is by invitation from the waitlist.",
+      "Open beta: free to try, no invitation needed.",
     ],
     related: [
       {
@@ -218,7 +218,7 @@ export const USE_CASES: UseCase[] = [
     limits: [
       "No per-client billing or white-label widget yet.",
       "Desktop Chrome only. If your client tests in Safari or on phones, they won’t see the button.",
-      "Pre-launch: access is by invitation from the waitlist.",
+      "Open beta: free to try, no invitation needed.",
     ],
     related: [
       { href: "/compare/marker-io", label: "Showbug vs Marker.io" },

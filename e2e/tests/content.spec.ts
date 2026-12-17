@@ -141,7 +141,7 @@ test("the hero's buttons keep their labels on one line, from a small laptop to a
       await page.setViewportSize({ width, height: 900 });
       await page.goto(path);
       const main = page.locator("main").first();
-      for (const name of ["Join the waitlist", "See an example report"]) {
+      for (const name of ["Start free", "See an example report"]) {
         const button = main.getByRole("link", { name }).first();
         await expect(button).toBeVisible();
         // One line of text: a wrapped label made a two-line button beside one-line ones.

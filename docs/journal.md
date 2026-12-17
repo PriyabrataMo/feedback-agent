@@ -2,6 +2,13 @@
 
 Newest entry first. Append after every meaningful discussion. Record decisions with the *why*.
 
+## 2026-12-17 — Landing page calls to action: self-serve, not waitlist
+- Request (user): change the landing buttons, settling the contradiction recorded on 2026-11-28 (the product is self-serve, the page said "Join the waitlist").
+- Primary call to action is now **Start free** (to `/login`) in the hero, header, bottom band and use-case pages; **Try the live demo** is the second button wherever the demo is on. The waitlist form stays as **Product updates** ("Get updates"), with the optional design-partner details. *Why:* anyone can already sign in with Google and create a project, so a waitlist turned away people who could start today.
+- Copy now says "Open beta" and "free during the beta" instead of "pre-launch" and "access by invitation". Pricing is still undecided; the FAQ says so.
+- Left alone: the sign-in page's "Join the waitlist" link, which only shows when Google sign-in is not configured and there is no other way in.
+- Open: `showbugai.com/demo` and `app.showbugai.com/demo` answer 404 in production (no `DEMO_PUBLIC_KEY`/`PUBLIC_API_URL`), so the demo button is hidden there until the demo is turned on.
+
 ## 2026-11-28 (later) — Three environments on one AWS box
 - Request (user): dev, preprod and prod in one AWS deployment, every variable in Secrets Manager, and a prod demo that works with one account before Google OAuth exists.
 - Built and deployed: one t4g.small (was t4g.micro; 1 GB could not hold three envs) runs one MongoDB, one Caddy and an API + web container per env, routed by host name on sslip.io. Runbook: `docs/deploy.md`, which replaces the Fly/Atlas/Vercel text.
