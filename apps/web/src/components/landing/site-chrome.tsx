@@ -45,13 +45,7 @@ const CONTENT_NAV: NavItem[] = [
 ];
 
 /** The marketing header. The landing passes its own in-page sections; content pages use the default. */
-export function SiteHeader({
-  nav = CONTENT_NAV,
-  waitlistHref = "/#waitlist",
-}: {
-  nav?: NavItem[];
-  waitlistHref?: string;
-}) {
+export function SiteHeader({ nav = CONTENT_NAV }: { nav?: NavItem[] }) {
   return (
     <header className="sticky top-0 z-40 border-b border-sb-line/80 bg-sb-paper/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
@@ -78,12 +72,12 @@ export function SiteHeader({
           >
             Sign in
           </Link>
-          <a
-            href={waitlistHref}
+          <Link
+            href="/login"
             className="hidden rounded-lg bg-sb-ink px-4 py-2.5 text-sm font-semibold text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60 min-[420px]:inline-flex"
           >
-            Join the waitlist
-          </a>
+            Start free
+          </Link>
           <ThemeToggle />
         </div>
       </div>
@@ -98,8 +92,8 @@ const FOOTER_COLUMNS: { title: string; links: NavItem[] }[] = [
       { href: "/#how-it-works", label: "How it works" },
       { href: "/#integrations", label: "Integrations" },
       { href: "/#questions", label: "Questions" },
-      { href: "/#waitlist", label: "Join the waitlist" },
-      { href: "/login", label: "Sign in" },
+      { href: "/login", label: "Start free" },
+      { href: "/#waitlist", label: "Product updates" },
     ],
   },
   {
@@ -155,7 +149,7 @@ export function SiteFooter() {
           <Mark className="size-5" />
           Showbug · showbugai.com
         </p>
-        <p>Pre-launch · details may change</p>
+        <p>Open beta · details may change</p>
       </div>
     </footer>
   );

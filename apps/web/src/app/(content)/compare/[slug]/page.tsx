@@ -193,7 +193,7 @@ export default async function ComparePage({ params }: Props) {
                 Desktop Chrome only; Edge is untested; no Safari, Firefox or
                 mobile.
               </li>
-              <li>Pre-launch: access by invitation, and no public pricing.</li>
+              <li>Open beta: free to try, and no public pricing yet.</li>
               <li>
                 Recordings are stored in one region (Mumbai) for 30 days, with
                 no choice of region yet.

@@ -23,4 +23,4 @@ export const SITE_TITLE = "Voice Bug Reporting Widget for SaaS | Showbug";
 export const SITE_DESCRIPTION =
   "Customers click Report a problem and talk. Showbug asks follow-up questions and files a bug report with replay, video, transcript and console logs.";
 // Bump when the landing page content changes meaningfully (feeds sitemap lastmod).
-export const SITE_UPDATED = "2026-11-29";
+export const SITE_UPDATED = "2026-12-17";

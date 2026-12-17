@@ -96,9 +96,9 @@ const statusRows = [
     body: "Linear, GitHub Issues and signed-webhook delivery are covered by automated tests, and still need validation with external pilot customers.",
   },
   {
-    status: "Early access",
+    status: "Open beta",
     tone: "building",
-    body: "Access is by invitation from the waitlist while we check report quality with design partners.",
+    body: "Anyone can sign in with Google and create a project. It is free during the beta while we check report quality with design partners.",
   },
   {
     status: "Not supported yet",
@@ -133,12 +133,12 @@ const faqs = [
     a: "Text fields, editors, card numbers and elements you mark are painted over in the video and masked in the replay. Other page text, such as names and balances, is recorded as shown unless you mark it or turn on masking for all text. Keep the widget off pages whose visible text must never be recorded.",
   },
   {
-    q: "What happens when I join the waitlist?",
-    a: "We store your email and use it to tell you when early access opens. If you also add the optional design-partner details, a founder may contact you to learn how reports move from customers to support and engineering. Joining does not create an account or guarantee pilot access.",
+    q: "Do I need an invitation?",
+    a: "No. Sign in with Google, create an organisation and a project, and add the script tag. If you would rather wait, leave your email for product updates; if you also add the optional design-partner details, a founder may contact you to learn how reports move from customers to support and engineering.",
   },
   {
     q: "How much will it cost?",
-    a: "Pricing has not been decided. We are measuring the cost and usefulness of completed reports before setting a plan or publishing a pilot price.",
+    a: "It is free during the beta. Pricing has not been decided: we are measuring the cost and usefulness of completed reports before setting a plan.",
   },
 ];
 
@@ -376,7 +376,6 @@ export default function Home() {
       </a>
 
       <SiteHeader
-        waitlistHref="#waitlist"
         nav={[
           { href: "#how-it-works", label: "How it works" },
           { href: "#report", label: "The report" },
@@ -393,7 +392,7 @@ export default function Home() {
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-sb-line bg-sb-surface px-3 py-1.5 font-mono text-[0.68rem] uppercase tracking-[0.12em] text-sb-soft">
                 <span className="size-2 rounded-full bg-sb-mark" />
-                Pre-launch · waitlist open
+                Open beta · free to try
               </p>
               <h1 className="mt-7 max-w-3xl font-display text-[clamp(2.75rem,5.25vw,4.75rem)] font-bold leading-[1.04] tracking-[-0.035em]">
                 Voice bug reporting that gets the context before your team has
@@ -408,25 +407,26 @@ export default function Home() {
               </p>
               {/* Whole buttons wrap to the next line; their labels never break inside them. */}
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-                <a
-                  href="#waitlist"
+                <Link
+                  href="/login"
                   className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-sb-ink px-6 py-3 font-semibold whitespace-nowrap text-sb-paper outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-sb-focus/60"
                 >
-                  Join the waitlist
+                  Start free
                   <Arrow className="size-5 transition-transform group-hover:translate-x-0.5" />
-                </a>
+                </Link>
+                <Suspense>
+                  <DemoCta className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold whitespace-nowrap outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60" />
+                </Suspense>
                 <a
                   href="#example-report"
-                  className="inline-flex min-h-12 items-center justify-center rounded-lg border border-sb-ink/30 bg-sb-surface px-6 py-3 font-semibold whitespace-nowrap outline-none hover:bg-sb-paper focus-visible:ring-3 focus-visible:ring-sb-focus/60"
+                  className="inline-flex min-h-12 items-center justify-center rounded-lg px-2 py-3 font-semibold whitespace-nowrap underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60"
                 >
                   See an example report
                 </a>
-                <Suspense>
-                  <DemoCta className="inline-flex min-h-12 items-center justify-center rounded-lg px-2 py-3 font-semibold whitespace-nowrap underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-sb-focus/60" />
-                </Suspense>
               </div>
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-sb-soft">
-                Email is all you need. Want the details first?{" "}
+                Sign in with Google and add one script tag. Free during the
+                beta. Want the details first?{" "}
                 <Link
                   href="/docs"
                   className="font-medium text-sb-ink underline underline-offset-4"
@@ -803,7 +803,7 @@ export default function Home() {
                   What works today, and what does not yet
                 </h2>
                 <p className="mt-5 leading-relaxed text-sb-soft">
-                  Showbug is pre-launch. This is what you can rely on now, and
+                  Showbug is in open beta. This is what you can rely on now, and
                   what we do not claim yet.
                 </p>
               </div>
@@ -879,17 +879,17 @@ export default function Home() {
         >
           <div className="mx-auto grid max-w-7xl gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-20 lg:py-24">
             <div>
-              <p className="sb-kicker">Early access</p>
+              <p className="sb-kicker">Product updates</p>
               <h2
                 id="waitlist-heading"
                 className="mt-3 max-w-xl font-display text-4xl font-bold leading-tight tracking-tight sm:text-5xl"
               >
-                Join with just your email
+                Not ready to install yet?
               </h2>
               <p className="mt-5 max-w-xl text-lg leading-relaxed text-sb-soft">
-                Get an update when early access opens. If you want to explore a
-                design-partner pilot, you can optionally tell us about your team
-                and current workflow.
+                Leave your email and we will tell you about new integrations and
+                releases. If you want to explore a design-partner pilot, you can
+                optionally tell us about your team and current workflow.
               </p>
               <ul className="mt-8 space-y-3 text-sm text-sb-soft">
                 <li className="flex gap-3">
@@ -901,13 +901,13 @@ export default function Home() {
                   qualification stays collapsed unless you want it.
                 </li>
                 <li className="flex gap-3">
-                  <span className="font-mono text-sb-rec">03</span> Joining does
-                  not create an account or promise access.
+                  <span className="font-mono text-sb-rec">03</span> To start now
+                  instead, sign in with Google.
                 </li>
               </ul>
             </div>
             <div className="rounded-2xl border border-sb-line bg-sb-paper p-5 text-sb-ink shadow-[0_24px_70px_-48px_rgba(17,22,43,0.55)] sm:p-7">
-              <WaitlistForm />
+              <WaitlistForm buttonLabel="Get updates" />
             </div>
           </div>
         </section>

@@ -174,7 +174,7 @@ export function WaitlistForm({
             disabled={busy}
             className="h-12 shrink-0 rounded-lg bg-sb-ink px-6 text-base font-semibold text-sb-paper hover:bg-sb-ink/85 focus-visible:border-sb-focus focus-visible:ring-sb-focus/50"
           >
-            {busy ? "Joining…" : buttonLabel}
+            {busy ? "Sending…" : buttonLabel}
           </Button>
         </div>
       </div>

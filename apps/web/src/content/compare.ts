@@ -37,7 +37,7 @@ const SB = {
     "Desktop Chrome. Edge should work but is untested. No Safari, Firefox or mobile.",
   hosting:
     "Recordings in Amazon S3, Mumbai (ap-south-1), deleted after 30 days. OpenAI runs the voice agent. No security attestations published yet.",
-  pricing: "Not decided. Pre-launch, with early access from a waitlist.",
+  pricing: "Not decided. Free during the open beta.",
 };
 
 export const COMPARISONS: Comparison[] = [
